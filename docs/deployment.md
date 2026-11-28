@@ -308,6 +308,20 @@ Execute cada etapa apenas se a anterior tiver sucesso. Se a migration falhar, ma
 
 Não use atualização automática irrestrita. Voltar a uma imagem antiga não desfaz migration aplicada; restauração é um procedimento controlado, que pode descartar gravações posteriores.
 
+## Limpeza financeira preservando login e categorias
+
+`db:wipe` é uma operação destrutiva executada pela role `marvin_migrator`. Apaga instituições, contas, cartões, lançamentos, faturas, parcelas, previsões, solicitações do Hermes e chaves de idempotência. Preserva o usuário, as sessões, as categorias (incluindo subcategorias e arquivadas), o schema e as migrations. Após a limpeza, cadastre as contas e os cartões com os saldos iniciais desejados.
+
+Pause o proxy e o Hermes, pare Web e MCP e teste a restauração do [backup](#backup-postgresql) em uma base isolada antes da limpeza. Confira o servidor e o nome da base exibidos pelo comando. Digite `APAGAR <nome-da-base>` no terminal só quando estiver pronto para apagar os dados dessa base.
+
+Use uma imagem do job `migrate` que inclua o comando. No deploy a partir do código-fonte, construa o job com `docker compose --env-file .env --env-file .env.ops -f infra/compose.yml build migrate`. Exemplo para esse deploy, na raiz do checkout:
+
+```bash
+docker compose --env-file .env --env-file .env.ops -f infra/compose.yml --profile ops run --rm --no-deps migrate pnpm db:wipe
+```
+
+Em uma instalação por pacote de release, use `--project-directory "$PWD" -f ".marvin/releases/$MARVIN_VERSION/compose.yml"`, com `MARVIN_VERSION` exportada a partir de `.marvin/deployed-version`, no lugar de `-f infra/compose.yml`. O PostgreSQL deve estar rodando durante a operação. Após o sucesso, inicie Web e MCP, confira o login, as categorias e as contas vazias e libere o proxy e o Hermes. Revise gravações pendentes do Hermes antes de retomá-las, pois as chaves antigas foram apagadas.
+
 ## Backup PostgreSQL
 
 Salve o dump fora do volume PostgreSQL e do repositório, em armazenamento com acesso restrito. O exemplo cria dump custom-format em um caminho de backup no host:

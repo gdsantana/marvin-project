@@ -45,14 +45,15 @@ export function developmentDatabaseErrorMessage(error: unknown): string {
   return "Verifique a conexão, as permissões e as migrations do banco de desenvolvimento.";
 }
 
-export async function cleanDevelopment(db: Database, env: NodeJS.ProcessEnv = process.env) {
-  developmentDatabaseUrl(env);
-  // Explicit tables avoid cascading into unrelated data and preserve Drizzle's migration history.
-  await db.execute(sql`TRUNCATE TABLE
+export const financialResetTables = sql`
     statement_payments, card_statement_items, installment_plans, card_statements,
     transaction_revisions, expense_forecasts, category_allocations, account_entries,
-    transactions, credit_card_settings, accounts, categories, institutions,
-    agent_requests, idempotency_claims`);
+    transactions, credit_card_settings, accounts, institutions,
+    agent_requests, idempotency_claims`;
+
+export async function cleanDevelopment(db: Database, env: NodeJS.ProcessEnv = process.env) {
+  developmentDatabaseUrl(env);
+  await db.execute(sql`TRUNCATE TABLE ${financialResetTables}, categories RESTRICT`);
 }
 
 async function main() {

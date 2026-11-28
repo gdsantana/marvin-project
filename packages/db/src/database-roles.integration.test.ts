@@ -12,6 +12,7 @@ import { migrateDatabase } from "./migrate-database.js";
 import { createDatabase } from "./client.js";
 import { createAuthRepository, provisionOwner } from "./auth.js";
 import { createFinanceRepository } from "./repositories.js";
+import { wipeFinancialData } from "./wipe.js";
 import { FinanceService } from "@finance/domain";
 
 const adminUrl = process.env.DATABASE_URL_TEST;
@@ -90,6 +91,30 @@ test("database roles isolate runtime from migrations and keep login and finance 
     await assert.rejects(app.pool.query("UPDATE accounts SET name = 'forbidden' WHERE id = $1", [card]), { code: "42501" });
     const permissions = await app.pool.query("SELECT has_table_privilege(current_user, 'account_entries', 'UPDATE') AS mutable, has_schema_privilege(current_user, 'public', 'CREATE') AS ddl");
     assert.deepEqual(permissions.rows[0], { mutable: false, ddl: false });
+
+    await service.createCategory({ name: "Child", type: "expense", parentId: category }, "role-category-child");
+    const activeLogin = await auth.login("owner", "a long test password");
+    assert.equal(activeLogin.status, "authenticated");
+    if (activeLogin.status !== "authenticated") throw new Error("login failed");
+    const reset = createDatabase(connection("marvin_migrator", migrationPassword));
+    try {
+      const readPreserved = async () => (await migrator.query(`SELECT
+        (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM public.categories c) AS categories,
+        (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS migrations`)).rows[0];
+      const before = await readPreserved();
+      assert.equal(await wipeFinancialData(reset.db, async () => false), false);
+      assert.equal(await service.accountBalance(card), -5500n);
+      await assert.rejects(wipeFinancialData(app.db, async () => true), /marvin_migrator/);
+      assert.equal(await wipeFinancialData(reset.db, async target => target.database === database), true);
+      assert.deepEqual(await service.listAccounts(), []);
+      assert.deepEqual(await service.transactionHistory("2026-01-01", "2026-01-31"), []);
+      assert.equal((await auth.readSession(activeLogin.token))?.username, "owner");
+      assert.deepEqual(await readPreserved(), before);
+      await service.createAccount({ name: "Checking", type: "checking", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null }, "role-checking");
+      assert.equal((await service.listAccounts()).length, 1);
+    } finally {
+      await reset.pool.end();
+    }
   } finally {
     await app?.pool.end(); await migrator.end(); await operator.end();
     await admin.query(`DROP DATABASE ${escapeIdentifier(database)} WITH (FORCE)`);
