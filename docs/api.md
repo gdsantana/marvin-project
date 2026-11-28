@@ -94,6 +94,9 @@ ciclo, incluindo créditos com sinal negativo. `remainingMinor` é o total
 menos os pagamentos.
 
 Lista faturas com dívida inicial, itens ou pagamentos cujo vencimento está no intervalo inclusivo: cartão e moeda, datas do ciclo, status, itens, pagamentos, total faturado, pago e saldo restante. Parcelas projetadas não são novas movimentações de conta.
+Com `includeOpeningDebtTargets=true`, inclui também faturas fechadas vazias
+dentro do período quando são anteriores ao vínculo atual em uma fatura aberta
+de um cartão ativo.
 
 ### `GET /v1/cards/settings?accountId=<uuid>`
 
@@ -209,6 +212,14 @@ Para corrigir um vínculo isolado, envie `sourceStatementId`, o `statementId`
 de uma fatura aberta anterior do mesmo cartão com lançamentos e o mesmo
 `amountMinor` vinculado. A confirmação autoriza mover o valor inteiro da
 fatura de origem, que deve estar aberta e sem itens ou pagamentos.
+
+Para corrigir explicitamente o vínculo, inclua `reason` (1 a 500 caracteres),
+`sourceStatementId` e `statementId`. A origem continua aberta e pode conter
+compras. A fatura de destino pode estar aberta ou fechada, inclusive se o ciclo
+fechou antes da abertura do cartão no Marvin. As duas faturas precisam existir,
+pertencer ao mesmo cartão e estar sem pagamentos. O motivo, o valor, os IDs e
+a data da correção ficam no resultado persistido da chave de idempotência.
+A resposta mantém o formato `{ id }`.
 
 ### `POST /v1/statements/close`
 

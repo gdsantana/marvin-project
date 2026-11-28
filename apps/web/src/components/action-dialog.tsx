@@ -244,8 +244,8 @@ function OpeningDebtFields({ references }: { references: References }) {
   const openingBalance = BigInt(card?.openingBalanceMinor ?? "0");
   const fullAmount = openingBalance < 0n ? majorInputFromMinor((-openingBalance).toString()) : "";
   const source = references.statements.find(statement => statement.cardAccountId === cardId && statement.status === "open"
-    && statement.openingDebtMinor && statement.items?.length === 0);
-  const openStatements = source ? openingDebtMoveTargets(references.statements, source)
+    && statement.openingDebtMinor && statement.paidMinor === "0");
+  const statementOptions = source ? openingDebtMoveTargets([...references.statements, ...(references.openingDebtTargets ?? [])], source)
     : references.statements.filter(statement => statement.cardAccountId === cardId && statement.status === "open");
   function updateAmount(value: string) {
     setAmount(value);
@@ -253,20 +253,23 @@ function OpeningDebtFields({ references }: { references: References }) {
   }
   return <>
     <Alert role="note" className="sm:col-span-2"><AlertDescription>{source
-      ? `Mova ${formatMinor(source.openingDebtMinor!, source.currency)} da fatura com vencimento em ${formatDate(source.dueOn)} para uma fatura anterior com lançamentos.`
+      ? `Corrija o vínculo de ${formatMinor(source.openingDebtMinor!, source.currency)} da fatura que vence em ${formatDate(source.dueOn)}. Escolha uma fatura anterior sem pagamentos pela data de fechamento e de vencimento.`
       : "Vincule somente o valor ainda pendente da dívida de abertura. O valor entra uma vez na fatura, sem criar despesa nem alterar o saldo do cartão."}</AlertDescription></Alert>
     <FormField label="Cartão" name="cardAccountId" value={cardId} onChange={event => { setCardId(event.target.value); updateAmount(""); }} options={[["", "Selecione um cartão"], ...cards.map(card => [card.id, card.name] as [string, string])]} />
-    <FormField key={cardId} label="Fatura aberta" name="statementId" required={Boolean(source)} options={[["", source ? "Selecione a fatura de destino" : "Usar fatura aberta com lançamentos"], ...openStatements.map(statement => [statement.id, `Vence em ${formatDate(statement.dueOn)}`] as [string, string])]} />
+    <FormField key={cardId} label={source ? "Fatura de destino" : "Fatura aberta"} name="statementId" required={Boolean(source)} onChange={() => setConfirmed(false)} options={[["", source ? "Selecione a fatura de destino" : "Usar fatura aberta com lançamentos"], ...statementOptions.map(statement => [statement.id, source
+      ? `${formatDate(statement.closingOn!)} · ${formatDate(statement.dueOn)}`
+      : `Vence em ${formatDate(statement.dueOn)}`] as [string, string])]} />
     {source ? <>
       <input type="hidden" name="sourceStatementId" value={source.id} />
       <input type="hidden" name="amountMinor" value={majorInputFromMinor(source.openingDebtMinor!)} />
+      <FormField key={source.id} label="Motivo da correção" name="reason" className="sm:col-span-2" />
     </> : <div className="grid min-w-0 gap-2 sm:col-span-2">
       <FormField label="Valor pendente" name="amountMinor" placeholder="800,00" value={amount} onChange={event => updateAmount(event.target.value)} />
       <Button type="button" variant="outline" className="min-h-11 justify-self-start" disabled={busy || !fullAmount} onClick={() => updateAmount(fullAmount)}>Usar valor inicial inteiro</Button>
     </div>}
     <Field orientation="horizontal" className="sm:col-span-2">
       <Input id="confirms-outstanding-debt" name="confirmsOutstandingDebt" type="checkbox" required className="size-5 min-h-5 w-5" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-      <FieldLabel htmlFor="confirms-outstanding-debt">{source ? "Confirmo que a dívida deve somar à fatura de destino" : "Confirmo que o valor ainda está pendente e não consta em outra fatura"}</FieldLabel>
+      <FieldLabel htmlFor="confirms-outstanding-debt">{source ? "Confirmo a transferência do valor integral para a fatura de destino" : "Confirmo que o valor ainda está pendente e não consta em outra fatura"}</FieldLabel>
     </Field>
   </>;
 }
@@ -376,12 +379,12 @@ export function ActionDialog({ action, busy, message, close, submit, references,
       <div ref={actionsRef} className={`grid border-t sm:flex sm:justify-end ${presentation === "inline" ? "fixed inset-x-0 bottom-[var(--mobile-navigation-height)] z-20 grid-cols-[auto_minmax(0,1fr)] gap-3 bg-card p-4 sm:px-6 md:static md:mt-2 md:px-0 md:pb-0 [&>button]:h-auto [&>button]:min-h-11 [&>button]:whitespace-normal [&>button]:py-3" : "grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2 bg-card pt-3"}`}>
         {pendingPreview && <Button type="button" variant="outline" disabled={busy} onClick={() => { clearPreview(); requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>("input:not([type=hidden]),select")?.focus()); }}>Editar dados</Button>}
         {!pendingPreview && <Button type="button" onClick={close} disabled={busy || loading} variant="outline">Cancelar</Button>}
-        <Button type="submit" disabled={busy || loading || (action === "configureCard" && !cardSettingsReady)}>{busy ? (pendingPreview ? "Salvando…" : "Validando…") : pendingReverseReview ? "Confirmar reversão" : pendingPreview ? "Confirmar e salvar" : ["income", "expense", "transfer", "purchase", "cashback", "refund", "payment", "statementAdjustment"].includes(action) ? "Revisar transação" : action === "cancelForecast" ? "Confirmar cancelamento" : action === "reverse" ? "Revisar reversão" : actionLabels[action]}</Button>
+        <Button type="submit" disabled={busy || loading || (action === "configureCard" && !cardSettingsReady)}>{busy ? (pendingPreview ? "Salvando…" : "Validando…") : pendingReverseReview ? "Confirmar reversão" : pendingPreview ? "Confirmar e salvar" : ["income", "expense", "transfer", "purchase", "cashback", "refund", "payment", "statementAdjustment"].includes(action) ? "Revisar transação" : action === "cancelForecast" ? "Confirmar cancelamento" : action === "reverse" ? "Revisar reversão" : action === "allocateOpeningDebt" ? "Salvar vínculo" : actionLabels[action]}</Button>
       </div>
     </form>
   </>;
   const title = action === "income" || action === "expense" ? "Nova transação" : actionLabels[action];
-  const description = openingDebtUnavailable ? "Nenhum cartão com dívida inicial disponível para vínculo." : action === "cancelForecast" ? "Confira a previsão antes de cancelar." : "Confira os dados da operação. Para valores em reais, use o formato 2500,00.";
+  const description = openingDebtUnavailable ? "Nenhum cartão disponível para vínculo ou correção no período consultado." : action === "allocateOpeningDebt" ? "Confira o valor e a fatura que deve receber a dívida inicial." : action === "cancelForecast" ? "Confira a previsão antes de cancelar." : "Confira os dados da operação. Para valores em reais, use o formato 2500,00.";
 
   if (presentation === "inline") return <PendingContext value={busy || loading}>
     <div className="w-full">

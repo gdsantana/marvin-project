@@ -144,7 +144,7 @@ export function Workspace({ section, accountId }: { section: Section; accountId?
     Promise.all([
       fetch("/api/v1/accounts", { cache: "no-store" }), fetch("/api/v1/categories", { cache: "no-store" }),
       fetch(`/api/v1/transactions?from=${transactionFrom}&to=${transactionTo}`, { cache: "no-store" }),
-      fetch(`/api/v1/statements?from=${statementFrom}&to=${statementTo}&includePending=true`, { cache: "no-store" }),
+      fetch(`/api/v1/statements?from=${statementFrom}&to=${statementTo}&includePending=true&includeOpeningDebtTargets=true`, { cache: "no-store" }),
       fetch("/api/v1/institutions", { cache: "no-store" }),
       fetch(`/api/v1/expense-forecasts?from=${forecastFrom}&to=${forecastTo}&includePending=true`, { cache: "no-store" }),
     ]).then(async ([accounts, categories, transactions, statements, institutions, expenseForecasts]) => {
@@ -159,7 +159,13 @@ export function Workspace({ section, accountId }: { section: Section; accountId?
       previousTransactions.current = snapshot;
       setLoadedHistoryScope(scope);
       setHasData(true);
-      setReferences({ accounts: responses[0].data, categories: responses[1].data, transactions: responses[2].data, statements: responses[3].data, institutions: responses[4].data });
+      const statementRows = responses[3].data as StatementOption[];
+      const isEmpty = (statement: StatementOption) => !statement.openingDebtMinor && statement.items?.length === 0 && statement.paidMinor === "0";
+      setReferences({
+        accounts: responses[0].data, categories: responses[1].data, transactions: responses[2].data, institutions: responses[4].data,
+        statements: statementRows.filter(statement => !isEmpty(statement)),
+        openingDebtTargets: statementRows.filter(isEmpty),
+      });
       setForecasts(responses[5].data);
     }).catch(error => { if (!cancelled) setDataError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar os dados. Tente novamente."); })
       .finally(() => { if (!cancelled) setDataLoading(false); });
@@ -361,7 +367,7 @@ export function Workspace({ section, accountId }: { section: Section; accountId?
           {(section === "overview" || section === "statements") && openingDebtCards(references).length > 0 &&
             <Alert className="mb-4">
               <AlertDescription className="flex flex-wrap items-center gap-2">
-                <span>Confira a dívida inicial dos cartões e vincule o valor pendente à fatura aberta correspondente.</span>
+                <span>Vincule a dívida inicial ou corrija a fatura associada.</span>
                 <Button className="min-h-11" variant="outline" onClick={() => setForm("allocateOpeningDebt")}>{actionLabels.allocateOpeningDebt}</Button>
               </AlertDescription>
             </Alert>}

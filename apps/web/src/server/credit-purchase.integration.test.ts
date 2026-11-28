@@ -181,7 +181,18 @@ test("credit purchase API persists installments and protects paid statement cycl
     assert.equal((await post("statements/opening-debt", "misplaced-opening-debt", {
       cardAccountId: correctionCardId, statementId: later.id, amountMinor: "80000", confirmsOutstandingDebt: true,
     })).status, 200);
+    const octoberPurchase = await post("transactions/credit-purchase", "paid-target-purchase", {
+      ...purchase, cardAccountId: correctionCardId, occurredOn: "2026-10-01",
+    });
+    assert.equal(octoberPurchase.status, 201);
+    const octoberId = (await octoberPurchase.json()).data.value.items[0].statementId as string;
+    await service.closeStatement(octoberId, "paid-target-close");
+    await service.payStatement({
+      statementId: octoberId, fromAccountId: checkingAccountId, amountMinor: "2500", occurredOn: "2026-10-28",
+      description: "Pay October statement", source: "manual", reviewStatus: "confirmed",
+    }, "paid-target-pay");
     const move = { cardAccountId: correctionCardId, sourceStatementId: later.id, statementId: earlierId, amountMinor: "80000", confirmsOutstandingDebt: true };
+    assert.equal((await post("statements/opening-debt", "paid-target-move", { ...move, statementId: octoberId, reason: "Fatura já paga" })).status, 409);
     assert.equal((await post("statements/opening-debt", "wrong-debt-amount", { ...move, amountMinor: "1" })).status, 409);
     assert.equal((await service.statementDetail(later.id)).billedMinor, 80000n);
     assert.equal((await post("statements/opening-debt", "move-opening-debt", move)).status, 200);
@@ -194,6 +205,60 @@ test("credit purchase API persists installments and protects paid statement cycl
       ...purchase, cardAccountId: correctionCardId, occurredOn: "2026-12-01",
     })).status, 201);
     assert.equal((await service.statementForecast("2026-12-01", "2026-12-31")).BRL!.find(row => row.statementId === later.id)?.billedMinor, "2500");
+
+    const newCardId = await service.createAccount({
+      name: "Card opened after November closing", type: "credit_card", currency: "BRL", openingBalanceMinor: -10000n, openingDate: "2026-11-25", institutionId,
+      cardSettings: { creditLimitMinor: null, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" },
+    }, "closed-target-card");
+    const decemberPurchase = await post("transactions/credit-purchase", "closed-target-purchase", {
+      ...purchase, cardAccountId: newCardId, occurredOn: "2026-11-26",
+    });
+    assert.equal(decemberPurchase.status, 201);
+    const decemberId = (await decemberPurchase.json()).data.value.items[0].statementId as string;
+    const closedTarget = await service.createStatement({
+      cardAccountId: newCardId, cycleStartOn: "2026-10-20", closingOn: "2026-11-20", dueOn: "2026-11-28",
+    });
+    await service.closeStatement(closedTarget.id, "closed-target-close");
+    assert.equal((await service.statementDetail(closedTarget.id)).status, "paid");
+    const period = "2026-11-01", end = "2026-11-30";
+    assert.ok(!(await service.statementForecast(period, end, true)).BRL?.some(row => row.statementId === closedTarget.id));
+    const correctionOptions = await GET(new Request(
+      `http://localhost/api/v1/statements?from=${period}&to=${end}&includePending=true&includeOpeningDebtTargets=true`,
+      { headers: { authorization: `Bearer ${process.env.MCP_API_TOKEN}` } },
+    ), { params: Promise.resolve({ path: ["statements"] }) });
+    assert.equal(correctionOptions.status, 200);
+    assert.ok((await correctionOptions.json()).data.some((row: { id: string }) => row.id === closedTarget.id));
+
+    const closedMove = {
+      cardAccountId: newCardId, sourceStatementId: decemberId, statementId: closedTarget.id,
+      amountMinor: "10000", confirmsOutstandingDebt: true, reason: "Vínculo pertence à fatura de novembro",
+    };
+    assert.equal((await post("statements/opening-debt", "closed-target-no-reason", { ...closedMove, reason: undefined })).status, 409);
+    assert.equal((await post("statements/opening-debt", "closed-target-missing-id", { ...closedMove, statementId: undefined })).status, 400);
+    assert.equal((await post("statements/opening-debt", "closed-target-other-card", { ...closedMove, statementId: earlierId })).status, 409);
+    const [correction, replay] = await Promise.all([
+      post("statements/opening-debt", "closed-target-move", closedMove),
+      post("statements/opening-debt", "closed-target-move", closedMove),
+    ]);
+    for (const response of [correction, replay]) {
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).data.id, closedTarget.id);
+    }
+    assert.equal((await post("statements/opening-debt", "closed-target-stale", closedMove)).status, 409);
+    const { rows: [claim] } = await pool.query("SELECT result FROM idempotency_claims WHERE key = $1", ["closed-target-move"]);
+    assert.equal(claim.result.reason, closedMove.reason);
+    assert.equal(claim.result.sourceStatementId, decemberId);
+    assert.equal((await service.statementDetail(closedTarget.id)).billedMinor, 10000n);
+    assert.equal((await service.statementDetail(closedTarget.id)).remainingMinor, 10000n);
+    assert.equal((await service.statementDetail(decemberId)).billedMinor, 2500n);
+    assert.equal((await service.statementDetail(decemberId)).items.length, 1);
+    assert.equal(await service.accountBalance(newCardId), -12500n);
+
+    await service.payStatement({
+      statementId: closedTarget.id, fromAccountId: checkingAccountId, amountMinor: "10000", occurredOn: "2026-11-28",
+      description: "Pay corrected November statement", source: "manual", reviewStatus: "confirmed",
+    }, "closed-target-pay");
+    await assert.rejects(pool.query("UPDATE card_statements SET opening_debt_minor = NULL WHERE id = $1", [closedTarget.id]), { code: "23514" });
 
     const defaultCardId = await service.createAccount({
       name: "Card for automatic selection", type: "credit_card", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-10-01", institutionId,
