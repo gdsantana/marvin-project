@@ -34,7 +34,7 @@ MOCK
 chmod +x "$tmp/bin/curl" "$tmp/bin/docker"
 export PATH="$tmp/bin:$PATH" TEST_CURL_LOG="$tmp/curl.log" TEST_LOG="$tmp/docker.log" MARVIN_BACKUP_DIR="$tmp/backups" TEST_BUNDLE="$tmp/bundle.tar.gz"
 cd "$tmp/install"
-printf 'invalid\ns\n' | bash update-homelab.sh v0.1.0 > "$tmp/success.log"
+printf 'invalid\ny\n' | bash update-homelab.sh v0.1.0 > "$tmp/success.log"
 test "$(cat .marvin/deployed-version)" = v0.1.0
 test "$(find "$tmp/backups" -name '*.dump' | wc -l)" -eq 1
 rg -q 'pull web mcp' "$TEST_LOG"
@@ -42,7 +42,15 @@ rg -q 'run --rm --no-deps migrate' "$TEST_LOG"
 rg -q 'up -d --no-deps --wait web' "$TEST_LOG"
 rg -q 'up -d --no-deps --wait mcp' "$TEST_LOG"
 if rg -q 'up .* db|pull .* db' "$TEST_LOG"; then echo 'DB must not be updated' >&2; exit 1; fi
-printf 's\n' | bash update-homelab.sh > "$tmp/latest.log"
+rm .marvin/deployed-version
+: > "$TEST_LOG"
+bash update-homelab.sh -y v0.1.0 < /dev/null > "$tmp/yes.log"
+test "$(cat .marvin/deployed-version)" = v0.1.0
+rg -q 'run --rm --no-deps migrate' "$TEST_LOG"
+: > "$TEST_LOG"
+bash update-homelab.sh v0.1.0 -y < /dev/null > "$tmp/yes-trailing.log"
+test "$(cat .marvin/deployed-version)" = v0.1.0
+printf 'y\n' | bash update-homelab.sh > "$tmp/latest.log"
 test "$(cat .marvin/deployed-version)" = v0.1.0
 rg -q '/releases/latest' "$TEST_CURL_LOG"
 : > "$TEST_LOG"
@@ -59,12 +67,14 @@ for mode in unstable invalid mismatch; do
 done
 rm .marvin/deployed-version
 : > "$TEST_LOG"
-if printf 's\n' | FAIL_MIGRATION=1 bash update-homelab.sh v0.1.0 > "$tmp/failure.log" 2>&1; then
+if printf 'y\n' | FAIL_MIGRATION=1 bash update-homelab.sh v0.1.0 > "$tmp/failure.log" 2>&1; then
   echo 'Migration failure was ignored' >&2; exit 1
 fi
 test ! -e .marvin/deployed-version
 if rg -q 'up -d --no-deps --wait' "$TEST_LOG"; then echo 'Apps started after migration failure' >&2; exit 1; fi
 : > "$TEST_LOG"
+if bash update-homelab.sh -x > "$tmp/invalid-flag.log" 2>&1; then echo 'Invalid flag was accepted' >&2; exit 1; fi
+test ! -s "$TEST_LOG"
 if bash update-homelab.sh v0.2.0-rc.1 > "$tmp/prerelease.log" 2>&1; then echo 'Pre-release was accepted' >&2; exit 1; fi
 test ! -s "$TEST_LOG"
 if FAIL_DOWNLOAD=1 bash update-homelab.sh v0.1.0 > "$tmp/download.log" 2>&1; then echo 'Missing bundle was accepted' >&2; exit 1; fi
@@ -72,6 +82,6 @@ test ! -s "$TEST_LOG"
 if FAIL_PULL=1 bash update-homelab.sh v0.1.0 > "$tmp/pull.log" 2>&1; then echo 'Image pull failure was ignored' >&2; exit 1; fi
 if rg -q 'stop mcp web' "$TEST_LOG"; then echo 'Services stopped after image pull failure' >&2; exit 1; fi
 : > "$TEST_LOG"
-if printf 's\n' | FAIL_BACKUP=1 bash update-homelab.sh v0.1.0 > "$tmp/backup-failure.log" 2>&1; then echo 'Backup failure was ignored' >&2; exit 1; fi
+if FAIL_BACKUP=1 bash update-homelab.sh -y v0.1.0 < /dev/null > "$tmp/backup-failure.log" 2>&1; then echo 'Backup failure was ignored' >&2; exit 1; fi
 if rg -q 'run --rm --no-deps migrate|up -d --no-deps --wait' "$TEST_LOG"; then echo 'Update continued after backup failure' >&2; exit 1; fi
 printf 'update-homelab: success and failure paths passed\n'

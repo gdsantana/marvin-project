@@ -32,9 +32,10 @@ Para atualizar uma instalação existente para a última release estável públi
 ```bash
 ./update-homelab.sh
 # Ou selecione uma versão: ./update-homelab.sh vX.Y.Z
+# Ou pule a confirmação: ./update-homelab.sh -y
 ```
 
-O atualizador baixa Web e MCP da mesma versão, faz backup, aplica migrations e reinicia os dois serviços. O PostgreSQL tem ciclo de atualização separado. Revise as notas e bloqueie o acesso pelo proxy e Hermes antes da confirmação; siga o [guia de operação](docs/deployment.md#atualização-de-instalação-existente) para backups, recuperação e verificação.
+O atualizador baixa Web e MCP da mesma versão, faz backup, aplica migrations e reinicia os dois serviços. O PostgreSQL tem ciclo de atualização separado. Revise as notas e bloqueie o acesso pelo proxy e Hermes antes da confirmação; siga o [guia de operação](docs/deployment.md#atualização-de-instalação-existente) para backups, recuperação e verificação. Com `-y`, o script segue direto após baixar as imagens e verificar o banco, sem perguntar.
 
 Releases usam Release Please: mudanças convencionais integradas à `main` acumulam-se em um PR de release. Quando esse PR é integrado, o workflow gera a tag, publica imagens Web/MCP no GHCR e anexa os arquivos de instalação. O deploy no homelab é manual. A release estará pronta para instalar quando contiver `marvin-deploy.tar.gz`.
 
