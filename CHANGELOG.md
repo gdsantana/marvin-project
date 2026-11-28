@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/gdsantana/marvin-project/compare/v0.4.1...v0.5.0) (2026-11-28)
+
+
+### Features
+
+* permite corrigir o vínculo da dívida inicial do cartão ([#44](https://github.com/gdsantana/marvin-project/issues/44)) ([731e2aa](https://github.com/gdsantana/marvin-project/commit/731e2aa34094dff983901bd3b61be2f224c3ed61))
+
 ## [0.4.1](https://github.com/gdsantana/marvin-project/compare/v0.4.0...v0.4.1) (2026-11-27)
 
 
