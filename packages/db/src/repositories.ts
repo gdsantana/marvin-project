@@ -228,9 +228,9 @@ function createContext(db: Database): TransactionContext {
           set: { status: value.status, updatedAt: new Date() },
         });
       },
-      async setOpeningDebt(id, amount) {
+      async setOpeningDebt(id, amount, status = "open") {
         const [updated] = await db.update(cardStatements).set({ openingDebtMinor: amount, updatedAt: new Date() })
-          .where(and(eq(cardStatements.id, id), eq(cardStatements.status, "open"),
+          .where(and(eq(cardStatements.id, id), eq(cardStatements.status, status),
             amount === null ? isNotNull(cardStatements.openingDebtMinor) : isNull(cardStatements.openingDebtMinor)))
           .returning({ id: cardStatements.id });
         if (!updated) throw new DomainError("CONFLICT", "O estado da fatura ou da dívida de abertura mudou.");

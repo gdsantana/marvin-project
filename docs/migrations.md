@@ -68,3 +68,10 @@ do menor saldo assinado. A migration não vincula nem reescreve faturas existent
 Atualiza o gatilho para liberar um vínculo exclusivamente em fatura aberta
 sem itens ou pagamentos. A API move o valor integral para outro ciclo aberto
 na mesma transação. A migration por si só preserva os vínculos existentes.
+
+### Migration 0008 — Correção explícita do vínculo da dívida de abertura
+
+Atualiza o gatilho para aceitar a retirada do vínculo de uma fatura aberta
+com itens e o recebimento do valor por uma fatura fechada. O gatilho recusa
+alterações em faturas com pagamentos e alterações de status junto com o
+vínculo. A migration preserva os vínculos existentes.

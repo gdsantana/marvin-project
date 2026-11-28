@@ -57,6 +57,13 @@
       "when": 1795816200000,
       "tag": "0007_move_statement_opening_debt",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795852800000,
+      "tag": "0008_correct_statement_opening_debt",
+      "breakpoints": true
     }
   ]
 }

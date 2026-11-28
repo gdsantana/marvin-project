@@ -40,3 +40,10 @@ cartão que já tenha lançamentos. A fatura de origem deve estar aberta e sem
 itens ou pagamentos. A operação move o valor integral em uma única transação.
 O ciclo de origem fica disponível para receber compras futuras e só volta a
 aparecer na listagem quando tiver movimento.
+
+Com motivo explícito, a origem pode ter itens e o destino pode ser uma fatura
+anterior fechada, inclusive de um ciclo anterior à data de abertura do cartão
+no Marvin. A origem continua aberta e ambas devem estar sem pagamentos.
+A correção conserva o valor, o fechamento e os itens das duas faturas.
+O registro de idempotência guarda o motivo, o valor, as duas referências e o
+instante da correção na mesma transação.

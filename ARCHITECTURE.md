@@ -159,8 +159,10 @@ e o PostgreSQL incluem o valor na cobrança e no limite de pagamento. Para
 cartões existentes, Web e MCP usam a mesma vinculação explícita a uma fatura
 aberta. A consulta de contas identifica a dívida de abertura sem vínculo em
 todo o histórico. Visão geral e Faturas sinalizam essa pendência e oferecem o
-formulário de vinculação. O domínio permite mover um vínculo isolado entre
-faturas abertas sob as regras do [ADR 0017](docs/adr/0017-statement-opening-debt.md).
+formulário de vinculação. Web e MCP também permitem corrigir explicitamente
+o vínculo para uma fatura anterior, inclusive fechada, conforme o
+[ADR 0017](docs/adr/0017-statement-opening-debt.md). O domínio move o valor em
+uma transação serializável e registra o motivo no resultado da idempotência.
 
 Complementa §§3–6: contrato `correctOpeningBalanceSchema`, serviço
 `FinanceService.correctOpeningBalance`, endpoint POST `accounts/opening-balance`

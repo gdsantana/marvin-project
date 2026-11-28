@@ -46,7 +46,7 @@ export interface TransactionContext {
   readonly statements: {
     get(id: UUID): Promise<Statement | null>; findByClosingDate(cardAccountId: UUID, closingOn: string): Promise<Statement | null>;
     list(cardAccountId: UUID, from?: string, to?: string): Promise<Statement[]>; save(value: Statement): Promise<void>;
-    setOpeningDebt(id: UUID, amount: Minor | null): Promise<void>;
+    setOpeningDebt(id: UUID, amount: Minor | null, status?: "open" | "closed"): Promise<void>;
     addItems(values: Array<Omit<StatementItem, "id">>): Promise<StatementItem[]>; items(id: UUID): Promise<StatementItem[]>;
   };
   readonly installmentPlans: { save(value: InstallmentPlan): Promise<void>; getByPurchase(id: UUID): Promise<InstallmentPlan | null> };
@@ -155,7 +155,7 @@ export class FinanceService {
   async allocateOpeningDebt(input: AllocateOpeningDebtInput, key: string): Promise<UUID> {
     const parsed = allocateOpeningDebtSchema.safeParse(input);
     if (!parsed.success) return fail("VALIDATION_ERROR", "Informe o valor pendente e confirme a dívida de abertura.");
-    return (await this.idempotent("allocateOpeningDebt", key, parsed.data, async tx => {
+    const result = await this.idempotent("allocateOpeningDebt", key, parsed.data, async tx => {
       const card = await this.requireAccount(tx, parsed.data.cardAccountId);
       if (card.type !== "credit_card") return fail("INVALID_ACCOUNT_TYPE", "Selecione um cartão de crédito.");
       const amount = BigInt(parsed.data.amountMinor);
@@ -163,16 +163,23 @@ export class FinanceService {
       const source = statements.find(statement => statement.openingDebtMinor != null);
       let statement = statements.find(row => row.id === parsed.data.statementId);
       if (parsed.data.sourceStatementId) {
+        const { reason } = parsed.data;
         if (!source || source.id !== parsed.data.sourceStatementId || source.status !== "open" || source.openingDebtMinor !== amount
-          || !statement || statement.status !== "open" || statement.closingOn >= source.closingOn
-          || statement.closingOn <= card.openingDate) return fail("CONFLICT", "Selecione duas faturas abertas do mesmo cartão e confirme o valor original do vínculo.");
-        const [sourceItems, sourcePayments, targetItems] = await Promise.all([
-          tx.statements.items(source.id), tx.payments.list(source.id), tx.statements.items(statement.id),
+          || !statement || statement.closingOn >= source.closingOn
+          || (statement.status !== "open" && !(reason && statement.status === "closed"))) {
+          return fail("CONFLICT", "Selecione a fatura de origem aberta e uma fatura anterior do mesmo cartão. Confirme o valor integral do vínculo.");
+        }
+        const [sourcePayments, targetPayments] = await Promise.all([
+          tx.payments.list(source.id), tx.payments.list(statement.id),
         ]);
-        if (sourceItems.length || sourcePayments.length || !targetItems.length) return fail("CONFLICT", "Só é possível mover um vínculo isolado para uma fatura anterior com lançamentos.");
+        if (sourcePayments.length || targetPayments.length) return fail("CONFLICT", "A correção exige faturas sem pagamentos registrados.");
+        if (!reason && (statement.closingOn <= card.openingDate || (await tx.statements.items(source.id)).length
+          || !(await tx.statements.items(statement.id)).length)) {
+          return fail("CONFLICT", "Informe o motivo para corrigir o vínculo entre essas faturas.");
+        }
         await tx.statements.setOpeningDebt(source.id, null);
-        await tx.statements.setOpeningDebt(statement.id, amount);
-        return statement.id;
+        await tx.statements.setOpeningDebt(statement.id, amount, statement.status);
+        return reason ? { ...parsed.data, statementId: statement.id, correctedAt: new Date().toISOString() } : statement.id;
       }
       if (amount > -card.openingBalanceMinor) return fail("VALIDATION_ERROR", "O valor supera a dívida registrada na abertura do cartão.");
       if (source) return fail("CONFLICT", "A dívida de abertura já foi vinculada a uma fatura.");
@@ -195,7 +202,8 @@ export class FinanceService {
       if (!statement || statement.status !== "open" || statement.closingOn <= card.openingDate) return fail("CONFLICT", "Selecione uma fatura aberta do cartão posterior à abertura.");
       await tx.statements.setOpeningDebt(statement.id, amount);
       return statement.id;
-    })).value;
+    });
+    return typeof result.value === "string" ? result.value : result.value.statementId;
   }
 
   async configureCard(input: CardSettings & { accountId: UUID }, key: string): Promise<void> {
@@ -548,14 +556,19 @@ export class FinanceService {
     });
   }
 
-  async statementForecast(from: string, to: string, includePending = false): Promise<Record<string, Array<{ statementId: UUID; dueOn: string; billedMinor: string; paidMinor: string; remainingMinor: string }>>> {
+  async statementForecast(from: string, to: string, includePending = false, includeOpeningDebtTargets = false): Promise<Record<string, Array<{ statementId: UUID; dueOn: string; billedMinor: string; paidMinor: string; remainingMinor: string }>>> {
     return this.repository.transaction(async tx => {
       const forecast: Record<string, Array<{ statementId: UUID; dueOn: string; billedMinor: string; paidMinor: string; remainingMinor: string }>> = {};
       for (const account of await tx.accounts.list()) {
         if (account.type !== "credit_card") continue;
-        for (const statement of await tx.statements.list(account.id)) {
+        const statements = await tx.statements.list(account.id);
+        const source = includeOpeningDebtTargets && !account.isArchived
+          ? statements.find(statement => statement.status === "open" && statement.openingDebtMinor != null)
+          : undefined;
+        for (const statement of statements) {
           const [items, payments] = await Promise.all([tx.statements.items(statement.id), tx.payments.list(statement.id)]);
-          if (statement.openingDebtMinor == null && items.length === 0 && payments.length === 0) continue;
+          const isEmptyCorrectionTarget = source && statement.status === "closed" && statement.closingOn < source.closingOn;
+          if (!isEmptyCorrectionTarget && statement.openingDebtMinor == null && items.length === 0 && payments.length === 0) continue;
           const billed = statementBilled(statement, items);
           const paid = payments.reduce((sum, payment) => sum + payment.amountMinor, 0n);
           if ((statement.dueOn < from || statement.dueOn > to) && !(includePending && billed > paid)) continue;
