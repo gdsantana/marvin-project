@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/gdsantana/marvin-project/compare/v0.5.0...v0.6.0) (2026-11-28)
+
+
+### Features
+
+* **db:** add operational financial wipe ([614fa19](https://github.com/gdsantana/marvin-project/commit/614fa19e0e24162aed2a7ba74e9a8fe90adece44))
+* **scripts:** add -y flag and translate update-homelab to English ([#46](https://github.com/gdsantana/marvin-project/issues/46)) ([7c73033](https://github.com/gdsantana/marvin-project/commit/7c73033e9aab3f69e9e761cafea6620ea6adbfa7))
+
 ## [0.5.0](https://github.com/gdsantana/marvin-project/compare/v0.4.1...v0.5.0) (2026-11-28)
 
 
