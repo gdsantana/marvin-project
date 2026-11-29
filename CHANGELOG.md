@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/gdsantana/marvin-project/compare/v0.6.0...v0.7.0) (2026-11-29)
+
+
+### Features
+
+* **web:** refina a interface financeira e padroniza a navegação por período ([4fab1ac](https://github.com/gdsantana/marvin-project/commit/4fab1acf3439201768dd4b3302a3a098f01b68ba))
+
 ## [0.6.0](https://github.com/gdsantana/marvin-project/compare/v0.5.0...v0.6.0) (2026-11-28)
 
 
