@@ -734,7 +734,10 @@ vínculo. Ver ADR 0017.
 
 Um vínculo isolado em fatura aberta sem itens ou pagamentos pode ser movido,
 mediante confirmação, para uma fatura aberta anterior com lançamentos do
-mesmo cartão. O valor deixa a origem e entra no destino na mesma transação.
+mesmo cartão. Com motivo explícito, a origem pode ter lançamentos e a
+fatura anterior pode estar fechada. Ambas devem estar sem pagamentos.
+O valor deixa a origem e entra no destino na mesma transação. O saldo inicial,
+as compras e o histórico de movimentações são preservados.
 
 O total faturado usa `opening_debt_minor + SUM(card_statement_items.amount_minor)`,
 com dívida ausente tratada como zero. Uma compra de R$ 50 em um cartão com

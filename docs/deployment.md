@@ -267,9 +267,10 @@ No diretório de instalação, execute:
 
 ```bash
 ./update-homelab.sh vX.Y.Z
+# Ou pule a confirmação: ./update-homelab.sh -y
 ```
 
-A versão é opcional: `./update-homelab.sh` consulta a última release estável publicada; `./update-homelab.sh vX.Y.Z` seleciona uma versão específica. O script usa `curl` e `jq`, sem `gh` nem login, para consultar releases públicas e só continua se conseguir baixar o anexo de deploy. Releases em rascunho, pré-releases e tags fora do formato vX.Y.Z são recusadas. Baixa as imagens Web/MCP da mesma tag, verifica que o banco está disponível e pede confirmação. Revise as notas, migrations e compatibilidade antes de confirmar; bloqueie o acesso pelo proxy e Hermes, pois o script não controla esses acessos. Ele para Web/MCP, cria um dump, confere seu catálogo, aplica migrations com a imagem Web e inicia Web e MCP em sequência, aguardando seus health checks. A aplicação de migrations usa `--no-deps`: o script não baixa, reinicia ou atualiza o container PostgreSQL. Atualizar a versão da imagem do banco é uma operação separada; trocar a major requer migração de dados específica.
+A versão é opcional: `./update-homelab.sh` consulta a última release estável publicada; `./update-homelab.sh vX.Y.Z` seleciona uma versão específica. Use `-y` (ou `--yes`) para pular a confirmação e continuar logo após baixar as imagens e verificar o banco. O script usa `curl` e `jq`, sem `gh` nem login, para consultar releases públicas e só continua se conseguir baixar o anexo de deploy. Releases em rascunho, pré-releases e tags fora do formato vX.Y.Z são recusadas. Baixa as imagens Web/MCP da mesma tag, verifica que o banco está disponível e pede confirmação, exceto com `-y`. Revise as notas, migrations e compatibilidade antes de confirmar; bloqueie o acesso pelo proxy e Hermes, pois o script não controla esses acessos. Ele para Web/MCP, cria um dump, confere seu catálogo, aplica migrations com a imagem Web e inicia Web e MCP em sequência, aguardando seus health checks. A aplicação de migrations usa `--no-deps`: o script não baixa, reinicia ou atualiza o container PostgreSQL. Atualizar a versão da imagem do banco é uma operação separada; trocar a major requer migração de dados específica.
 
 O dump fica em `/srv/backups/marvin`, ou em `MARVIN_BACKUP_DIR` se definida; mantenha esse diretório fora do volume do banco, com acesso restrito. O script registra a última versão concluída em `.marvin/deployed-version` e usa um lock local. A tag é uma referência de imagem que pode ser alterada no registry; a política do workflow recusa republicar uma versão após anexar o bundle. Para rastreabilidade adicional, registre os digests das imagens implantadas. Depois da atualização, copie o dump e checksum para outro host e teste restaurações periodicamente. O catálogo e os health checks não substituem restore e testes funcionais.
 
@@ -306,6 +307,20 @@ docker compose --env-file .env --env-file .env.ops -f infra/compose.yml ps
 Execute cada etapa apenas se a anterior tiver sucesso. Se a migration falhar, mantenha web/MCP parados e revise o erro; não retome a versão antiga sem conferir o estado do schema. Após sucesso, repita as verificações de login, leitura e MCP antes de liberar o proxy/Hermes. A janela de manutenção abrange backup, migration e verificações.
 
 Não use atualização automática irrestrita. Voltar a uma imagem antiga não desfaz migration aplicada; restauração é um procedimento controlado, que pode descartar gravações posteriores.
+
+## Limpeza financeira preservando login e categorias
+
+`db:wipe` é uma operação destrutiva executada pela role `marvin_migrator`. Apaga instituições, contas, cartões, lançamentos, faturas, parcelas, previsões, solicitações do Hermes e chaves de idempotência. Preserva o usuário, as sessões, as categorias (incluindo subcategorias e arquivadas), o schema e as migrations. Após a limpeza, cadastre as contas e os cartões com os saldos iniciais desejados.
+
+Pause o proxy e o Hermes, pare Web e MCP e teste a restauração do [backup](#backup-postgresql) em uma base isolada antes da limpeza. Confira o servidor e o nome da base exibidos pelo comando. Digite `APAGAR <nome-da-base>` no terminal só quando estiver pronto para apagar os dados dessa base.
+
+Use uma imagem do job `migrate` que inclua o comando. No deploy a partir do código-fonte, construa o job com `docker compose --env-file .env --env-file .env.ops -f infra/compose.yml build migrate`. Exemplo para esse deploy, na raiz do checkout:
+
+```bash
+docker compose --env-file .env --env-file .env.ops -f infra/compose.yml --profile ops run --rm --no-deps migrate pnpm db:wipe
+```
+
+Em uma instalação por pacote de release, use `--project-directory "$PWD" -f ".marvin/releases/$MARVIN_VERSION/compose.yml"`, com `MARVIN_VERSION` exportada a partir de `.marvin/deployed-version`, no lugar de `-f infra/compose.yml`. O PostgreSQL deve estar rodando durante a operação. Após o sucesso, inicie Web e MCP, confira o login, as categorias e as contas vazias e libere o proxy e o Hermes. Revise gravações pendentes do Hermes antes de retomá-las, pois as chaves antigas foram apagadas.
 
 ## Backup PostgreSQL
 

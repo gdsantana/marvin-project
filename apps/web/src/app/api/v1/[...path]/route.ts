@@ -65,7 +65,9 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       if (!dates.success) return dates.response;
       const includePending = z.enum(["true", "false"]).safeParse(url.searchParams.get("includePending") ?? "false");
       if (!includePending.success) return validationError(includePending.error);
-      const forecast = await service.statementForecast(dates.from, dates.to, includePending.data === "true");
+      const includeOpeningDebtTargets = z.enum(["true", "false"]).safeParse(url.searchParams.get("includeOpeningDebtTargets") ?? "false");
+      if (!includeOpeningDebtTargets.success) return validationError(includeOpeningDebtTargets.error);
+      const forecast = await service.statementForecast(dates.from, dates.to, includePending.data === "true", includeOpeningDebtTargets.data === "true");
       const statementIds = Object.values(forecast).flat().map(item => item.statementId);
       const statements = await Promise.all(statementIds.map(id => service.statementDetail(id)));
       return json(statements, 200, statementsResponseSchema);

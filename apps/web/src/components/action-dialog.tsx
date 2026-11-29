@@ -244,8 +244,8 @@ function OpeningDebtFields({ references }: { references: References }) {
   const openingBalance = BigInt(card?.openingBalanceMinor ?? "0");
   const fullAmount = openingBalance < 0n ? majorInputFromMinor((-openingBalance).toString()) : "";
   const source = references.statements.find(statement => statement.cardAccountId === cardId && statement.status === "open"
-    && statement.openingDebtMinor && statement.items?.length === 0);
-  const openStatements = source ? openingDebtMoveTargets(references.statements, source)
+    && statement.openingDebtMinor && statement.paidMinor === "0");
+  const statementOptions = source ? openingDebtMoveTargets([...references.statements, ...(references.openingDebtTargets ?? [])], source)
     : references.statements.filter(statement => statement.cardAccountId === cardId && statement.status === "open");
   function updateAmount(value: string) {
     setAmount(value);
@@ -253,20 +253,23 @@ function OpeningDebtFields({ references }: { references: References }) {
   }
   return <>
     <Alert role="note" className="sm:col-span-2"><AlertDescription>{source
-      ? `Mova ${formatMinor(source.openingDebtMinor!, source.currency)} da fatura com vencimento em ${formatDate(source.dueOn)} para uma fatura anterior com lançamentos.`
+      ? `Corrija o vínculo de ${formatMinor(source.openingDebtMinor!, source.currency)} da fatura que vence em ${formatDate(source.dueOn)}. Escolha uma fatura anterior sem pagamentos pela data de fechamento e de vencimento.`
       : "Vincule somente o valor ainda pendente da dívida de abertura. O valor entra uma vez na fatura, sem criar despesa nem alterar o saldo do cartão."}</AlertDescription></Alert>
     <FormField label="Cartão" name="cardAccountId" value={cardId} onChange={event => { setCardId(event.target.value); updateAmount(""); }} options={[["", "Selecione um cartão"], ...cards.map(card => [card.id, card.name] as [string, string])]} />
-    <FormField key={cardId} label="Fatura aberta" name="statementId" required={Boolean(source)} options={[["", source ? "Selecione a fatura de destino" : "Usar fatura aberta com lançamentos"], ...openStatements.map(statement => [statement.id, `Vence em ${formatDate(statement.dueOn)}`] as [string, string])]} />
+    <FormField key={cardId} label={source ? "Fatura de destino" : "Fatura aberta"} name="statementId" required={Boolean(source)} onChange={() => setConfirmed(false)} options={[["", source ? "Selecione a fatura de destino" : "Usar fatura aberta com lançamentos"], ...statementOptions.map(statement => [statement.id, source
+      ? `${formatDate(statement.closingOn!)} · ${formatDate(statement.dueOn)}`
+      : `Vence em ${formatDate(statement.dueOn)}`] as [string, string])]} />
     {source ? <>
       <input type="hidden" name="sourceStatementId" value={source.id} />
       <input type="hidden" name="amountMinor" value={majorInputFromMinor(source.openingDebtMinor!)} />
+      <FormField key={source.id} label="Motivo da correção" name="reason" className="sm:col-span-2" />
     </> : <div className="grid min-w-0 gap-2 sm:col-span-2">
       <FormField label="Valor pendente" name="amountMinor" placeholder="800,00" value={amount} onChange={event => updateAmount(event.target.value)} />
       <Button type="button" variant="outline" className="min-h-11 justify-self-start" disabled={busy || !fullAmount} onClick={() => updateAmount(fullAmount)}>Usar valor inicial inteiro</Button>
     </div>}
     <Field orientation="horizontal" className="sm:col-span-2">
       <Input id="confirms-outstanding-debt" name="confirmsOutstandingDebt" type="checkbox" required className="size-5 min-h-5 w-5" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-      <FieldLabel htmlFor="confirms-outstanding-debt">{source ? "Confirmo que a dívida deve somar à fatura de destino" : "Confirmo que o valor ainda está pendente e não consta em outra fatura"}</FieldLabel>
+      <FieldLabel htmlFor="confirms-outstanding-debt">{source ? "Confirmo a transferência do valor integral para a fatura de destino" : "Confirmo que o valor ainda está pendente e não consta em outra fatura"}</FieldLabel>
     </Field>
   </>;
 }
@@ -415,7 +418,8 @@ export function ActionDialog({ action, busy, message, close, submit, references,
   const submitLabel = pendingReverseReview ? "Confirmar reversão" : pendingPreview ? "Confirmar e salvar"
     : action === "payment" ? "Revisar pagamento" : action === "statementAdjustment" ? "Revisar ajuste"
     : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(action) ? "Revisar transação"
-    : action === "cancelForecast" ? "Confirmar cancelamento" : action === "reverse" ? "Revisar reversão" : actionLabels[action];
+    : action === "cancelForecast" ? "Confirmar cancelamento" : action === "reverse" ? "Revisar reversão"
+    : action === "allocateOpeningDebt" ? "Salvar vínculo" : actionLabels[action];
   const actions = !openingDebtUnavailable && <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 border-t bg-card px-4 py-3 sm:flex sm:justify-end sm:px-5 [&>button]:h-auto [&>button]:whitespace-normal">
     {pendingPreview && <Button type="button" variant="outline" disabled={busy} onClick={() => { clearPreview(); requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>("input:not([type=hidden]),select")?.focus()); }}>Editar dados</Button>}
     {!pendingPreview && <Button type="button" onClick={() => close()} disabled={busy} variant="outline">Cancelar</Button>}
@@ -437,8 +441,8 @@ export function ActionDialog({ action, busy, message, close, submit, references,
     </form>
   </>;
   const title = action === "income" || action === "expense" ? "Nova transação" : actionLabels[action];
-  const settingsDescriptions: Partial<Record<Action, string>> = { institution: "Cadastre uma instituição para organizar suas contas.", account: "Cadastre uma conta ou cartão e informe o saldo de abertura.", category: "Cadastre uma categoria para classificar seus lançamentos.", configureCard: "Ajuste o limite e as datas de fechamento e vencimento.", correctOpeningBalance: "Corrija o saldo registrado na abertura da conta ou cartão.", allocateOpeningDebt: "Vincule a dívida inicial do cartão a uma fatura." };
-  const description = openingDebtUnavailable ? "Confira por que os cartões estão indisponíveis." : settingsDescriptions[action] ?? (action === "close" ? "Fechar encerra este ciclo. O pagamento é registrado separadamente." : action === "payment" ? "Registre um pagamento total ou parcial da fatura." : action === "statementAdjustment" ? "A diferença aumenta a dívida do cartão e entra como despesa do mês." : action === "cancelForecast" ? "Confira a previsão antes de cancelar." : action === "realizeForecast" ? "Confira os dados para realizar a previsão." : action === "correct" ? "Atualize os dados ou a categoria do lançamento." : action === "reverse" ? "Confira o lançamento antes de cancelar." : "Confira os dados da operação.");
+  const settingsDescriptions: Partial<Record<Action, string>> = { institution: "Cadastre uma instituição para organizar suas contas.", account: "Cadastre uma conta ou cartão e informe o saldo de abertura.", category: "Cadastre uma categoria para classificar seus lançamentos.", configureCard: "Ajuste o limite e as datas de fechamento e vencimento.", correctOpeningBalance: "Corrija o saldo registrado na abertura da conta ou cartão.", allocateOpeningDebt: "Confira o valor e a fatura que deve receber a dívida inicial." };
+  const description = openingDebtUnavailable ? "Nenhum cartão disponível para vínculo ou correção no período consultado." : settingsDescriptions[action] ?? (action === "close" ? "Fechar encerra este ciclo. O pagamento é registrado separadamente." : action === "payment" ? "Registre um pagamento total ou parcial da fatura." : action === "statementAdjustment" ? "A diferença aumenta a dívida do cartão e entra como despesa do mês." : action === "cancelForecast" ? "Confira a previsão antes de cancelar." : action === "realizeForecast" ? "Confira os dados para realizar a previsão." : action === "correct" ? "Atualize os dados ou a categoria do lançamento." : action === "reverse" ? "Confira o lançamento antes de cancelar." : "Confira os dados da operação.");
 
   return <PendingContext value={busy || loading}><Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
     <DialogContent showCloseButton={false} className={`grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 ${action === "close" || simpleTransaction ? "sm:max-w-lg" : "sm:max-w-xl"}`} finalFocus={returnFocus ? { current: returnFocus } : true} initialFocus={() => formRef.current?.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea:not(:disabled)") ?? dialogTitleRef.current ?? true}>

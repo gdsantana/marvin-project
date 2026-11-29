@@ -15,6 +15,7 @@
     "db:generate": "node --env-file-if-exists=../../.env.ops node_modules/drizzle-kit/bin.cjs generate",
     "db:migrate": "node --env-file-if-exists=../../.env.ops --import tsx src/migrate.ts",
     "db:clean": "node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.ops --import tsx src/clean.ts",
+    "db:wipe": "node --env-file-if-exists=../../.env.ops --import tsx src/wipe.ts",
     "db:seed": "SEED_DEVELOPMENT=true node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.ops --import tsx src/seed.ts",
     "db:bootstrap-categories": "node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.ops --import tsx src/bootstrap-categories.ts",
     "db:provision-owner": "node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.ops --import tsx src/provision-owner.ts",

@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.6.0](https://github.com/gdsantana/marvin-project/compare/v0.5.0...v0.6.0) (2026-11-28)
+
+
+### Features
+
+* **db:** add operational financial wipe ([614fa19](https://github.com/gdsantana/marvin-project/commit/614fa19e0e24162aed2a7ba74e9a8fe90adece44))
+* **scripts:** add -y flag and translate update-homelab to English ([#46](https://github.com/gdsantana/marvin-project/issues/46)) ([7c73033](https://github.com/gdsantana/marvin-project/commit/7c73033e9aab3f69e9e761cafea6620ea6adbfa7))
+
+## [0.5.0](https://github.com/gdsantana/marvin-project/compare/v0.4.1...v0.5.0) (2026-11-28)
+
+
+### Features
+
+* permite corrigir o vínculo da dívida inicial do cartão ([#44](https://github.com/gdsantana/marvin-project/issues/44)) ([731e2aa](https://github.com/gdsantana/marvin-project/commit/731e2aa34094dff983901bd3b61be2f224c3ed61))
+
+## [0.4.1](https://github.com/gdsantana/marvin-project/compare/v0.4.0...v0.4.1) (2026-11-27)
+
+
+### Bug Fixes
+
+* sinaliza dívida inicial sem vínculo na fatura ([#41](https://github.com/gdsantana/marvin-project/issues/41)) ([bc380f8](https://github.com/gdsantana/marvin-project/commit/bc380f854a60b209eca517816983594c8b001bb8))
+
 ## [0.4.0](https://github.com/gdsantana/marvin-project/compare/v0.3.0...v0.4.0) (2026-11-26)
 
 
