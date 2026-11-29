@@ -3,6 +3,7 @@
 import { useListArrival } from "@/hooks/use-list-arrival";
 import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
+import { useId, useRef, useState } from "react";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
@@ -11,6 +12,7 @@ import { ExpenseDonutChart, MonthlyFinanceChart } from "./finance-charts";
 import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { visibleTransactions } from "./transaction-list";
 import { chartCoordinate, magnitude } from "./finance-chart-data";
+import { DateRangeDialog, type DateRange } from "./date-range-select";
 import { formatDate, formatCurrencyMinor, formatReportMonth, offsetReportMonth, reportPeriod, type ReportMonth, type ReportRange } from "@/components/finance-format";
 import type { CategoryReport } from "@finance/contracts";
 import { statementStatusLabel, type References, type ReportData, type TransactionOption } from "@/components/workspace-types";
@@ -140,37 +142,64 @@ function DashboardLink({ href, children }: { href: string; children: string }) {
   return <Link href={href} className="inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline">{children}<ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link>;
 }
 
-export function DashboardPeriodSelect({ range, setRange, label = "Período do resumo" }: { range: ReportRange; setRange: (range: ReportRange) => void; label?: string }) {
+type PeriodSelectProps = { label?: string } & (
+  | { range: ReportRange; setRange: (range: ReportRange) => void; allowCustom?: false }
+  | { range: ReportRange | DateRange; setRange: (range: ReportRange | DateRange) => void; allowCustom: true }
+);
+
+export function DashboardPeriodSelect({ label = "Período do resumo", ...props }: PeriodSelectProps) {
+  const [customOpen, setCustomOpen] = useState(false);
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const datesId = useId();
   const now = new Date();
-  const { from, to } = reportPeriod(range, now);
+  const range = typeof props.range === "string" ? props.range : "custom";
+  const custom = typeof props.range === "object" ? props.range : null;
+  const period = typeof props.range === "string" ? reportPeriod(props.range, now) : props.range;
+  const { from, to } = period;
   const currentMonth = reportPeriod("month", now).from;
   const anchor = range === "year" ? currentMonth : from;
   const presets = ["month", "last-month", "year"] as const;
-  const periods: ReportRange[] = range === "month" || range === "last-month" || range === "year" ? [...presets] : [range, ...presets];
+  const periods: ReportRange[] = range === "custom" || range === "month" || range === "last-month" || range === "year" ? [...presets] : [range, ...presets];
   const arrowClass = "inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-35 disabled:hover:bg-transparent pointer-fine:size-8";
 
   function selectMonth(month: ReportMonth) {
-    if (month === offsetReportMonth(currentMonth, 0)) setRange("month");
-    else if (month === offsetReportMonth(currentMonth, -1)) setRange("last-month");
-    else setRange(month);
+    if (month === offsetReportMonth(currentMonth, 0)) props.setRange("month");
+    else if (month === offsetReportMonth(currentMonth, -1)) props.setRange("last-month");
+    else props.setRange(month);
   }
 
   return <div role="group" aria-label="Navegação por período" className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5">
-    <button type="button" aria-label="Mês anterior" className={arrowClass} disabled={anchor <= "0001-01-01"} onClick={() => selectMonth(offsetReportMonth(anchor, -1))}>
+    <button type="button" aria-label="Mês anterior" className={arrowClass} disabled={Boolean(custom) || anchor <= "0001-01-01"} onClick={() => selectMonth(offsetReportMonth(anchor, -1))}>
       <ChevronLeftIcon className="size-4" aria-hidden="true" />
     </button>
-    <NativeSelect className="w-20 min-[360px]:w-24 [&>svg]:hidden [&>select]:rounded-full [&>select]:border-transparent [&>select]:bg-transparent [&>select]:px-1 [&>select]:text-center [&>select]:text-sm [&>select]:font-medium [&>select:hover]:bg-background pointer-fine:[&>select]:min-h-8" aria-label={label} aria-describedby="dashboard-period-dates" value={range} onChange={event => setRange(event.target.value as ReportRange)}>
+    <NativeSelect ref={selectRef} className={`${custom ? "w-24 min-[360px]:w-28" : "w-20 min-[360px]:w-24"} [&>svg]:hidden [&>select]:rounded-full [&>select]:border-transparent [&>select]:bg-transparent [&>select]:px-1 [&>select]:text-center [&>select]:text-sm [&>select]:font-medium [&>select:hover]:bg-background pointer-fine:[&>select]:min-h-8`} aria-label={label} aria-describedby={datesId} title={custom ? `${formatDate(from)} a ${formatDate(to)}` : undefined} value={range} onChange={event => {
+      const value = event.target.value;
+      if (value === "edit-custom") setCustomOpen(true);
+      else if (value !== "custom") props.setRange(value as ReportRange);
+    }}>
+      {custom && <NativeSelectOptGroup label={`${formatDate(from)} a ${formatDate(to)}`}><NativeSelectOption value="custom">{formatCustomPeriod(custom)}</NativeSelectOption></NativeSelectOptGroup>}
       {periods.map(value => {
         const period = reportPeriod(value, now);
         const label = value === "year" ? `Ano ${period.from.slice(0, 4)}` : formatReportMonth(period.from);
         return <NativeSelectOptGroup key={value} label={`${formatDate(period.from)} a ${formatDate(period.to)}`}><NativeSelectOption value={value}>{label}</NativeSelectOption></NativeSelectOptGroup>;
       })}
+      {props.allowCustom && <NativeSelectOption value="edit-custom">Período personalizado…</NativeSelectOption>}
     </NativeSelect>
-    <button type="button" aria-label="Próximo mês" className={arrowClass} disabled={anchor >= currentMonth} onClick={() => selectMonth(offsetReportMonth(anchor, 1))}>
+    <button type="button" aria-label="Próximo mês" className={arrowClass} disabled={Boolean(custom) || anchor >= currentMonth} onClick={() => selectMonth(offsetReportMonth(anchor, 1))}>
       <ChevronRightIcon className="size-4" aria-hidden="true" />
     </button>
-    <span id="dashboard-period-dates" aria-live="polite" className="sr-only"><time dateTime={from}>{formatDate(from)}</time> a <time dateTime={to}>{formatDate(to)}</time></span>
+    <span id={datesId} aria-live="polite" className="sr-only"><time dateTime={from}>{formatDate(from)}</time> a <time dateTime={to}>{formatDate(to)}</time></span>
+    {props.allowCustom && <DateRangeDialog open={customOpen} onOpenChange={setCustomOpen} value={period} onChange={props.setRange} finalFocus={selectRef} />}
   </div>;
+}
+
+function formatCustomPeriod({ from, to }: DateRange) {
+  if (from === to) return formatDate(from);
+  if (from.slice(0, 7) === to.slice(0, 7)) {
+    const month = formatReportMonth(from).split(" ")[0]?.toLocaleLowerCase("pt-BR");
+    return `${from.slice(-2)}–${to.slice(-2)} ${month}`;
+  }
+  return `${formatDate(from).slice(0, 5)}–${formatDate(to).slice(0, 5)}`;
 }
 
 function MonthlyBalanceChart({ series }: { series: DashboardSeriesPoint[] }) {

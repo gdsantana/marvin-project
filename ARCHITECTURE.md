@@ -92,6 +92,10 @@ Resultados datados e limites da validação ficam em [docs/verification.md](docs
 
 O detalhe de conta em `/accounts/<id>` consulta gastos por categoria e meio de pagamento. Relatórios usa a mesma consulta sem filtro de conta. O domínio agrega a projeção de operações efetivas e o adapter carrega os cartões vinculados na mesma transação. Ver [ADR 0016](docs/adr/0016-spending-attribution.md).
 
+Transações reutiliza o seletor de período do cabeçalho da Visão geral com seleção própria. O intervalo personalizado aplica as mesmas datas aos lançamentos e às previsões avulsas. A busca e os filtros por tipo ficam visíveis na barra, enquanto conta, categoria e cancelados ficam em Filtros. O atalho Ver previsões leva à seção de previsões avulsas na mesma página.
+
+Faturas usa o mesmo seletor no cabeçalho com seleção própria e intervalo personalizado. A consulta usa a data de vencimento e mantém as faturas com saldo a pagar retornadas fora do intervalo, identificadas na lista. As ações de fechamento e pagamento ficam junto da fatura correspondente.
+
 Em Relatórios, a comparação por categoria consulta os gastos líquidos do mês ou ano civil anterior sob demanda. Compromissos futuros agrupa o saldo positivo a pagar das faturas, incluindo parcelas, e as previsões avulsas projetadas nos três meses civis seguintes. A janela de compromissos parte do mês atual em São Paulo, independentemente do período selecionado para os gastos realizados.
 
 Nova transação abre um diálogo compacto a partir do cabeçalho ou da navegação móvel e mantém a tela de origem. A rota `/new` abre o mesmo diálogo sobre Transações e retorna a `/entries` ao concluir ou fechar.

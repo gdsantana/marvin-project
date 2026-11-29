@@ -27,7 +27,7 @@ const mobileNavigation = navigation.filter(item => ["overview", "entries", "repo
 const mobileNew = { id: "new", icon: PlusCircleIcon } as const;
 const moreNavigation = navigation.filter(item => !mobileNavigation.some(link => link.id === item.id));
 
-export function AppShell({ section, title, description, compact = false, headerControl, beforeTitle, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, children }: { section: Section; title: string; description: string; compact?: boolean; headerControl?: ReactNode; beforeTitle?: ReactNode; showOperations?: boolean; onCreate: (action: Action) => void; onSignOut: () => void; createDisabled?: boolean; newTransactionDisabled?: boolean; children: ReactNode }) {
+export function AppShell({ section, title, description, compact = false, headerControl, beforeTitle, titleAction, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, children }: { section: Section; title: string; description: string; compact?: boolean; headerControl?: ReactNode; beforeTitle?: ReactNode; titleAction?: ReactNode; showOperations?: boolean; onCreate: (action: Action) => void; onSignOut: () => void; createDisabled?: boolean; newTransactionDisabled?: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const isOverview = section === "overview";
   const compactContent = compact || section === "reports";
@@ -49,7 +49,13 @@ export function AppShell({ section, title, description, compact = false, headerC
     <div className="min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-0">
       <header className="sticky top-0 z-20 bg-sidebar/95 backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-sidebar-border">
         <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-6">
-          <Link href="/" aria-label="Marvin, início" className="flex min-w-0 items-center gap-2 md:hidden"><Brand />{isOverview ? <span className="text-sm font-semibold">Marvin Finanças</span> : <span className="min-w-0"><span className="block font-mono text-[10px] tracking-widest text-muted-foreground">MARVIN</span><span className="block text-xl font-medium tracking-tight [overflow-wrap:anywhere]">{title}</span></span>}</Link>
+          <Link href="/" aria-label="Marvin, início" className="flex min-w-0 items-center gap-2 md:hidden">
+            {section === "entries" ? <span className="hidden min-[360px]:contents"><Brand /></span> : <Brand />}
+            {isOverview ? <span className="text-sm font-semibold">Marvin Finanças</span> : <span className="min-w-0">
+              <span className="block font-mono text-[10px] tracking-widest text-muted-foreground">MARVIN</span>
+              <span className={cn("block text-xl font-medium tracking-tight [overflow-wrap:anywhere]", section === "entries" && "max-[359px]:text-base")}>{title}</span>
+            </span>}
+          </Link>
           {headerControl}
           <div className="ml-auto hidden min-w-0 items-center gap-2 md:flex">
             {showOperations && <NativeSelect disabled={createDisabled} aria-label="Outras operações" value="" onChange={event => { if (event.target.value) onCreate(event.target.value as Action); }} className="w-40 [&>select]:border-sidebar-border [&>select]:bg-transparent [&>select]:text-sm [&>select:hover]:bg-muted pointer-fine:[&>select]:min-h-9">
@@ -62,10 +68,13 @@ export function AppShell({ section, title, description, compact = false, headerC
           </div>
         </div>
       </header>
-      <main id="main-content" tabIndex={-1} className={cn("mx-auto max-w-7xl px-4 outline-none sm:px-6", isOverview || compactContent ? "py-4" : "py-6")}>
+      <main id="main-content" tabIndex={-1} className={cn("mx-auto max-w-7xl px-4 outline-none sm:px-6", isOverview || compactContent || section === "entries" ? "py-4" : "py-6")}>
         {beforeTitle}
-        {isOverview ? <h1 className="sr-only">{title}</h1> : <div className={cn("flex flex-col gap-2", compactContent ? "md:mb-4" : "mb-6")}>
-          <h1 className="sr-only text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] md:not-sr-only lg:text-3xl">{title}</h1>
+        {isOverview ? <h1 className="sr-only">{title}</h1> : <div className={cn("flex flex-col gap-2", compactContent ? "md:mb-4" : section === "entries" ? "md:mb-3" : "mb-6")}>
+          <div className={titleAction ? "flex items-center justify-between gap-3" : undefined}>
+            <h1 className="sr-only text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] md:not-sr-only lg:text-3xl">{title}</h1>
+            {titleAction}
+          </div>
           {description && <p className="hidden max-w-2xl text-sm leading-6 text-muted-foreground md:block">{description}</p>}
         </div>}
         <div key={pathname} className="page-enter">{children}</div>

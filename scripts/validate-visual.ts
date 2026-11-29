@@ -12,6 +12,8 @@ Playwright externo e Chromium compatível devem estar instalados; nenhuma depend
 Execução na raiz:
 VISUAL_ISOLATED=1 PLAYWRIGHT_MODULE=/caminho/node_modules/playwright/package.json CHROMIUM_EXECUTABLE=/usr/bin/chromium VISUAL_BASE_URL=http://127.0.0.1:3000 pnpm --filter @finance/web exec tsx ../../scripts/validate-visual.ts
 --help não abre navegador nem acessa servidor. --self-check verifica somente fixtures.
+--entries verifica apenas Transações em quatro larguras.
+--statements verifica Faturas e seus diálogos em quatro larguras.
 VISUAL_ISOLATED=1 é obrigatório para execução de navegador.
 Evidências sintéticas são gravadas em diretório temporário informado ao terminar.
 O roteiro não inicia servidor, PostgreSQL, migrations ou testes financeiros.
@@ -27,7 +29,7 @@ const accounts = [
 ];
 const entry = (accountIndex: number, amountMinor: string) => ({ accountId: accounts[accountIndex]!.id, accountName: accounts[accountIndex]!.name, accountType: accounts[accountIndex]!.type, amountMinor, currency: accounts[accountIndex]!.currency });
 const transactions = [
-  { id: ids[3], kind: "income", description: "Receita sintética", occurredOn: "2026-10-10", reviewStatus: "confirmed", canReverse: true, entries: [entry(0, "12345")] },
+  { id: ids[3], kind: "income", description: "Receita sintética", occurredOn: "2026-10-10", reviewStatus: "confirmed", canReverse: true, reversedByTransactionIds: [], entries: [entry(0, "12345")] },
   { id: ids[4], kind: "expense", description: "Despesa sintética com descrição extensa " + "contexto ".repeat(16), occurredOn: "2026-10-11", paymentMethod: "pix", reviewStatus: "confirmed", canReverse: true, entries: [entry(0, "-6789")], allocations: [{ categoryId: ids[7], categoryName: "Categoria sintética", amountMinor: "-6789" }] },
   { id: ids[5], kind: "transfer", description: "Transferência própria sintética", occurredOn: "2026-10-12", reviewStatus: "confirmed", canReverse: true, entries: [entry(0, "-1100"), entry(3, "1100")] },
   { id: ids[6], kind: "transfer", description: "Pagamento de fatura sintético", occurredOn: "2026-10-13", reviewStatus: "confirmed", canReverse: false, entries: [entry(0, "-2200"), entry(2, "2200")] },
@@ -177,38 +179,91 @@ async function main() {
   const output = await mkdtemp(join(tmpdir(), "marvin-visual-"));
   const results: { scenario: string; passed: boolean; error?: string }[] = [];
   const routes = ["/", "/accounts", "/cards", "/entries", "/statements", "/reports"];
-  if (process.argv.includes("--audit")) {
+  const entriesOnly = process.argv.includes("--entries");
+  if (entriesOnly || process.argv.includes("--audit")) {
+    const viewports = entriesOnly
+      ? [{ width: 320, height: 740 }, { width: 390, height: 844 }, { width: 768, height: 844 }, { width: 1647, height: 866 }]
+      : [{ width: 390, height: 844 }, { width: 1440, height: 900 }];
     try {
-      for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+      for (const viewport of viewports) {
         const context = await browser.newContext({ viewport, colorScheme: "dark", timezoneId: "America/Sao_Paulo", locale: "pt-BR", reducedMotion: "reduce" });
         const state = await intercept(context);
         const page = await context.newPage();
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
-        for (const route of routes) {
+        for (const route of entriesOnly ? ["/entries"] : routes) {
           await page.goto(`${base.origin}${route}`);
           await page.locator("#main-content").waitFor();
           await visibleText(page, route === "/reports" ? "R$ 123,45" : route === "/entries" ? "Receita sintética" : route === "/cards" || route === "/statements" ? "Cartão sintético" : route === "/accounts" ? "Conta sintética BRL" : "R$ 9.007.199.254.740.993,01");
           assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${route}: rolagem horizontal`);
           await page.screenshot({ path: join(output, `${viewport.width}-audit-${route.slice(1) || "overview"}.png`), fullPage: true });
           if (route === "/entries") {
-            const toggle = page.getByLabel("Mostrar cancelados");
+            const firstRow = page.locator("[data-transaction-id]:visible").first();
+            const firstRowBox = await firstRow.boundingBox();
+            assert(firstRowBox && firstRowBox.y < (viewport.width >= 1280 ? 280 : 320), "Os primeiros lançamentos devem aparecer no topo da tela");
+            const lastRowBox = await page.locator("[data-transaction-id]:visible").last().boundingBox();
+            const forecastBox = await page.locator("#previsoes").boundingBox();
+            assert(lastRowBox && forecastBox && forecastBox.y - lastRowBox.y - lastRowBox.height < 48, "As previsões devem vir logo depois dos lançamentos");
+            console.log(`${viewport.width}px: primeiro lançamento em y=${Math.round(firstRowBox.y)}px`);
+            const filters = page.getByRole("button", { name: /^Filtros/ });
+            await filters.click();
+            const filtersPanel = page.getByRole("dialog", { name: "Filtros de transações" });
+            const toggle = filtersPanel.getByLabel("Mostrar cancelados");
             assert.equal(await page.getByText("Lançamento cancelado sintético", { exact: true }).count(), 0);
             await toggle.check(); assert(await toggle.isChecked());
             await page.getByText("Lançamento cancelado sintético", { exact: true }).filter({ visible: true }).first().waitFor();
-            await toggle.uncheck();
+            await filtersPanel.getByRole("combobox", { name: "Filtrar por conta" }).selectOption(ids[0]);
+            await filtersPanel.getByRole("combobox", { name: "Filtrar por categoria" }).selectOption(ids[7]);
+            assert.match(await filters.textContent() ?? "", /3$/);
+            await page.screenshot({ path: join(output, `${viewport.width}-entries-filters.png`) });
+            await page.keyboard.press("Escape");
+            await filtersPanel.waitFor({ state: "hidden" });
+            await filters.click();
+            await filtersPanel.getByRole("button", { name: "Limpar filtros" }).click();
+            await filtersPanel.waitFor({ state: "hidden" });
             assert.equal(await page.getByText("Lançamento cancelado sintético", { exact: true }).count(), 0);
-            await page.getByLabel("De", { exact: true }).fill("2025-01-01");
-            await Promise.all([page.waitForResponse(response => response.url().includes("/expense-forecasts?") && response.url().includes("to=2025-12-31")), page.getByLabel("Até", { exact: true }).fill("2025-12-31")]);
-            const cancel = page.getByRole("button", { name: "Cancelar lançamento", exact: true }).first();
-            await page.locator("#transaction-" + ids[3] + " summary:visible").click();
+            const period = page.getByRole("banner").getByRole("combobox", { name: "Período das transações" });
+            const previous = page.getByRole("button", { name: "Mês anterior", exact: true });
+            const next = page.getByRole("button", { name: "Próximo mês", exact: true });
+            assert.equal(await period.inputValue(), "month");
+            await previous.click();
+            assert.equal(await period.inputValue(), "last-month");
+            await period.selectOption("edit-custom");
+            const dates = page.getByRole("dialog", { name: "Período personalizado" });
+            await dates.getByLabel("Data de início").fill("2025-10-26");
+            await dates.getByLabel("Data de fim").fill("2025-11-04");
+            const waitForRange = (resource: string) => page.waitForResponse(response => {
+              const url = new URL(response.url());
+              return url.pathname === `/api/v1/${resource}` && url.searchParams.get("from") === "2025-10-26" && url.searchParams.get("to") === "2025-11-04";
+            });
+            await Promise.all([waitForRange("transactions"), waitForRange("expense-forecasts"), dates.getByRole("button", { name: "Aplicar período" }).click()]);
+            assert.equal(await period.inputValue(), "custom");
+            assert(await previous.isDisabled() && await next.isDisabled());
+            await dates.waitFor({ state: "hidden" });
+            await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Período das transações");
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            await page.screenshot({ path: join(output, `${viewport.width}-entries-custom.png`) });
+            await period.selectOption("edit-custom");
+            await dates.getByLabel("Data de início").fill("2025-10-15");
+            await page.keyboard.press("Escape");
+            await dates.waitFor({ state: "hidden" });
+            await period.selectOption("edit-custom");
+            assert.equal(await dates.getByLabel("Data de início").inputValue(), "2025-10-26");
+            await dates.getByRole("button", { name: "Cancelar", exact: true }).click();
+            await period.selectOption("month");
+            const income = page.locator(`[data-transaction-id="${ids[3]}"]:visible`);
+            await income.locator("summary").click();
+            assert.equal(await income.getByText("0", { exact: true }).count(), 0);
+            const cancel = income.getByRole("button", { name: "Cancelar lançamento", exact: true });
             await cancel.click();
             await page.getByRole("dialog").waitFor();
             await page.getByRole("button", { name: "Fechar", exact: true }).first().click();
+            await page.getByRole("link", { name: "Ver previsões", exact: true }).click();
+            await page.waitForURL(`${base.origin}/entries#previsoes`);
           }
           results.push({ scenario: `${viewport.width}-audit-${route}`, passed: true });
         }
-        if (viewport.width < 768) {
+        if (!entriesOnly && viewport.width < 768) {
           const more = page.getByRole("button", { name: "Mais opções", exact: true });
           const options = page.getByRole("navigation", { name: "Mais opções", exact: true });
           const accountsLink = options.getByRole("link", { name: "Contas", exact: true });
@@ -226,7 +281,7 @@ async function main() {
           await more.click();
           assert.equal(await accountsLink.getAttribute("aria-current"), "page");
           await page.keyboard.press("Escape");
-        } else {
+        } else if (!entriesOnly) {
           const header = page.getByRole("banner");
           const sidebar = page.getByRole("complementary");
           await page.setViewportSize({ width: 768, height: 500 });
@@ -262,10 +317,15 @@ async function main() {
     return;
   }
 
+  const statementsOnly = process.argv.includes("--statements");
+  const viewports = statementsOnly
+    ? [{ width: 320, height: 740 }, { width: 390, height: 844 }, { width: 768, height: 844 }, { width: 1902, height: 866 }]
+    : [{ width: 390, height: 844 }, { width: 1440, height: 900 }];
   try {
-    for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
-      for (const colorScheme of ["light", "dark"] as const) {
+    for (const viewport of viewports) {
+      for (const colorScheme of (statementsOnly ? ["dark"] : ["light", "dark"]) as ("light" | "dark")[]) {
         async function scenario(name: string, run: (page: Page, state: State) => Promise<void>) {
+          if (statementsOnly && !["P4-statement-adjustment", "statement-dialogs", "statement-period-layout"].includes(name)) return;
           const label = `${viewport.width}-${colorScheme}-${name}`;
           const context = await browser.newContext({ viewport, colorScheme, reducedMotion: "reduce", locale: "pt-BR", timezoneId: "America/Sao_Paulo", serviceWorkers: "block" });
           const state = await intercept(context);
@@ -379,6 +439,54 @@ async function main() {
           await dialog.waitFor({ state: "hidden" });
           await noOverflow(page);
         });
+        await scenario("statement-period-layout", async page => {
+          const [open, payable] = fixtures["/api/v1/statements"] as { id: string; status: string; remainingMinor: string }[];
+          await page.route("**/api/v1/statements?*", route => {
+            const { searchParams } = new URL(route.request().url());
+            const rows = [
+              { ...open, billedMinor: "10001", paidMinor: "0", openingDebtMinor: "8000" },
+              { ...payable, cardAccountName: "Cartão sintético vencido", dueOn: "2025-11-08", status: "overdue" },
+              { ...payable, id: ids[8], cardAccountName: "Cartão sintético com crédito", status: "paid", remainingMinor: "0", billedMinor: "5000", paidMinor: "5000", creditBalanceMinor: "1200" },
+            ];
+            return json(route, searchParams.get("from") === "2025-01-01" ? [] : rows);
+          });
+          await page.goto(base.origin, { timeout: 20_000 });
+          const homePeriod = page.getByRole("combobox", { name: "Período do resumo" });
+          await homePeriod.waitFor();
+          const presets = await homePeriod.locator("option").evaluateAll(options => options.map(option => option.value));
+          await page.goto(`${base.origin}/statements`);
+          const period = page.getByRole("banner").getByRole("combobox", { name: "Período das faturas" });
+          await period.waitFor();
+          assert.deepEqual(await period.locator("option").evaluateAll(options => options.map(option => option.value)), [...presets, "edit-custom"]);
+          const invoices = page.locator('[data-slot="card"]').filter({ has: page.getByRole("heading", { name: "Faturas dos cartões" }) });
+          const first = invoices.getByRole("listitem").first();
+          await first.getByText("Dívida inicial R$ 80,00", { exact: true }).waitFor();
+          const box = await first.boundingBox();
+          assert(box && box.y < 235, "A primeira fatura deve aparecer perto do cabeçalho");
+          await invoices.getByText("R$ 12,00", { exact: true }).waitFor();
+          assert.equal(await invoices.getByRole("listitem").filter({ hasText: "Cartão sintético com crédito" }).getByRole("button").count(), 0);
+          await invoices.getByRole("listitem").filter({ hasText: "Cartão sintético vencido" }).getByText("Fora do período", { exact: true }).waitFor();
+          await noOverflow(page);
+          await page.screenshot({ path: join(output, `${viewport.width}-statements.png`), fullPage: true });
+
+          await page.getByRole("button", { name: "Mês anterior" }).click();
+          assert.equal(await period.inputValue(), "last-month");
+          await period.selectOption("edit-custom");
+          const dates = page.getByRole("dialog", { name: "Período personalizado" });
+          await dates.getByLabel("Data de início").fill("2025-01-01");
+          await dates.getByLabel("Data de fim").fill("2025-01-31");
+          const request = page.waitForResponse(response => {
+            const url = new URL(response.url());
+            return url.pathname === "/api/v1/statements" && url.searchParams.get("from") === "2025-01-01" &&
+              url.searchParams.get("to") === "2025-01-31" && url.searchParams.get("includePending") === "true";
+          });
+          await dates.getByRole("button", { name: "Aplicar período" }).click();
+          await request;
+          assert.equal(await period.inputValue(), "custom");
+          await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Período das faturas");
+          await invoices.getByText("Nenhuma fatura encontrada neste período.").waitFor();
+          await noOverflow(page);
+        });
         await scenario("P4-statement-adjustment", async page => {
           const first = { id: "10000000-0000-4000-8000-000000000010", cardAccountId: ids[2], cardAccountName: accounts[2]!.name, currency: "BRL", dueOn: "2026-11-10", status: "open", remainingMinor: "10001" };
           const secondCard = { ...accounts[2], id: "10000000-0000-4000-8000-000000000011", name: "Segundo cartão" };
@@ -416,20 +524,21 @@ async function main() {
             await json(route, { operation: "statement_payment", statementId: payable!.id, entries: [{ accountId: ids[0], amountMinor: "-1000" }, { accountId: ids[2], amountMinor: "1000" }], remainingStatementMinor: "9001" });
           });
           await page.goto(`${base.origin}/statements`);
-          const openGlobal = page.getByRole("button", { name: "Fechar fatura", exact: true });
-          await openGlobal.click();
           const close = page.getByRole("dialog", { name: "Fechar fatura" });
           const closeSubmit = close.getByRole("button", { name: "Fechar fatura", exact: true });
-          await close.getByRole("combobox", { name: "Fatura" }).waitFor();
-          assert(await closeSubmit.isDisabled());
-          assert.equal(await close.getByRole("combobox").count(), 1);
-          assert.equal(await close.getByRole("textbox").count(), 0);
-          await page.keyboard.press("Escape");
-          await close.waitFor({ state: "hidden" });
+          if (viewport.width >= 768) {
+            await page.getByRole("combobox", { name: "Outras operações" }).selectOption("close");
+            await close.getByRole("combobox", { name: "Fatura" }).waitFor();
+            assert(await closeSubmit.isDisabled());
+            await page.keyboard.press("Escape");
+            await close.waitFor({ state: "hidden" });
+          }
 
           const openFromRow = page.getByRole("button", { name: /^Fechar fatura de/ });
           await openFromRow.click();
           assert.equal(await close.getByRole("combobox", { name: "Fatura" }).inputValue(), open!.id);
+          assert.equal(await close.getByRole("combobox").count(), 1);
+          assert.equal(await close.getByRole("textbox").count(), 0);
           await close.getByText("01/11/2026", { exact: true }).waitFor();
           await closeSubmit.click();
           await close.waitFor({ state: "hidden" });

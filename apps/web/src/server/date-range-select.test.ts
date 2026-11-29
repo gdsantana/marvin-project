@@ -2,17 +2,25 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DateRangeSelect } from "../components/date-range-select";
+import { DashboardPeriodSelect } from "../components/dashboard-overview";
 
-test("date range displays both civil dates with two-digit years in a single full-width trigger", () => {
+test("custom transactions period shows a short label, full dates and disabled month arrows", () => {
   Object.assign(globalThis, { React });
-  const html = renderToStaticMarkup(createElement(DateRangeSelect, {
-    value: { from: "2024-02-29", to: "2026-11-30" },
-    onChange: () => {},
+  const html = renderToStaticMarkup(createElement(DashboardPeriodSelect, {
+    range: { from: "2024-02-29", to: "2026-11-30" },
+    allowCustom: true,
+    setRange: () => {},
   }));
-  assert.match(html, /29\/02\/24/);
-  assert.match(html, /30\/11\/26/);
-  assert.match(html, /w-full/);
-  assert.equal((html.match(/<button\b/g) ?? []).length, 1);
-  assert.doesNotMatch(html, /2024-02-29|2026-11-30/);
+  assert.match(html, /29\/02–30\/11/);
+  assert.match(html, /29\/02\/2024 a 30\/11\/2026/);
+  assert.match(html, /Período personalizado…/);
+  assert.equal((html.match(/<button\b[^>]*disabled=""/g) ?? []).length, 2);
+});
+
+test("the standard dashboard period offers only monthly and yearly navigation", () => {
+  Object.assign(globalThis, { React });
+  const html = renderToStaticMarkup(createElement(DashboardPeriodSelect, { range: "month", setRange: () => {} }));
+  assert.match(html, /value="last-month"/);
+  assert.match(html, /value="year"/);
+  assert.doesNotMatch(html, /Período personalizado/);
 });
