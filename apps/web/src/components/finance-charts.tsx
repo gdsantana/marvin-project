@@ -1,11 +1,12 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { Bar, BarChart, CartesianGrid, Line, LineChart, Pie, PieChart, ReferenceLine, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { useMemo, useSyncExternalStore } from "react";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, Pie, PieChart, ReferenceLine, Sector, XAxis, YAxis, type PieProps } from "recharts";
+import { ChartContainer, ChartLegend, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { formatCurrencyMinor, formatMinor } from "./finance-format";
 import { amountChartData, magnitude, monthlyChartData, type FinanceSeriesPoint } from "./finance-chart-data";
+import { chartOpacityTransition, chartPointerOnly, chartTextOpacity, useChartHighlight } from "./chart-highlight";
 
 
 const motionQuery = "(prefers-reduced-motion: reduce)";
@@ -22,6 +23,7 @@ const monthlyConfig = {
   income: { label: "Receitas", color: "var(--chart-income)" },
   expense: { label: "Despesas líquidas", color: "var(--chart-expense)" },
 } satisfies ChartConfig;
+const monthlyKeys = ["income", "expense"] as const;
 
 const compactMoney = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -34,13 +36,23 @@ function monthlyTickLabel(coordinate: number, maximum: bigint, currency: string)
 
 export function MonthlyFinanceChart({ series, currency, variant = "bar", showLegend = true, compactEmpty = false }: { series: FinanceSeriesPoint[]; currency: string; variant?: "bar" | "line"; showLegend?: boolean; compactEmpty?: boolean }) {
   const animate = useChartAnimation();
-  const { rows: data, maximum } = monthlyChartData(series, currency);
+  const { isDimmed, setActive } = useChartHighlight();
+  const { rows: data, maximum } = useMemo(() => monthlyChartData(series, currency), [series, currency]);
   const isLine = variant === "line";
   const Chart = isLine ? LineChart : BarChart;
   const formatAmount = isLine ? formatCurrencyMinor : formatMinor;
   if (!data.some(row => BigInt(row.incomeMinor) !== 0n || BigInt(row.expenseMinor) !== 0n)) return <div className={compactEmpty ? "h-40" : "h-64 lg:h-72"}><ChartEmpty /></div>;
   return <>
-    <div className="relative"><ChartContainer config={monthlyConfig} className="h-64 min-h-64 w-full min-w-0 aspect-auto lg:h-72" aria-label={`Receitas e despesas líquidas por mês em ${currency}`}>
+    <div className="relative"><ChartContainer config={monthlyConfig} className="h-64 min-h-64 w-full min-w-0 aspect-auto lg:h-72" aria-label={`Receitas e despesas líquidas por mês em ${currency}`}
+      {...chartPointerOnly}
+      onPointerLeave={() => setActive(null)}
+      onPointerMove={event => {
+        if (event.pointerType === "touch" || !(event.target instanceof Element)) return;
+        const target = event.target;
+        const index = monthlyKeys.findIndex(key => target.closest(`.finance-series-${key}, [data-finance-series="${key}"]`));
+        setActive(index === -1 ? null : index);
+      }}
+    >
       <Chart accessibilityLayer data={data} margin={{ top: 12, right: 8, left: 8, bottom: 0 }}>
         <CartesianGrid vertical={false} />
         <XAxis dataKey="label" tick={{ fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} tickMargin={10} minTickGap={isLine ? 6 : 12}
@@ -52,40 +64,62 @@ export function MonthlyFinanceChart({ series, currency, variant = "bar", showLeg
         <ChartTooltip content={<ChartTooltipContent formatter={(_value, name, item) => {
           const row = item.payload as (typeof data)[number];
           const key = name === "income" ? "incomeMinor" : "expenseMinor";
-          return <span>{name === "income" ? monthlyConfig.income.label : monthlyConfig.expense.label}: <span className="font-mono">{formatAmount(row[key], currency)}</span></span>;
+          return <span className={chartTextOpacity(isDimmed(name === "income" ? 0 : 1))}>{name === "income" ? monthlyConfig.income.label : monthlyConfig.expense.label}: <span className="font-mono">{formatAmount(row[key], currency)}</span></span>;
         }} />} />
-        {showLegend && <ChartLegend content={<ChartLegendContent />} />}
-        {isLine ? <>
-          <Line dataKey="income" stroke="var(--color-income)" strokeWidth={2.5} dot={{ r: 2.5 }} isAnimationActive={animate} animationBegin={0} animationDuration={280} animationEasing="ease-in-out" />
-          <Line dataKey="expense" stroke="var(--color-expense)" strokeWidth={2.5} strokeDasharray="5 4" dot={{ r: 2.5 }} isAnimationActive={animate} animationBegin={0} animationDuration={280} animationEasing="ease-in-out" />
-        </> : <>
-          <Bar dataKey="income" fill="var(--color-income)" radius={3} maxBarSize={28} isAnimationActive={animate} animationBegin={0} animationDuration={280} animationEasing="ease-in-out" />
-          <Bar dataKey="expense" fill="var(--color-expense)" radius={3} maxBarSize={28} isAnimationActive={animate} animationBegin={0} animationDuration={280} animationEasing="ease-in-out" />
-        </>}
+        {showLegend && <ChartLegend content={<ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-3">
+          {monthlyKeys.map((key, index) => <li key={key} data-finance-series={key} className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: `var(--color-${key})` }} />
+            <span className={chartTextOpacity(isDimmed(index))}>{monthlyConfig[key].label}</span>
+          </li>)}
+        </ul>} />}
+        {monthlyKeys.map((key, index) => {
+          const color = `var(--color-${key})`;
+          const className = `finance-series-${key} ${chartOpacityTransition} ${isDimmed(index) ? "opacity-30" : "opacity-100"}`;
+          const animation = { isAnimationActive: animate, animationBegin: 0, animationDuration: 280, animationEasing: "ease-in-out" as const };
+
+          return isLine
+            ? <Line key={key} dataKey={key} className={className} stroke={color} strokeWidth={2.5} strokeDasharray={key === "expense" ? "5 4" : undefined} dot={{ r: 2.5 }} activeDot={{ className }} {...animation} />
+            : <Bar key={key} dataKey={key} className={className} fill={color} radius={3} maxBarSize={28} {...animation} />;
+        })}
       </Chart>
     </ChartContainer></div>
     <table className="sr-only"><caption>Valores mensais em {currency}</caption><thead><tr><th>Mês</th><th>{monthlyConfig.income.label}</th><th>{monthlyConfig.expense.label}</th></tr></thead><tbody>{data.map((row, index) => <tr key={index}><th>{row.label}</th><td>{formatAmount(row.incomeMinor, currency)}</td><td>{formatAmount(row.expenseMinor, currency)}</td></tr>)}</tbody></table>
   </>;
 }
 
-export function ExpenseDonutChart({ rows, currency, groupLabel = "categoria", totalLabel = "Despesas líquidas", compact = false }: { rows: { label: string; amountMinor: string; fill: string }[]; currency: string; groupLabel?: string; totalLabel?: string; compact?: boolean }) {
-  const animate = useChartAnimation();
-  const data = amountChartData(rows).map(row => ({ ...row, value: Math.abs(row.value) }));
-  const formatAmount = compact ? formatCurrencyMinor : formatMinor;
+type ChartHighlight = ReturnType<typeof useChartHighlight>;
+
+export function HighlightPie({ highlight, ...props }: PieProps & { highlight: ChartHighlight }) {
+  return <Pie
+    {...props}
+    isAnimationActive={false}
+    rootTabIndex={-1}
+    shape={(sector, index) => <Sector
+      {...sector}
+      className={chartOpacityTransition}
+      opacity={highlight.isDimmed(index) ? 0.3 : 1}
+      onPointerEnter={event => { if (event.pointerType !== "touch") highlight.setActive(index); }}
+      onPointerLeave={() => highlight.setActive(null)}
+    />}
+  />;
+}
+
+export function ExpenseDonutChart({ rows, highlight, currency, groupLabel = "categoria", totalLabel = "Despesas líquidas", compact = false, expanded = false, ariaLabel, formatAmount = compact ? formatCurrencyMinor : formatMinor }: { rows: { label: string; amountMinor: string; fill: string }[]; highlight: ChartHighlight; currency: string; groupLabel?: string; totalLabel?: string; compact?: boolean; expanded?: boolean; ariaLabel?: string; formatAmount?: typeof formatMinor }) {
+  const data = useMemo(() => amountChartData(rows).map(row => ({ ...row, value: Math.abs(row.value) })), [rows]);
   if (!data.some(row => row.value !== 0)) return <div className="my-4 h-56"><ChartEmpty /></div>;
   const total = rows.reduce((sum, row) => sum + BigInt(row.amountMinor), 0n);
-  return <div className={`relative mx-auto w-full ${compact ? "max-w-48" : "my-4 max-w-64"}`}>
-    <ChartContainer config={{ value: { label: "Despesas" } }} className={`w-full aspect-auto ${compact ? "h-44 min-h-44" : "h-56 min-h-56"}`} aria-label={`Distribuição das despesas por ${groupLabel} em ${currency}`}>
+  return <div className={`relative mx-auto w-full ${compact ? "max-w-48" : "my-4 max-w-64"} ${expanded ? "md:my-0 md:max-w-72" : ""}`}>
+    <ChartContainer {...chartPointerOnly} onPointerLeave={() => highlight.setActive(null)} config={{ value: { label: totalLabel } }} className={`w-full aspect-auto ${compact ? "h-44 min-h-44" : "h-56 min-h-56"} ${expanded ? "md:h-70" : ""}`} aria-label={ariaLabel ?? `Distribuição das despesas por ${groupLabel} em ${currency}`}>
       <PieChart accessibilityLayer>
         <ChartTooltip content={<ChartTooltipContent hideLabel formatter={(_value, _name, item) => {
           const row = item.payload as (typeof data)[number];
           return <span>{row.label}: <span className="font-mono">{formatAmount(row.amountMinor, currency)}</span></span>;
         }} />} />
-        <Pie data={data} dataKey="value" nameKey="label" innerRadius="68%" outerRadius="90%" strokeWidth={2} stroke="var(--card)" isAnimationActive={animate} animationBegin={0} animationDuration={280} animationEasing="ease-in-out" />
+        <HighlightPie highlight={highlight} data={data} dataKey="value" nameKey="label" innerRadius="68%" outerRadius="90%" strokeWidth={2} stroke="var(--card)" />
       </PieChart>
     </ChartContainer>
 
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><div className={compact ? "w-3/5 max-w-28 text-center" : "max-w-32 text-center"}><p className="text-xs text-muted-foreground">{totalLabel}</p><p className="break-words font-mono text-sm font-medium">{formatAmount(total.toString(), currency)}</p>{groupLabel === "categoria" && !compact && <p className="mt-1 text-xs text-muted-foreground">{rows.length} categorias</p>}</div></div>
+    <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><div className={`text-center ${compact ? "w-3/5 max-w-28" : "max-w-32"} ${expanded ? "md:max-w-40" : ""}`}><p className="text-xs text-muted-foreground">{totalLabel}</p><p className={`break-words font-mono text-sm font-medium ${expanded ? "md:text-lg" : ""}`}>{formatAmount(total.toString(), currency)}</p>{groupLabel === "categoria" && !compact && <p className="mt-1 text-xs text-muted-foreground">{rows.length} categorias</p>}</div></div>
   </div>;
 }
 

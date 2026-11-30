@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
 import { recentMonths } from "./finance-chart-data";
 import { DashboardOverview, DashboardPeriodSelect } from "./dashboard-overview";
+import { InvestmentOverview } from "./investment-overview";
 import { readCategoryAllocations } from "./transaction-form-data";
 import type { DateRange } from "./date-range-select";
 import { TransactionList } from "./transaction-list";
@@ -31,6 +32,7 @@ const titles: Record<Section, { title: string; intro: string }> = {
   settings: { title: "Configurações", intro: "Gerencie instituições, contas, cartões e categorias da plataforma." },
   overview: { title: "Visão geral", intro: "" },
   accounts: { title: "Contas", intro: "Instituições e contas que fazem parte da sua vida financeira." },
+  investments: { title: "Investimentos", intro: "Consulte a distribuição e as posições de abertura da carteira." },
   cards: { title: "Cartões", intro: "Acompanhe os saldos e limites disponíveis dos seus cartões." },
   entries: { title: "Transações", intro: "" },
   statements: { title: "Faturas", intro: "" },
@@ -377,6 +379,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         {(section === "overview" || section === "reports") && analyticsError && <Alert variant="destructive" className="mb-5"><AlertDescription>{analyticsError}{currentAnalytics && " Os dados exibidos podem estar desatualizados."}<Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
         {(section === "overview" || section === "reports") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
         {(section === "overview" || section === "reports") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
+        {section === "investments" && authenticated && <InvestmentOverview />}
         {dataError && !hasData ? null : <>
           {(section === "overview" || section === "statements") && openingDebtCards(references).length > 0 &&
             <Alert className="mb-4">

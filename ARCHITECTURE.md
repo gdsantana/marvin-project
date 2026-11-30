@@ -156,7 +156,7 @@ A modelagem detalhada e os casos de aceite permanecem em [docs/data-model.md](do
 
 ## 10. Investimentos — futuro, fora do MVP
 
-Investimentos continuam fora do escopo explicitamente autorizado. A proposta está em [docs/data-model.md §17](docs/data-model.md#17-investimentos--proposta-futura) e [ADR 0001](docs/adr/0001-investment-accounting.md). Não há código, schema ou migrations de investimentos nesta entrega.
+A Home e a área Investimentos apresentam uma carteira fictícia de abertura para consulta. A interface e a exportação JSON do seed compartilham a mesma fixture. O domínio e a persistência de investimentos reais continuam como proposta no [modelo de dados, §17](docs/data-model.md#17-investimentos--proposta-futura) e na [ADR 0001](docs/adr/0001-investment-accounting.md).
 
 ## Ajuste manual de fatura
 

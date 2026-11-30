@@ -1,12 +1,13 @@
 "use client";
 
 import { AnimatedPercentage } from "./animated-percentage";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { spendingReportResponseSchema, type SpendingReport } from "@finance/contracts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart } from "./finance-charts";
 import { CategorySpendingList } from "./category-spending-list";
 import { CategorySkeleton, ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
@@ -26,6 +27,7 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
   reloadToken: number;
 }) {
   const router = useRouter();
+  const highlight = useChartHighlight();
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ key: string; query: string; data: SpendingReport | null }>();
   const [error, setError] = useState(false);
@@ -54,7 +56,7 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
     categoryName: row.categoryName,
     expenseMinor: row.amountMinor,
   }));
-  const methods = (data?.paymentMethods ?? []).map(row => ({ ...paymentMethods[row.method], amountMinor: row.amountMinor }));
+  const methods = useMemo(() => (data?.paymentMethods ?? []).map(row => ({ ...paymentMethods[row.method], amountMinor: row.amountMinor })), [data]);
   const total = methods.reduce((sum, row) => sum + BigInt(row.amountMinor), 0n);
 
   return <>
@@ -68,13 +70,14 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
         <CardHeader><CardTitle>{accountId ? <h2>Gastos por meio de pagamento</h2> : <h3>Gastos por meio de pagamento</h3>}</CardTitle><CardDescription>Participação no valor bruto gasto no período, antes de estornos.</CardDescription></CardHeader>
         <CardContent className="@container" aria-busy={loading}>
           {total > 0n || loading ? <div className="grid items-center gap-3 @min-[22rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            {loading ? <ChartSkeleton donut compact /> : <ExpenseDonutChart rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact />}
+            {loading ? <ChartSkeleton donut compact /> : <ExpenseDonutChart highlight={highlight} rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact />}
             {loading ? <ListSkeleton compact rows={4} className="gap-3" rowClassName="h-5 min-h-5 py-0" /> : <ul className="grid gap-3 text-sm">
-              {methods.map(row => {
+              {methods.map((row, index) => {
+                const textOpacity = chartTextOpacity(highlight.isDimmed(index));
                 const basisPoints = (BigInt(row.amountMinor) * 10000n + total / 2n) / total;
                 return <li key={row.label} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <span className="flex items-center gap-2"><span aria-hidden="true" className="size-2.5 rounded-full" style={{ backgroundColor: row.fill }} />{row.label}</span>
-                  <span className="min-w-0 font-mono text-xs tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(row.amountMinor, "BRL")} · {basisPoints === 0n ? "< 0,01%" : <AnimatedPercentage value={Number(basisPoints) / 100} />}</span>
+                  <span className="flex items-center gap-2"><span aria-hidden="true" className="size-2.5 rounded-full" style={{ backgroundColor: row.fill }} /><span className={textOpacity}>{row.label}</span></span>
+                  <span className={`min-w-0 font-mono text-xs tabular-nums [overflow-wrap:anywhere] ${textOpacity}`}>{formatCurrencyMinor(row.amountMinor, "BRL")} · {basisPoints === 0n ? "< 0,01%" : <AnimatedPercentage value={Number(basisPoints) / 100} />}</span>
                 </li>;
               })}
             </ul>}

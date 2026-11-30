@@ -26,7 +26,7 @@ O Marvin roda na infraestrutura da própria pessoa usuária. Ela pode registrar 
 
 ## Capabilities and Constraints
 
-- O aplicativo oferece contas, cartões, receitas, despesas, transferências, cashback, estornos, compras parceladas, pagamentos de fatura, previsões e relatórios. Investimentos permanecem fora do escopo atual.
+- O aplicativo oferece contas, cartões, receitas, despesas, transferências, cashback, estornos, compras parceladas, pagamentos de fatura, previsões e relatórios. A Home e a área Investimentos exibem uma carteira fictícia de abertura para consulta. O suporte a operações e carteiras reais está previsto na ADR 0001.
 - Pix e débito são meios de pagamento vinculados à conta correspondente. Transferências entre contas próprias e pagamentos de fatura movimentam saldos sem criar nova receita ou despesa.
 - A compra parcelada reconhece a dívida integral uma vez. As parcelas mostram quando cada parte será cobrada. A interface distingue data da compra, competência da fatura e data do pagamento.
 - A previsão representa um compromisso futuro. O saldo atual deriva do saldo inicial e das movimentações efetivas.

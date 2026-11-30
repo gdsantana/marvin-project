@@ -3,12 +3,14 @@
 import { useListArrival } from "@/hooks/use-list-arrival";
 import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
+import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart, MonthlyFinanceChart } from "./finance-charts";
+import { InvestmentAllocationCard } from "./investment-overview";
 import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { visibleTransactions } from "./transaction-list";
 import { chartCoordinate, magnitude } from "./finance-chart-data";
@@ -88,6 +90,8 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
         </CardContent>
       </Card>
     </div>
+
+    <InvestmentAllocationCard linked />
 
     <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
       <Card className="gap-1">
@@ -229,34 +233,43 @@ function CategoryDistribution({ categories }: { categories: DashboardCategory[] 
   if (!currencies.length) return <EmptyPanel text="Não há despesas por categoria neste período." />;
 
   return <div className="grid gap-4">
-    {currencies.map(currency => {
-      const rows = expenses.filter(item => item.currency === currency)
-        .sort((a, b) => magnitude(a.amount) === magnitude(b.amount) ? 0 : magnitude(a.amount) > magnitude(b.amount) ? -1 : 1);
-      const total = rows.reduce((sum, item) => sum + magnitude(item.amount), 0n);
-      const segments = rows.map((item, index) => ({
-        label: item.categoryName ?? "Sem categoria",
-        amountMinor: item.expenseMinor,
-        fill: categoryColors[index % categoryColors.length]!,
-      }));
-
-      return <section key={currency} aria-label={`Gastos por categoria em ${currency}`}>
-        {currencies.length > 1 && <p className="mb-2 text-xs text-muted-foreground">{currency}</p>}
-        <div className="grid items-center gap-2 @min-[22rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <ExpenseDonutChart currency={currency} rows={segments} totalLabel="Total líquido" compact />
-          <ul className="divide-y divide-border">
-            {rows.map((item, index) => <li key={item.categoryId ?? "uncategorized"} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1.5 text-xs">
-              <span className="flex min-w-0 items-baseline gap-1.5"><span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: segments[index]!.fill }} /><span className="min-w-0 break-words">{segments[index]!.label}</span></span>
-              <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-2 text-right font-mono tabular-nums">
-                <span className={item.amount < 0n ? "text-success" : "text-muted-foreground"}>{formatCurrencyMinor(item.expenseMinor, currency)}</span>
-                <span>{categoryPercentage.format(chartCoordinate(magnitude(item.amount), total) / 100)}</span>
-              </span>
-            </li>)}
-          </ul>
-        </div>
-        {rows.some(item => item.amount < 0n) && <p className="mt-2 text-xs text-muted-foreground">Os percentuais usam valores absolutos quando há categorias com saldo negativo por reembolsos.</p>}
-      </section>;
-    })}
+    {currencies.map(currency => <CategoryDistributionChart key={currency} currency={currency} showCurrency={currencies.length > 1}
+      rows={expenses.filter(item => item.currency === currency)
+        .sort((a, b) => magnitude(a.amount) === magnitude(b.amount) ? 0 : magnitude(a.amount) > magnitude(b.amount) ? -1 : 1)}
+    />)}
   </div>;
+}
+
+function CategoryDistributionChart({ rows, currency, showCurrency }: { rows: (DashboardCategory & { amount: bigint })[]; currency: string; showCurrency: boolean }) {
+  const highlight = useChartHighlight();
+  const total = rows.reduce((sum, item) => sum + magnitude(item.amount), 0n);
+  const segments = useMemo(() => rows.map((item, index) => ({
+    label: item.categoryName ?? "Sem categoria",
+    amountMinor: item.expenseMinor,
+    fill: categoryColors[index % categoryColors.length]!,
+  })), [rows]);
+
+  return <section aria-label={`Gastos por categoria em ${currency}`}>
+    {showCurrency && <p className="mb-2 text-xs text-muted-foreground">{currency}</p>}
+    <div className="grid items-center gap-2 @min-[22rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <ExpenseDonutChart highlight={highlight} currency={currency} rows={segments} totalLabel="Total líquido" compact />
+      <ul className="divide-y divide-border">
+        {rows.map((item, index) => {
+          const segment = segments[index]!;
+          const textOpacity = chartTextOpacity(highlight.isDimmed(index));
+
+          return <li key={item.categoryId ?? "uncategorized"} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1.5 text-xs">
+            <span className="flex min-w-0 items-baseline gap-1.5"><span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: segment.fill }} /><span className={`min-w-0 break-words ${textOpacity}`}>{segment.label}</span></span>
+            <span className={`ml-auto flex min-w-0 flex-wrap justify-end gap-x-2 text-right font-mono tabular-nums ${textOpacity}`}>
+              <span className={item.amount < 0n ? "text-success" : "text-muted-foreground"}>{formatCurrencyMinor(item.expenseMinor, currency)}</span>
+              <span>{categoryPercentage.format(chartCoordinate(magnitude(item.amount), total) / 100)}</span>
+            </span>
+          </li>;
+        })}
+      </ul>
+    </div>
+    {rows.some(item => item.amount < 0n) && <p className="mt-2 text-xs text-muted-foreground">Os percentuais usam valores absolutos quando há categorias com saldo negativo por reembolsos.</p>}
+  </section>;
 }
 
 function safeMinor(value: string) {
