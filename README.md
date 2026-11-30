@@ -9,6 +9,7 @@ Aplicação pessoal de controle financeiro em reais brasileiros, com interface w
 ## Funcionalidades
 
 - Contas, cartões, receitas, despesas e transferências.
+- Caixa em corretoras, aportes, devoluções e distribuição da carteira na abertura.
 - Compras parceladas, faturas, previsões e relatórios.
 - API HTTP autenticada e servidor MCP separado.
 - Persistência PostgreSQL com regras financeiras centralizadas.
@@ -51,7 +52,7 @@ Para configurar o banco, aplicar migrations e criar a conta proprietária, siga 
 
 `pnpm db:seed` substitui os dados financeiros locais por dados fictícios e preserva o login e as sessões. O Cartão Nubank fica com R$ 800,00 de dívida inicial disponível para vincular em **Faturas**. A fatura aberta do Cartão Itaú inclui R$ 300,00 registrados como **Ajuste de fatura**.
 
-A Home e a seção Investimentos exibem uma carteira fictícia de abertura para consulta, disponível sem executar o seed. `pnpm --silent db:seed --investments-json` exporta a mesma carteira em JSON, com valores em centavos de BRL, sem conectar ao banco.
+Em **Investimentos**, cadastre uma conta vinculada à corretora, informe o caixa inicial e, opcionalmente, o valor já aplicado por classe na data de abertura. Use **Transferir entre contas** para registrar aportes e devoluções. A Home, Investimentos e Relatórios usam os dados cadastrados. `pnpm --silent db:seed --investments-json` exporta uma carteira de exemplo em centavos de BRL, sem conectar ao banco.
 
 A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runtime-and-migration-roles.md): a Web usa `marvin_app`; migrations e manutenção usam `marvin_migrator`; o provisionamento de roles usa a conexão administrativa. Isso não cria perfis de usuário na interface. Para bases existentes, siga o procedimento explícito `--adopt-existing` no [guia de deploy](docs/deployment.md#separação-de-privilégios-postgresql); não altere ownership de uma base real sem backup e revisão.
 

@@ -104,7 +104,13 @@ Retorna as configurações atuais do cartão: `accountId`, `creditLimitMinor`, d
 
 ### `GET /v1/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-Resumo de saldos por moeda (até `to`) e receitas/despesas do intervalo. Campos: `from`, `to`, `balancesByCurrency`, `incomeMinorByCurrency`, `expenseMinorByCurrency`. O domínio exclui transferências próprias e não converte moedas.
+Resumo de saldos por moeda (até `to`) e receitas/despesas do intervalo. Campos: `from`, `to`, `balancesByCurrency`, `incomeMinorByCurrency`, `expenseMinorByCurrency`. O domínio exclui transferências próprias dos totais econômicos. Na presença de contas de investimento, o resumo inclui `investments` com:
+
+- `bankCashMinor`, o saldo de contas correntes e poupanças até `to`.
+- `consolidated` e `accounts`, com `cashMinor` até `to`, `contributionMinor`, `contributionCount`, `cashReturnMinor` e `cashReturnCount` no intervalo inclusivo.
+- `openingByCategory` em cada escopo, com valores por classe nas datas de abertura. Cada conta traz também `accountId`, `name` e `openingDate`.
+
+O histórico de transações expõe `investmentFlow` como `contribution` ou `cash_return` para transferências entre corretora e conta corrente ou poupança. Transferências entre corretoras entram no caixa e ficam fora das duas contagens.
 
 Exemplo:
 
@@ -147,11 +153,13 @@ Para cartões, o saldo inicial negativo deve conter somente a dívida da fatura 
 ciclo vigente na data de abertura. A criação registra a fatura com a respectiva
 dívida, mesmo sem compras.
 
-Schema `createAccountSchema`. Para contas sem cartão, envie nome, tipo (`checking`, `savings`, `cash`), moeda ISO, `openingBalanceMinor` string, `openingDate` e `institutionId` UUID ou `null`. Para cartão, use `type:"credit_card"` e `cardSettings` com `creditLimitMinor` string ou `null`, `closingDay`, `dueDay`, `billingTimezone` e `billingMode` (`manual` ou `automatic`). O campo opcional `cardSettings.reportingAccountId` aceita o UUID de uma conta corrente ou poupança ativa, ou `null`. Conta e configuração do cartão são criadas atomicamente pelo domínio.
+Schema `createAccountSchema`. Para conta corrente, poupança ou dinheiro, envie nome, tipo (`checking`, `savings`, `cash`), moeda BRL, `openingBalanceMinor` string, `openingDate` e `institutionId` UUID ou `null`. Para cartão, use `type:"credit_card"` e `cardSettings` com `creditLimitMinor` string ou `null`, `closingDay`, `dueDay`, `billingTimezone` e `billingMode` (`manual` ou `automatic`). O campo opcional `cardSettings.reportingAccountId` aceita o UUID de uma conta corrente ou poupança ativa, ou `null`. Conta e configuração do cartão são criadas atomicamente pelo domínio.
 
 ```json
 {"name":"Conta principal","type":"checking","currency":"BRL","openingBalanceMinor":"0","openingDate":"2026-10-25","institutionId":null}
 ```
+
+Para uma corretora, envie `type: "investment"` e `institutionId` obrigatório. `openingBalanceMinor` é o caixa na data de abertura. O campo opcional `openingInvestments` é um objeto com uma string positiva em centavos por classe de abertura cadastrada. As chaves aceitas são `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. `GET /v1/accounts` devolve esses valores com `openingDate` e o caixa em `balanceMinor`.
 
 ### `POST /v1/categories`
 

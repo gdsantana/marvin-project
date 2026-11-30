@@ -283,7 +283,8 @@ test("saldos, crédito disponível e totais de fatura derivados excedem BIGINT s
   assert.equal(detail.remainingMinor, 9223372036854775807n);
 });
 
-test("receita, despesa, transferência, compra parcelada, reembolso, pagamento parcial e idempotência", async () => {
+test("receita, despesa, transferência, compra parcelada, reembolso, pagamento parcial e idempotência", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-15T12:00:00Z") });
   const repository = new MemoryRepository(), service = new FinanceService(repository);
   const checking = await service.createAccount({ name: "Corrente", type: "checking", currency: "BRL", openingBalanceMinor: 500000n, openingDate: "2026-01-01", institutionId: null }, "account-checking");
   const savings = await service.createAccount({ name: "Poupança", type: "savings", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null }, "account-savings");
@@ -586,4 +587,52 @@ test("gastos por conta usam o vínculo atual do cartão e o consolidado conta ca
   await service.configureCard({ ...cardSettings, accountId: cardA, reportingAccountId: null }, "spending-unlink");
   assert.equal((await report(bankB)).categories[0]?.amountMinor, "600");
   assert.deepEqual(await report(), consolidated);
+});
+
+test("caixa, abertura, aportes e devoluções de corretoras reconciliam sem afetar o fluxo econômico", async () => {
+  const service = new FinanceService(new MemoryRepository());
+  const institutionId = await service.createInstitution({ name: "Instituição" }, "investment-institution");
+  const base = { institutionId, currency: "BRL", openingDate: "2026-10-01" };
+  const bank = await service.createAccount({ ...base, name: "Corrente", type: "checking", openingBalanceMinor: 10000n }, "investment-bank");
+  const first = { ...base, name: "Corretora A", type: "investment" as const, openingBalanceMinor: 500n, openingInvestments: { fixed_income: "100000" } };
+  const brokerA = await service.createAccount(first, "investment-a");
+  assert.equal(await service.createAccount(first, "investment-a"), brokerA);
+  const brokerB = await service.createAccount({ ...first, name: "Corretora B", openingDate: "2026-10-02", openingBalanceMinor: 0n, openingInvestments: { fixed_income: "200000", stocks: "10000" } }, "investment-b");
+  await assert.rejects(service.createAccount({ ...first, type: "checking" }, "wrong-account-type"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(service.createAccount({ ...first, openingInvestments: { fixed_income: "0" } }, "bad-opening-value"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(service.createAccount({ ...first, institutionId: null }, "missing-broker-institution"), { code: "VALIDATION_ERROR" });
+
+  const contribution = { ...metadata, fromAccountId: bank, toAccountId: brokerA, amountMinor: "3000" };
+  const transfer = await service.createTransfer(contribution, "investment-contribution");
+  assert.equal((await service.createTransfer(contribution, "investment-contribution")).replayed, true);
+  await assert.rejects(service.createTransfer({ ...contribution, amountMinor: "3001" }, "investment-contribution"), { code: "IDEMPOTENCY_CONFLICT" });
+  await service.createTransfer({ ...metadata, fromAccountId: brokerA, toAccountId: brokerB, amountMinor: "1000" }, "investment-internal");
+  await service.createTransfer({ ...metadata, fromAccountId: brokerB, toAccountId: bank, amountMinor: "600" }, "investment-return");
+  const from = "2026-10-01", to = "2026-10-31";
+  const report = await service.monthlySummary(from, to);
+  assert.deepEqual(report.balancesByCurrency, { BRL: "10500" });
+  assert.deepEqual(report.incomeMinorByCurrency, {});
+  assert.deepEqual(report.expenseMinorByCurrency, {});
+  assert.equal(report.investments?.bankCashMinor, "7600");
+  assert.deepEqual(report.investments?.consolidated, {
+    cashMinor: "2900", contributionCount: 1, contributionMinor: "3000", cashReturnCount: 1, cashReturnMinor: "600",
+    openingByCategory: { fixed_income: "300000", stocks: "10000" },
+  });
+  assert.deepEqual(report.investments?.accounts.find(account => account.accountId === brokerB), {
+    accountId: brokerB, name: "Corretora B", openingDate: "2026-10-02", cashMinor: "400", contributionCount: 0,
+    contributionMinor: "0", cashReturnCount: 1, cashReturnMinor: "600", openingByCategory: { fixed_income: "200000", stocks: "10000" },
+  });
+  assert.equal((await service.monthlySummary(from, "2026-10-24")).investments?.consolidated.cashMinor, "500");
+  assert.equal((await service.monthlySummary("2026-10-26", to)).investments?.consolidated.contributionCount, 0);
+  assert.deepEqual((await service.transactionHistory(from, to)).map(item => item.investmentFlow), ["contribution", undefined, "cash_return"]);
+
+  await service.reverseTransaction({
+    transactionId: transfer.value.id, occurredOn: "2026-10-26", reason: "Valor incorreto",
+    replacement: { ...contribution, amountMinor: "2800", kind: "transfer" },
+  }, "investment-correction", { actor: "owner", source: "manual" });
+  const corrected = await service.monthlySummary(from, to);
+  assert.equal(corrected.investments?.consolidated.contributionCount, 1);
+  assert.equal(corrected.investments?.consolidated.contributionMinor, "2800");
+  assert.equal(corrected.investments?.consolidated.cashMinor, "2700");
+  assert.deepEqual(corrected.balancesByCurrency, { BRL: "10500" });
 });

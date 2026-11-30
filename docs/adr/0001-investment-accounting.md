@@ -1,7 +1,7 @@
 # ADR 0001 — Separar caixa, posições e avaliações de investimentos
 
 - Data: 2026-10-25
-- Status: aceito para planejamento; implementação futura, fora do MVP/bootstrap.
+- Status: aceito. Caixa, aportes, devoluções e abertura por classe implementados na migration 0009 e nos fluxos existentes de contas, transferências e resumo.
 
 ## Contexto
 
@@ -25,10 +25,10 @@ A extensão seguirá as fronteiras existentes: contratos públicos, domínio fin
 
 Será necessário conciliar caixa, custo e avaliação na mesma data, preservar alocações entre operações e lotes e estender os contratos de transação antes de implementar. Não há garantia de schema final sem ajustes: o objetivo é extensão compatível, com migrations futuras revisadas, preservando histórico e sem reformular as fronteiras atuais.
 
-Método de custo, valorização, reconhecimento de rendimentos, eventos corporativos, taxas/impostos e liquidação permanecem abertos em [docs/data-model.md §17](../data-model.md#17-investimentos--proposta-futura). Nenhuma dependência, migration, endpoint, ferramenta MCP ou interface é criada por esta decisão.
+Método de custo, valorização, reconhecimento de rendimentos, eventos corporativos, taxas/impostos e liquidação permanecem abertos em [docs/data-model.md §17](../data-model.md#17-investimentos). Essas decisões abertas se aplicam à evolução para operações por ativo.
 
 
-## Recorte proposto para a issue #25
+## Primeiro recorte da issue #25
 
 A primeira entrega acompanha dinheiro enviado para corretoras e o valor já
 investido na abertura. Uma instituição pode ter contas bancárias e contas de
@@ -69,6 +69,13 @@ que podem variar por conta. Caixa disponível, aportes posteriores e devoluçõe
 de caixa ficam fora desse cálculo. Sem valores informados, o painel indica
 que a distribuição de abertura ainda não foi cadastrada. Web e MCP usam a
 mesma estrutura na API para registrar e consultar os valores de abertura.
+
+A abertura é gravada com a conta, na mesma operação idempotente, como um
+mapa de centavos por classe. A data de referência é a data de abertura da conta.
+O resumo compartilha a leitura transacional de contas e lançamentos e apura o
+saldo de corrente e poupança à parte. A série mensal mantém seus campos
+existentes. O resumo do intervalo traz as totalizações consolidadas e por
+corretora, com saldos na data de corte e contagens de lançamentos efetivos.
 
 Web e MCP compartilham a mesma validação e persistência por meio da API HTTP.
 O MCP consulta as contas antes de registrar o aporte, confirma a origem ou o

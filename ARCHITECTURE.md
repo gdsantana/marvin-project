@@ -154,9 +154,9 @@ A modelagem detalhada e os casos de aceite permanecem em [docs/data-model.md](do
 | `docs/deployment.md` | Compose, variáveis e operação planejada |
 | `docs/adr/` | Decisões arquiteturais e de comportamento |
 
-## 10. Investimentos — futuro, fora do MVP
+## 10. Investimentos
 
-A Home e a área Investimentos apresentam uma carteira fictícia de abertura para consulta. A interface e a exportação JSON do seed compartilham a mesma fixture. O domínio e a persistência de investimentos reais continuam como proposta no [modelo de dados, §17](docs/data-model.md#17-investimentos--proposta-futura) e na [ADR 0001](docs/adr/0001-investment-accounting.md).
+A Web e o MCP usam os contratos de contas, transferências e resumo mensal da API. O domínio deriva o caixa e classifica aportes e devoluções pela direção das entradas. A migration 0009 adiciona a conta de investimento e os valores de abertura por classe. Home, Investimentos e Relatórios usam os dados persistidos. Os fluxos por ativo e as políticas de custo e avaliação estão descritos como evolução no [modelo de dados, §17](docs/data-model.md#17-investimentos) e no [ADR 0001](docs/adr/0001-investment-accounting.md).
 
 ## Ajuste manual de fatura
 

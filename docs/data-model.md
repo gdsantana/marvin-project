@@ -7,7 +7,7 @@
 
 ## Regras vigentes após a auditoria de 31/10/2026
 
-O [ADR 0010](adr/0010-platform-consistency-and-brl.md) restringe o produto atual a BRL, superando exemplos multimoeda deste handoff. A proposta de investimentos em §17 permanece futura e não autoriza implementação. Outras moedas exigem decisão futura, sem conversão automática de registros existentes.
+O [ADR 0010](adr/0010-platform-consistency-and-brl.md) restringe o produto atual a BRL, superando exemplos multimoeda deste handoff. O recorte de caixa, aportes e abertura está implementado em §17. A evolução para operações por ativo depende das decisões de §17.7. Outras moedas exigem decisão futura, sem conversão automática de registros existentes.
 
 Saldo antes da abertura é zero; o agregado omite a conta. Preview e gravação compartilham preparação e usam as datas da fatura persistida. Compras e estornos no dia do fechamento pertencem ao próximo ciclo. Resumos usam um snapshot e a mesma projeção econômica de categorias e série mensal.
 
@@ -612,13 +612,17 @@ Evitar importar código de interface no serviço MCP e evitar lógica financeira
 
 Uma implementação baseada neste handoff está pronta para uso inicial quando o usuário consegue criar contas e cartões, lançar salários e gastos por Pix/débito, criar uma compra parcelada com faturas futuras corretas, pagar faturas sem duplicar despesas, receber cashback e estornos, consultar saldos coerentes por moeda e repetir as mesmas operações via Hermes/MCP com segurança e idempotência. Os cenários de §11 devem ser demonstráveis.
 
-## 17. Investimentos — proposta futura
+## 17. Investimentos
 
-**Planejamento apenas, fora do MVP e sem schema ou migrations.** Complementa §§2, 4, 8 e 9 sem alterar as regras atuais. Ver [ADR 0001](adr/0001-investment-accounting.md) e `ARCHITECTURE.md` §12. Antes da implementação, resolver §17.7 e revisar contratos, constraints e cenários transacionais.
+O primeiro recorte usa `accounts.type = investment` com instituição obrigatória. A migration 0009 acrescenta `opening_investments`, um mapa opcional por conta com valores positivos em centavos de BRL. O catálogo de abertura é `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. A data de referência de cada mapa é `accounts.opening_date`. As posições de abertura são consultadas independentemente do período de movimentações.
+
+O saldo da corretora é o caixa inicial mais as entradas efetivadas até o corte. Transferências de corrente ou poupança para corretora são aportes e as inversas são devoluções. Transferências entre corretoras movimentam caixa e ficam fora desses dois indicadores. O resumo conta apenas as operações efetivas, acompanhando a regra de reversão do ADR 0006. O saldo líquido do resumo representa ativos e passivos monetários assinados. Os valores aplicados na abertura têm uma seção própria.
+
+O restante desta seção descreve a evolução para ativos, operações individuais, lotes e avaliação. As decisões de §17.7 aplicáveis a essa evolução antecedem sua implementação. Ver [ADR 0001](adr/0001-investment-accounting.md) e `ARCHITECTURE.md` §10.
 
 ### 17.1 Caixa, posições e precisão
 
-Prever `accounts.type = investment`, vinculado a `institutions`. Seu saldo continua sendo saldo inicial + `account_entries`, mas representa **somente dinheiro disponível**, nunca o total da carteira. Posição é a quantidade remanescente de um ativo em uma conta, derivada dos lotes e operações; não é outra conta monetária. Aportes usam transferência entre contas próprias, sem receita/despesa.
+A conta `investment` está vinculada a `institutions`. Seu saldo é saldo inicial + `account_entries`, mas representa **somente dinheiro disponível**, nunca o total da carteira. Posição é a quantidade remanescente de um ativo em uma conta, derivada dos lotes e operações; não é outra conta monetária. Aportes usam transferência entre contas próprias, sem receita/despesa.
 
 Compra transforma caixa em posição; venda/resgate transforma posição em caixa, com resultado separado do custo liberado. Não criar uma entrada positiva de caixa para representar o valor do ativo adquirido. A classificação `asset_class`/`asset_type` não utiliza `categories`; categorias financeiras se aplicam apenas ao resultado, proventos, taxas e impostos conforme política a definir.
 
@@ -692,7 +696,7 @@ Na convenção existente de passivos assinados: somar seus saldos negativos em v
 - Extensão de `transactions.kind`, granularidade de composição, liquidação em data diferente, valores a receber, posições de abertura e reconciliação inicial.
 - Precisão de quantidades/preços/taxas por instrumento e política de arredondamento; identidade global de ativos e evolução da taxonomia.
 
-Não implementar agora schema Drizzle, migrations, API, ferramentas MCP, UI, integrações com corretoras, cotações automáticas ou cálculo de CDI/IPCA. A proposta prepara fronteiras e vínculos; o schema definitivo ainda exigirá revisão e migrations versionadas quando houver implementação autorizada.
+A evolução para ativos exigirá revisão de schema, migrations, API, ferramentas MCP e UI. Integrações com corretoras, cotações automáticas e cálculo de CDI/IPCA permanecem futuras.
 
 ## 18. Identidade local implementada
 

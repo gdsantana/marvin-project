@@ -10,7 +10,7 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart, MonthlyFinanceChart } from "./finance-charts";
-import { InvestmentAllocationCard } from "./investment-overview";
+import { InvestmentAllocationCard, InvestmentCashSummary } from "./investment-overview";
 import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { visibleTransactions } from "./transaction-list";
 import { chartCoordinate, magnitude } from "./finance-chart-data";
@@ -58,7 +58,7 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
       <CardHeader><CardTitle><h2>Resumo do período</h2></CardTitle></CardHeader>
       <CardContent className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3 sm:gap-x-4">
         <div className="col-span-2 grid min-w-0 gap-0.5 sm:col-span-1">
-          <p className="text-sm text-muted-foreground">Patrimônio em <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></p>
+          <p className="text-sm text-muted-foreground">{report?.investments ? "Saldo líquido" : "Patrimônio"} em <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></p>
           <SummaryValues loading={loading} values={balances} unavailable={reportError} className="text-xl text-foreground" />
         </div>
         <div className="grid min-w-0 gap-0.5">
@@ -91,7 +91,8 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
       </Card>
     </div>
 
-    <InvestmentAllocationCard linked />
+    {report?.investments && <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />}
+    {report && <InvestmentAllocationCard linked opening={report.investments?.consolidated.openingByCategory} />}
 
     <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
       <Card className="gap-1">

@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { investmentCategorySchema } from "@finance/contracts";
+import { investmentCategoryLabels } from "./investment-categories";
 import { ChevronDown, XIcon } from "lucide-react";
 import { type FormEvent, createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -197,16 +199,25 @@ function CardSettingsFields({ accounts, onReady }: { accounts: AccountOption[]; 
   </>;
 }
 
-function AccountFields({ references }: { references: References }) {
-  const [type, setType] = useState("checking");
+function AccountFields({ references, investment }: { references: References; investment: boolean }) {
+  const [type, setType] = useState(investment ? "investment" : "checking");
   return <>
-    <FormField label="Nome da conta ou cartão" name="name" placeholder="Ex.: Conta principal" />
-    <FormField label="Tipo" name="type" options={[["checking", "Conta corrente"], ["savings", "Poupança"], ["cash", "Dinheiro"], ["credit_card", "Cartão de crédito"]]} value={type} onChange={event => setType(event.target.value)} />
+    <FormField label={type === "investment" ? "Nome da conta" : "Nome da conta ou cartão"} name="name" placeholder="Ex.: Conta principal" />
+    <FormField label="Tipo" name="type" options={[["checking", "Conta corrente"], ["savings", "Poupança"], ["cash", "Dinheiro"], ["credit_card", "Cartão de crédito"], ["investment", "Conta de investimento"]]} value={type} onChange={event => setType(event.target.value)} />
     <input type="hidden" name="currency" value="BRL" />
     {type === "credit_card" && <Alert role="note" className="sm:col-span-2"><AlertDescription>Informe como saldo inicial negativo somente a dívida da fatura do ciclo de abertura. Deixe as parcelas futuras de fora.</AlertDescription></Alert>}
-    <FormField label="Saldo inicial" name="openingBalanceMinor" placeholder={type === "credit_card" ? "-800,00" : "2500,00"} />
-    <FormField label="Data do saldo inicial" name="openingDate" type="date" defaultValue={todayCivil()} />
-    <FormField label="Instituição" name="institutionId" required={false} options={[["", "Sem instituição"], ...references.institutions.map(institution => [institution.id, institution.name] as [string, string])]} />
+    <FormField label={type === "investment" ? "Caixa inicial" : "Saldo inicial"} name="openingBalanceMinor" placeholder={type === "credit_card" ? "-800,00" : "2500,00"} />
+    <FormField label={type === "investment" ? "Data de abertura" : "Data do saldo inicial"} name="openingDate" type="date" defaultValue={todayCivil()} />
+    <FormField label="Instituição" name="institutionId" required={type === "investment"} options={[["", type === "investment" ? "Selecione a instituição" : "Sem instituição"], ...references.institutions.map(institution => [institution.id, institution.name] as [string, string])]} />
+    {type === "investment" && <FieldSet className="sm:col-span-2">
+      <FieldLegend>Valores aplicados na abertura</FieldLegend>
+      <FieldDescription>Preenchimento opcional. Informe os valores aplicados por classe na data de abertura.</FieldDescription>
+      <FieldGroup className="grid gap-3 sm:grid-cols-2">
+        {investmentCategorySchema.options.map(category => <FormField key={category} label={investmentCategoryLabels[category]}
+          name={`${category}Minor`} required={false} prefix="R$" placeholder="0,00" />)}
+      </FieldGroup>
+      {!references.institutions.length && <Link href="/settings" className="text-sm text-primary underline">Cadastrar instituição</Link>}
+    </FieldSet>}
     {type === "credit_card" && <><FormField label="Limite do cartão (moeda do cartão)" name="creditLimitMinor" required={false} placeholder="Deixe em branco para sem limite" /><FormField label="Dia de fechamento" name="closingDay" type="number" min="1" /><FormField label="Dia de vencimento" name="dueDay" type="number" min="1" /><ReportingAccountField accounts={references.accounts} /></>}
   </>;
 }
@@ -321,7 +332,7 @@ function StatementSummary({ statement }: { statement: StatementOption }) {
   </section>;
 }
 
-export function ActionDialog({ action, busy, message, close, submit, references, selectedTransaction, selectedForecast, initialStatementId, setAction, pendingPreview, pendingReverseReview, clearPreview, loading = false }: { loading?: boolean; action: Action; busy: boolean; message: string; close: (returnToEntries?: boolean) => void; submit: (event: FormEvent<HTMLFormElement>) => void; references: References; selectedTransaction: TransactionOption | null; selectedForecast: ExpenseForecastOption | null; initialStatementId?: string; setAction: (action: Action) => void; pendingPreview: { signature: string; data: Record<string, unknown> } | null; pendingReverseReview: { signature: string; reason: string; replacement: Record<string, unknown> | null } | null; clearPreview: () => void }) {
+export function ActionDialog({ action, busy, message, close, submit, references, selectedTransaction, selectedForecast, initialStatementId, setAction, pendingPreview, pendingReverseReview, clearPreview, investment = false, loading = false }: { investment?: boolean; loading?: boolean; action: Action; busy: boolean; message: string; close: (returnToEntries?: boolean) => void; submit: (event: FormEvent<HTMLFormElement>) => void; references: References; selectedTransaction: TransactionOption | null; selectedForecast: ExpenseForecastOption | null; initialStatementId?: string; setAction: (action: Action) => void; pendingPreview: { signature: string; data: Record<string, unknown> } | null; pendingReverseReview: { signature: string; reason: string; replacement: Record<string, unknown> | null } | null; clearPreview: () => void }) {
   const [returnFocus] = useState(() => typeof document === "undefined" ? null : document.activeElement as HTMLElement | null);
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
@@ -368,7 +379,7 @@ export function ActionDialog({ action, busy, message, close, submit, references,
       case "institution": return <FormField label="Nome da instituição" name="name" placeholder="Ex.: Banco do Brasil" />;
       case "correctOpeningBalance": return <OpeningBalanceFields accounts={references.accounts} />;
       case "allocateOpeningDebt": return <OpeningDebtFields references={references} />;
-      case "account": return <AccountFields references={references} />;
+      case "account": return <AccountFields references={references} investment={investment} />;
       case "configureCard": return <CardSettingsFields accounts={references.accounts} onReady={setCardSettingsReady} />;
       case "category": return <><FormField label="Nome da categoria" name="name" placeholder="Ex.: Moradia" /><FormField label="Tipo" name="type" options={[["expense", "Despesa"], ["income", "Receita"]]} /><FormField label="Categoria superior" name="parentId" required={false} options={[["", "Sem categoria superior"], ...categoryOptions()]} /></>;
       case "income":
@@ -408,14 +419,15 @@ export function ActionDialog({ action, busy, message, close, submit, references,
       case "correct": return selectedTransaction ? <CorrectionFields key={selectedTransaction.id} transaction={selectedTransaction} references={references} /> : <p>Selecione um lançamento para corrigir.</p>;
       case "reverse": return selectedTransaction ? <><Alert role="note" className="sm:col-span-2"><AlertDescription>Original: <strong>{selectedTransaction.description}</strong> · {formatDate(selectedTransaction.occurredOn)}. A reversão e eventual substituição serão revistas antes do envio.</AlertDescription></Alert><ReversalFields key={selectedTransaction.id} references={references} /></> : <p>Selecione um lançamento para reverter.</p>;
     }
-  }, [action, references, selectedTransaction, selectedForecast, adjustmentCardId, eligibleStatements, selectedStatement, statementUnavailable]);
+  }, [action, investment, references, selectedTransaction, selectedForecast, adjustmentCardId, eligibleStatements, selectedStatement, statementUnavailable]);
 
   const simpleTransaction = action === "income" || action === "expense" || action === "purchase";
   const missingTransactionAccount = !loading && simpleTransaction && !references.accounts.some(account => action === "purchase" ? account.type === "credit_card" : account.type !== "credit_card");
   const typePicker = (!requiresStatement && action !== "statementAdjustment") && !selectedTransaction && !selectedForecast && !settingsActions.includes(action) && (simpleTransaction ? <TransactionKindPicker action={action} setAction={setAction} clearPreview={clearPreview} busy={busy || loading} /> : <FormField label="Tipo de registro" name="actionType" value={action} onChange={event => { clearPreview(); setAction(event.target.value as Action); }} options={primaryActions.map(key => [key, actionLabels[key]])} />);
   const openingDebtUnavailable = action === "allocateOpeningDebt" && openingDebtCards(references).length === 0;
   const submitting = busy ? (action === "close" ? "Fechando…" : pendingPreview ? "Salvando…" : "Validando…") : "";
-  const submitLabel = pendingReverseReview ? "Confirmar reversão" : pendingPreview ? "Confirmar e salvar"
+  const creatingInvestment = action === "account" && investment;
+  const submitLabel = creatingInvestment ? "Cadastrar conta" : pendingReverseReview ? "Confirmar reversão" : pendingPreview ? "Confirmar e salvar"
     : action === "payment" ? "Revisar pagamento" : action === "statementAdjustment" ? "Revisar ajuste"
     : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(action) ? "Revisar transação"
     : action === "cancelForecast" ? "Confirmar cancelamento" : action === "reverse" ? "Revisar reversão"
@@ -440,8 +452,8 @@ export function ActionDialog({ action, busy, message, close, submit, references,
       {message && <Alert ref={errorRef} tabIndex={-1} role="alert" variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
     </form>
   </>;
-  const title = action === "income" || action === "expense" ? "Nova transação" : actionLabels[action];
-  const settingsDescriptions: Partial<Record<Action, string>> = { institution: "Cadastre uma instituição para organizar suas contas.", account: "Cadastre uma conta ou cartão e informe o saldo de abertura.", category: "Cadastre uma categoria para classificar seus lançamentos.", configureCard: "Ajuste o limite e as datas de fechamento e vencimento.", correctOpeningBalance: "Corrija o saldo registrado na abertura da conta ou cartão.", allocateOpeningDebt: "Confira o valor e a fatura que deve receber a dívida inicial." };
+  const title = creatingInvestment ? "Cadastrar conta" : action === "income" || action === "expense" ? "Nova transação" : actionLabels[action];
+  const settingsDescriptions: Partial<Record<Action, string>> = { institution: "Cadastre uma instituição para organizar suas contas.", account: creatingInvestment ? "Informe o caixa inicial e a data de abertura." : "Cadastre uma conta ou cartão e informe o saldo de abertura.", category: "Cadastre uma categoria para classificar seus lançamentos.", configureCard: "Ajuste o limite e as datas de fechamento e vencimento.", correctOpeningBalance: "Corrija o saldo registrado na abertura da conta ou cartão.", allocateOpeningDebt: "Confira o valor e a fatura que deve receber a dívida inicial." };
   const description = openingDebtUnavailable ? "Nenhum cartão disponível para vínculo ou correção no período consultado." : settingsDescriptions[action] ?? (action === "close" ? "Fechar encerra este ciclo. O pagamento é registrado separadamente." : action === "payment" ? "Registre um pagamento total ou parcial da fatura." : action === "statementAdjustment" ? "A diferença aumenta a dívida do cartão e entra como despesa do mês." : action === "cancelForecast" ? "Confira a previsão antes de cancelar." : action === "realizeForecast" ? "Confira os dados para realizar a previsão." : action === "correct" ? "Atualize os dados ou a categoria do lançamento." : action === "reverse" ? "Confira o lançamento antes de cancelar." : "Confira os dados da operação.");
 
   return <PendingContext value={busy || loading}><Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>

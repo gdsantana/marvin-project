@@ -27,7 +27,9 @@ type Props = {
 const incomeKinds = new Set(["income", "cashback", "refund"]);
 const expenseKinds = new Set(["expense"]);
 
-function kindLabel(kind: string) {
+function kindLabel({ kind, investmentFlow }: TransactionOption) {
+  if (investmentFlow === "contribution") return "Aporte";
+  if (investmentFlow === "cash_return") return "Devolução de caixa";
   const labels: Record<string, string> = {
     income: "Receita", expense: "Despesa", transfer: "Transferência", purchase: "Compra parcelada",
     cashback: "Cashback", refund: "Reembolso", payment: "Pagamento de fatura", reversal: "Estorno",
@@ -55,7 +57,7 @@ export function filterTransactions(rows: TransactionOption[], { query = "", filt
     if (filter === "income" && !incomeKinds.has(row.kind)) return false;
     if (filter === "expense" && !expenseKinds.has(row.kind)) return false;
     const amounts = (row.entries ?? []).map(entry => `${entry.amountMinor} ${formatMinor(entry.amountMinor, entry.currency)}`);
-    const text = [row.description, row.counterpartyName, kindLabel(row.kind), ...(row.allocations ?? []).map(item => item.categoryName), ...amounts].filter(Boolean).join(" ").toLocaleLowerCase("pt-BR");
+    const text = [row.description, row.counterpartyName, kindLabel(row), ...(row.allocations ?? []).map(item => item.categoryName), ...amounts].filter(Boolean).join(" ").toLocaleLowerCase("pt-BR");
     return text.includes(query.trim().toLocaleLowerCase("pt-BR"));
   }).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
 }
@@ -166,7 +168,7 @@ function TransactionCard({ row, rows, transactionActions, isNew }: { isNew: bool
     </div>
     {accounts && <p className="mt-0.5 truncate text-xs text-muted-foreground">{accounts}</p>}
     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{category ?? kindLabel(row.kind)}</span>
+      <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{category ?? kindLabel(row)}</span>
       {row.reviewStatus === "needs_review" ? <Badge variant="outline" className="h-5 rounded px-1.5 py-0 text-[10px]">Precisa revisar</Badge> : <span className="text-xs text-muted-foreground">Confirmado</span>}
     </div>
     {(transactionActions || row.notes) && <details className="mt-2 border-t border-border pt-1 text-xs"><summary className="flex min-h-9 cursor-pointer items-center text-muted-foreground">Detalhes do lançamento</summary><div className="grid gap-3 pb-2 text-muted-foreground">{row.notes && <p className="whitespace-pre-wrap">{row.notes}</p>}<TransactionMeta row={row} />{transactionActions && <ActionButtons row={row} rows={rows} actions={transactionActions} />}</div></details>}
@@ -177,7 +179,7 @@ function TransactionTableRow({ row, rows, transactionActions, isNew }: { isNew: 
   const category = row.allocations?.find(item => item.categoryName)?.categoryName ?? "Sem categoria";
   const account = row.entries?.[0]?.accountName ?? "—";
   return <li data-transaction-id={row.id} id={`transaction-${row.id}`} className={`grid min-w-[960px] grid-cols-[minmax(80px,0.7fr)_minmax(190px,2fr)_minmax(130px,1fr)_minmax(125px,1fr)_minmax(125px,1fr)_minmax(115px,1fr)_auto] items-center gap-3 border-b border-border px-4 py-3 text-sm last:border-b-0 ${isNew ? "new-transaction" : ""}`}>
-    <span className="font-mono text-xs text-muted-foreground">{formatDate(row.occurredOn)}</span><div className="min-w-0"><p className="truncate font-medium">{row.description}</p><p className="truncate text-xs text-muted-foreground">{row.counterpartyName ?? kindLabel(row.kind)}</p></div><span className="truncate text-xs text-muted-foreground">{category}</span><span className="truncate text-xs text-muted-foreground">{account}</span><span>{row.reviewStatus === "needs_review" ? <Badge variant="outline">Precisa revisar</Badge> : <span className="text-xs text-muted-foreground">Confirmado</span>}</span><span className={`text-right font-mono text-xs tabular-nums ${amountTone(row)}`}>{formatAmount(row)}</span><details className="relative"><summary className="flex size-8 cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted"><span aria-hidden="true">···</span><span className="sr-only">Detalhes e ações de {row.description}</span></summary><div className="absolute right-0 z-10 mt-1 w-72 rounded-lg bg-popover p-3 shadow-lg ring-1 ring-foreground/15"><TransactionMeta row={row} />{row.notes && <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{row.notes}</p>}{transactionActions && <ActionButtons row={row} rows={rows} actions={transactionActions} />}</div></details>
+    <span className="font-mono text-xs text-muted-foreground">{formatDate(row.occurredOn)}</span><div className="min-w-0"><p className="truncate font-medium">{row.description}</p><p className="truncate text-xs text-muted-foreground">{row.investmentFlow ? kindLabel(row) : row.counterpartyName ?? kindLabel(row)}</p></div><span className="truncate text-xs text-muted-foreground">{category}</span><span className="truncate text-xs text-muted-foreground">{account}</span><span>{row.reviewStatus === "needs_review" ? <Badge variant="outline">Precisa revisar</Badge> : <span className="text-xs text-muted-foreground">Confirmado</span>}</span><span className={`text-right font-mono text-xs tabular-nums ${amountTone(row)}`}>{formatAmount(row)}</span><details className="relative"><summary className="flex size-8 cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted"><span aria-hidden="true">···</span><span className="sr-only">Detalhes e ações de {row.description}</span></summary><div className="absolute right-0 z-10 mt-1 w-72 rounded-lg bg-popover p-3 shadow-lg ring-1 ring-foreground/15"><TransactionMeta row={row} />{row.notes && <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{row.notes}</p>}{transactionActions && <ActionButtons row={row} rows={rows} actions={transactionActions} />}</div></details>
   </li>;
 }
 

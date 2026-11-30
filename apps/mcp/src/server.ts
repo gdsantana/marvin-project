@@ -52,7 +52,7 @@ function apiToolResult<T>(work: () => Promise<T>) {
 export function createFinanceMcpServer(api: WebApiClient) {
   const server = new McpServer({ name: "marvin-finance", version: "0.1.0" });
   server.registerTool("get_accounts", {
-    description: "Lista contas e saldos assinados. Em cartões, saldo negativo é dívida. hasUnallocatedOpeningDebt indica saldo inicial negativo sem vínculo a fatura; confirme quanto segue pendente antes de usar allocate_opening_debt.", inputSchema: {},
+    description: "Lista contas e saldos assinados. Em contas de investimento, balanceMinor representa caixa e openingInvestments traz os valores aplicados por classe na data de abertura. Em cartões, saldo negativo é dívida. hasUnallocatedOpeningDebt indica saldo inicial negativo sem vínculo a fatura; confirme quanto segue pendente antes de usar allocate_opening_debt.", inputSchema: {},
   }, () => apiToolResult(() => api.request("v1/accounts", accountOutputSchema)));
   server.registerTool("get_card_settings", {
     description: "Consulta limite, fechamento, vencimento, fuso e modo de faturamento de um cartão.",
@@ -83,7 +83,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
     return api.request(`v1/transactions?from=${from}&to=${to}`, transactionOutputSchema);
   }));
   server.registerTool("get_monthly_summary", {
-    description: "Consulta resumo financeiro por moeda no período informado.", inputSchema: periodSchema.shape,
+    description: "Consulta resumo financeiro no período informado, incluindo caixa, aportes, devoluções e posições de abertura consolidados e por conta de investimento.", inputSchema: periodSchema.shape,
   }, input => apiToolResult(() => {
     const { from, to } = validatedPeriod(input);
     return api.request(`v1/reports/summary?from=${from}&to=${to}`, apiMonthlySummarySchema);
@@ -124,7 +124,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
   const writes = [
     ["create_income", "Registra uma receita validada pela API financeira.", "transactions/income", createIncomeSchema, persistedTransactionSchema],
     ["create_expense", "Registra uma despesa validada pela API financeira.", "transactions/expense", createExpenseSchema, persistedTransactionSchema],
-    ["create_transfer", "Registra uma transferência entre contas validada pela API financeira.", "transactions/transfer", createTransferSchema, persistedTransactionSchema],
+    ["create_transfer", "Registra transferência entre contas próprias pela API. Para aportes e devoluções, consulte get_accounts e confirme origem, destino e valor quando houver dúvida. Reuse a chave de idempotência ao repetir a requisição.", "transactions/transfer", createTransferSchema, persistedTransactionSchema],
     ["create_credit_purchase", "Registra compra no cartão com total positivo em centavos e quantidade de parcelas. A entrada no saldo do cartão é negativa; os itens da fatura são cobranças positivas.", "transactions/credit-purchase", createCreditPurchaseSchema, purchaseDataSchema],
     ["create_cashback", "Registra cashback validado pela API financeira.", "transactions/cashback", createCashbackSchema, persistedTransactionSchema],
     ["create_refund", "Registra estorno vinculado à transação original.", "transactions/refund", createRefundSchema, persistedTransactionSchema],
@@ -142,7 +142,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
   const setupWrites = [
     ["correct_opening_balance", "Corrige o saldo inicial da conta existente. Informe o saldo anterior exato, o novo saldo assinado e o motivo confirmado pelo usuário. Dívida de cartão é negativa. Altera saldos históricos desde a abertura, sem criar despesa nem itens de fatura.", "accounts/opening-balance", correctOpeningBalanceSchema],
     ["create_institution", "Cria uma instituição financeira.", "institutions", createInstitutionSchema],
-    ["create_account", "Cria uma conta financeira. Para cartões, informe no saldo inicial negativo somente a dívida da fatura do ciclo de abertura, sem parcelas futuras.", "accounts", createAccountSchema],
+    ["create_account", "Cria uma conta financeira. Para type investment, informe a instituição, a data de abertura e apenas o caixa em openingBalanceMinor. openingInvestments aceita valores positivos em centavos por classe de abertura confirmada. Para cartões, informe no saldo inicial negativo somente a dívida da fatura do ciclo de abertura, sem parcelas futuras.", "accounts", createAccountSchema],
     ["allocate_opening_debt", "Vincula dívida de abertura pendente. Confirme o valor e a fatura com o usuário. Sem statementId, a API prioriza a fatura aberta com lançamentos mais antiga cujo ciclo já começou. Para corrigir o vínculo, confirme o valor integral, sourceStatementId da fatura aberta, statementId da fatura anterior aberta ou fechada e reason. Ambas devem estar sem pagamentos.", "statements/opening-debt", allocateOpeningDebtSchema],
     ["create_category", "Cria uma categoria de receita ou despesa.", "categories", createCategorySchema],
   ] as const;

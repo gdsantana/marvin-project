@@ -16,6 +16,7 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const headers = new Headers(init?.headers);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     requests.push({ url: url.href, headers, body });
+    if (url.pathname === "/api/v1/accounts" && init?.method === "POST") return Response.json({ ok: true, data: { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } }, { status: 201 });
     if (url.pathname === "/api/v1/accounts") return Response.json({ ok: true, data: [{
       id: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", institutionId: null, name: "Corrente", type: "checking",
       currency: "BRL", openingBalanceMinor: "10000", openingDate: "2026-01-01", isArchived: false, balanceMinor: "10000",
@@ -127,6 +128,14 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     assert.equal(accounts[0].balanceMinor, "10000");
     assert.equal(accounts[1].balanceMinor, "-10000");
     assert.equal(accounts[1].hasUnallocatedOpeningDebt, true);
+    const broker = { name: "Corretora", type: "investment", institutionId: "e90e4ed7-74e0-43cf-b8cf-b6f155b43093",
+      currency: "BRL", openingDate: "2026-10-01", openingBalanceMinor: "1000", openingInvestments: { stocks: "12345" } };
+    const createdBroker = await client.callTool({ name: "create_account", arguments: { ...broker, idempotencyKey: "broker-snapshot" } });
+    assert.equal(createdBroker.isError, undefined);
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/accounts");
+    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "broker-snapshot");
+    assert.deepEqual(requests.at(-1)?.body, broker);
+
     const cardSettings = await client.callTool({ name: "get_card_settings", arguments: { accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54" } });
     assert.equal(cardSettings.isError, undefined);
     assert.match((cardSettings.content as Array<{ text?: string }>)[0]?.text ?? "", /"creditLimitMinor":"500000"/);
