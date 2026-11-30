@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { ArrowDownIcon, ArrowLeftIcon } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createdIdResponseSchemaEnvelope, type CreateCategoryInput, type CategoryReport } from "@finance/contracts";
+import { createdIdResponseSchemaEnvelope, investmentCategorySchema, monthlySummaryResponseSchema, type CreateCategoryInput, type CategoryReport } from "@finance/contracts";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
 import { recentMonths } from "./finance-chart-data";
 import { DashboardOverview, DashboardPeriodSelect } from "./dashboard-overview";
+import { InvestmentOverview } from "./investment-overview";
 import { readCategoryAllocations } from "./transaction-form-data";
 import type { DateRange } from "./date-range-select";
 import { TransactionList } from "./transaction-list";
@@ -31,6 +32,7 @@ const titles: Record<Section, { title: string; intro: string }> = {
   settings: { title: "Configurações", intro: "Gerencie instituições, contas, cartões e categorias da plataforma." },
   overview: { title: "Visão geral", intro: "" },
   accounts: { title: "Contas", intro: "Instituições e contas que fazem parte da sua vida financeira." },
+  investments: { title: "Investimentos", intro: "Acompanhe o caixa, os aportes e as posições de abertura." },
   cards: { title: "Cartões", intro: "Acompanhe os saldos e limites disponíveis dos seus cartões." },
   entries: { title: "Transações", intro: "" },
   statements: { title: "Faturas", intro: "" },
@@ -182,8 +184,9 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       .then(async response => {
         if (response.status === 401) { router.replace("/login"); return null; }
         if (!response.ok) throw new Error(response.status === 403 ? "Você não tem permissão para consultar este relatório." : "Não foi possível carregar o relatório. Tente novamente.");
-        const result = await response.json();
-        return result.data as ReportData;
+        const result = monthlySummaryResponseSchema.parse(await response.json());
+        if (!result.ok) throw new Error("Não foi possível carregar o relatório. Tente novamente.");
+        return result.data;
       })
       .then(data => { if (!controller.signal.aborted && data) setReport({ range, data }); })
       .catch(error => { if (!controller.signal.aborted) setReportError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar o relatório. Tente novamente."); })
@@ -252,6 +255,23 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         if (minor === null) { setBusy(false); setMessage("Use um valor válido, com até duas casas decimais e sem separador de milhar."); return; }
         body[key] = minor;
       } else if (key === "creditLimitMinor" && value === "") body[key] = null;
+    }
+    if (form === "account" && body.type === "investment") {
+      const openingInvestments: Record<string, string> = {};
+      for (const category of investmentCategorySchema.options) {
+        const field = `${category}Minor`;
+        const value = formData.get(field);
+        delete body[field];
+        if (typeof value !== "string" || !value.trim()) continue;
+        const amount = parseMajorToMinor(value);
+        if (amount === null || BigInt(amount) <= 0n) {
+          setBusy(false);
+          setMessage("Informe valores aplicados positivos, com até duas casas decimais.");
+          return;
+        }
+        openingInvestments[category] = amount;
+      }
+      if (Object.keys(openingInvestments).length) body.openingInvestments = openingInvestments;
     }
     const needsAllocations = form === "expense" || form === "purchase"
       || (form === "correct" && formData.get("replaceCategories") === "on")
@@ -361,7 +381,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     headerControl={accountId ? <DashboardPeriodSelect range={spendingRange} setRange={setSpendingRange} label="Período da conta" />
       : section === "entries" ? <DashboardPeriodSelect allowCustom range={entryRange} setRange={setEntryRange} label="Período das transações" />
       : section === "statements" ? <DashboardPeriodSelect allowCustom range={statementRange} setRange={setStatementRange} label="Período das faturas" />
-      : section === "overview" || section === "reports" ? <DashboardPeriodSelect range={range} setRange={setRange} label={section === "reports" ? "Período do relatório" : undefined} /> : undefined}
+      : section === "overview" || section === "reports" || section === "investments" ? <DashboardPeriodSelect range={range} setRange={setRange} label={section === "reports" ? "Período do relatório" : section === "investments" ? "Período dos investimentos" : undefined} /> : undefined}
     titleAction={section === "entries" && (!dataError || hasData) ? <a href="#previsoes" className="ml-auto hidden min-h-11 items-center gap-1.5 rounded-sm text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:inline-flex">Ver previsões<ArrowDownIcon aria-hidden="true" className="size-4" /></a> : undefined}
     onCreate={action => { setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(""); setForm(action); }}
     onSignOut={async () => {
@@ -375,8 +395,14 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         {dataError && <Alert variant="destructive" className="mb-5"><AlertDescription>{dataError}{hasData && !dataError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!dataError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReloadToken(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
         {message && !form && <Alert role="status" className="mb-5"><AlertDescription>{message}</AlertDescription></Alert>}
         {(section === "overview" || section === "reports") && analyticsError && <Alert variant="destructive" className="mb-5"><AlertDescription>{analyticsError}{currentAnalytics && " Os dados exibidos podem estar desatualizados."}<Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
-        {(section === "overview" || section === "reports") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
-        {(section === "overview" || section === "reports") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
+        {(section === "overview" || section === "reports" || section === "investments") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
+        {(section === "overview" || section === "reports" || section === "investments") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
+        {section === "investments" && authenticated && (!reportError || currentReport) && <InvestmentOverview
+          investment={currentReport?.investments} to={currentReport?.to ?? reportPeriod(range).to}
+          loading={!currentReport} createDisabled={!hasData || dataLoading || Boolean(dataError)}
+          onCreate={() => { setMessage(""); setForm("account"); }}
+          onTransfer={() => { setMessage(""); setForm("transfer"); }}
+        />}
         {dataError && !hasData ? null : <>
           {(section === "overview" || section === "statements") && openingDebtCards(references).length > 0 &&
             <Alert className="mb-4">
@@ -393,7 +419,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
                 <p className="text-sm text-muted-foreground">Saldo atual</p>
                 {selectedAccount ? <>
                   <p className="font-mono text-xl font-medium tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(selectedAccount.balanceMinor, selectedAccount.currency)}</p>
-                  <p className="text-xs text-muted-foreground">{({ checking: "Conta corrente", savings: "Poupança", cash: "Dinheiro" } as Record<string, string>)[selectedAccount.type] ?? "Conta"}</p>
+                  <p className="text-xs text-muted-foreground">{({ checking: "Conta corrente", savings: "Poupança", cash: "Dinheiro", investment: "Conta de investimento" } as Record<string, string>)[selectedAccount.type] ?? "Conta"}</p>
                 </> : <div role="status"><span className="sr-only">Carregando saldo</span><Skeleton aria-hidden="true" className="h-7 w-32" /></div>}
               </div>
               <SpendingBreakdown key={accountId} accountId={accountId} period={reportPeriod(spendingRange)} reloadToken={reloadToken} />
@@ -415,7 +441,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
             <ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />
           </div>}
         </>}
-    {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog loading={referencesLoading} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={references} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} clearPreview={() => { setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
+    {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={references} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} clearPreview={() => { setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
   </AppShell>;
 }
 

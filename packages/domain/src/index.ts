@@ -1,5 +1,6 @@
-import { allocateOpeningDebtSchema, correctOpeningBalanceSchema } from "@finance/contracts";
+import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, openingInvestmentsSchema } from "@finance/contracts";
 import type {
+  AccountType, InvestmentFlow, InvestmentSummary, CreateAccountInput,
   CreateStatementAdjustmentInput, CreateCashbackInput, CreateCreditPurchaseInput, CreateExpenseInput, CreateIncomeInput, CreateRefundInput,
   AllocateOpeningDebtInput, CreateStatementInput, CreateTransferInput, DomainErrorCode, PayStatementInput,
   PreviewTransactionInput, PreviewTransactionOutput, CreateExpenseForecastInput, CategoryReport, SpendingReport,
@@ -8,7 +9,7 @@ import type {
 
 export type UUID = string;
 export type Minor = bigint;
-export type Account = { id: UUID; name: string; type: "checking" | "savings" | "cash" | "credit_card"; currency: string; openingBalanceMinor: Minor; openingDate: string; institutionId: UUID | null; isArchived: boolean };
+export type Account = { id: UUID; name: string; type: AccountType; currency: string; openingBalanceMinor: Minor; openingDate: string; openingInvestments?: CreateAccountInput["openingInvestments"] | null; institutionId: UUID | null; isArchived: boolean };
 export type Institution = { id: UUID; name: string; isArchived: boolean };
 export type Category = { id: UUID; name: string; type: "income" | "expense"; parentId: UUID | null; isArchived: boolean };
 export type CardSettings = { reportingAccountId?: UUID | null; creditLimitMinor: Minor | null; closingDay: number; dueDay: number; billingTimezone: string; billingMode: "manual" | "automatic" };
@@ -64,6 +65,18 @@ export class DomainError extends Error {
 }
 
 const fail = (code: DomainErrorCode, message: string, details?: Record<string, unknown>): never => { throw new DomainError(code, message, details); };
+const isBank = (type: AccountType | undefined) => type === "checking" || type === "savings";
+
+function investmentTransfer<T extends { amountMinor: bigint }>(kind: string, entries: T[], accountType: (entry: T) => AccountType | undefined) {
+  if (kind !== "transfer" || entries.length !== 2) return;
+  const [first, second] = entries;
+  const broker = accountType(first) === "investment" ? first : second;
+  const other = broker === first ? second : first;
+  if (accountType(broker) !== "investment" || !isBank(accountType(other))) return;
+  const flow: InvestmentFlow = broker.amountMinor > 0n ? "contribution" : "cash_return";
+  return { broker, flow };
+}
+
 const asMinor = (value: string): bigint => BigInt(value);
 const id = (): UUID => globalThis.crypto.randomUUID();
 function isIanaTimeZone(value: string): boolean { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }
@@ -119,6 +132,10 @@ export class FinanceService {
   async createAccount(input: CreateAccountCommand, key: string): Promise<UUID> {
     return (await this.idempotent("createAccount", key, input, async tx => {
       if (input.currency !== "BRL") fail("CURRENCY_MISMATCH", "Somente BRL é suportado");
+      if (input.type === "investment" && !input.institutionId) fail("VALIDATION_ERROR", "Selecione a instituição da conta de investimento.");
+      if (input.openingInvestments != null && (input.type !== "investment" || !openingInvestmentsSchema.safeParse(input.openingInvestments).success)) {
+        fail("VALIDATION_ERROR", "Informe valores de abertura positivos por categoria de investimento.");
+      }
       if (input.cardSettings && !isIanaTimeZone(input.cardSettings.billingTimezone)) fail("VALIDATION_ERROR", "Fuso horário IANA inválido");
       if (input.institutionId && !await tx.institutions.get(input.institutionId)) fail("NOT_FOUND", "Instituição não encontrada");
       if (input.type === "credit_card" && !input.cardSettings) fail("VALIDATION_ERROR", "Configuração obrigatória para cartão");
@@ -494,6 +511,7 @@ export class FinanceService {
     entries: Array<Entry & { accountName: string; accountType: Account["type"]; currency: string }>;
     allocations: Array<{ id?: UUID; categoryId: UUID | null; amountMinor: Minor; categoryName: string | null; categoryType: Category["type"] | null }>;
     revisions: Array<Pick<TransactionRevision, "id" | "revisionNumber" | "reason" | "actor" | "source" | "createdAt">>;
+    investmentFlow?: InvestmentFlow;
     reversalOfTransactionId: UUID | null; reversedByTransactionIds: UUID[]; canReverse: boolean;
   }>> {
     return this.repository.transaction(async tx => {
@@ -519,7 +537,8 @@ export class FinanceService {
         const hasRefund = allTransactions.some(item => item.kind === "refund" && item.relatedTransactionId === transaction.id);
         const hasStatementPayment = transaction.kind === "transfer" && (await tx.payments.findByTransfer(transaction.id)).length > 0;
         const canReverse = transaction.paymentMethod !== "credit" && !entries.some(entry => entry.accountType === "credit_card") && ["income", "expense", "transfer"].includes(transaction.kind) && reversedByTransactionIds.length === 0 && !hasRefund && !hasStatementPayment;
-        result.push({ ...publicTransaction, revisions: revisions.map(({ id, revisionNumber, reason, actor, source, createdAt }) => ({ id, revisionNumber, reason, actor, source, createdAt })), reversalOfTransactionId: transaction.kind === "adjustment" ? transaction.relatedTransactionId : null, reversedByTransactionIds, canReverse, entries, allocations });
+        const investmentFlow = investmentTransfer(transaction.kind, entries, entry => entry.accountType)?.flow;
+        result.push({ ...publicTransaction, ...(investmentFlow ? { investmentFlow } : {}), revisions: revisions.map(({ id, revisionNumber, reason, actor, source, createdAt }) => ({ id, revisionNumber, reason, actor, source, createdAt })), reversalOfTransactionId: transaction.kind === "adjustment" ? transaction.relatedTransactionId : null, reversedByTransactionIds, canReverse, entries, allocations });
       }
       return result;
     });
@@ -636,7 +655,9 @@ export class FinanceService {
   async monthlySummary(from: string, to: string) {
     return this.repository.transaction(async tx => {
       const data = await tx.reporting.load();
-      return this.summaryFromData(data, this.economicProjection(data), from, to);
+      const summary = this.summaryFromData(data, this.economicProjection(data), from, to);
+      const investments = this.investmentSummary(data, from, to);
+      return { ...summary, ...(investments ? { investments } : {}) };
     });
   }
 
@@ -656,6 +677,73 @@ export class FinanceService {
       }
       return result;
     });
+  }
+
+  private investmentSummary(data: ReportingData, from: string, to: string): InvestmentSummary | undefined {
+    const brokers = data.accounts.filter(account => account.type === "investment");
+    if (!brokers.length) return;
+    const emptyScope = () => ({
+      cashMinor: 0n, contributionCount: 0, contributionMinor: 0n, cashReturnCount: 0, cashReturnMinor: 0n,
+      openingByCategory: {} as Partial<Record<keyof NonNullable<Account["openingInvestments"]>, bigint>>,
+    });
+    const consolidated = emptyScope();
+    const scopes = new Map(brokers.map(account => [account.id, emptyScope()]));
+    const accounts = new Map(data.accounts.map(account => [account.id, account]));
+    const transactions = new Map(data.transactions.map(transaction => [transaction.id, transaction]));
+    const reversed = new Set(data.transactions.filter(row => row.kind === "adjustment").map(row => row.relatedTransactionId));
+    const transfers = new Map<UUID, Entry[]>();
+    let bankCashMinor = 0n;
+
+    for (const account of data.accounts) {
+      const scope = scopes.get(account.id);
+      if (account.openingDate <= to) {
+        if (scope) scope.cashMinor = account.openingBalanceMinor;
+        if (isBank(account.type)) bankCashMinor += account.openingBalanceMinor;
+      }
+      if (scope) for (const [category, value] of Object.entries(account.openingInvestments ?? {})) {
+        const key = category as keyof typeof scope.openingByCategory;
+        const amount = BigInt(value);
+        scope.openingByCategory[key] = amount;
+        consolidated.openingByCategory[key] = (consolidated.openingByCategory[key] ?? 0n) + amount;
+      }
+    }
+    for (const entry of data.entries) {
+      const transaction = transactions.get(entry.transactionId), account = accounts.get(entry.accountId);
+      if (!transaction || !account || transaction.occurredOn > to) continue;
+      if (transaction.occurredOn >= account.openingDate) {
+        const scope = scopes.get(account.id);
+        if (scope) scope.cashMinor += entry.amountMinor;
+        if (isBank(account.type)) bankCashMinor += entry.amountMinor;
+      }
+      if (transaction.kind === "transfer" && transaction.occurredOn >= from && !reversed.has(transaction.id)) {
+        const entries = transfers.get(transaction.id) ?? [];
+        entries.push(entry);
+        transfers.set(transaction.id, entries);
+      }
+    }
+    for (const entries of transfers.values()) {
+      const transfer = investmentTransfer("transfer", entries, entry => accounts.get(entry.accountId)?.type);
+      if (!transfer) continue;
+      for (const scope of [scopes.get(transfer.broker.accountId)!, consolidated]) {
+        if (transfer.flow === "contribution") {
+          scope.contributionCount++;
+          scope.contributionMinor += transfer.broker.amountMinor;
+        } else {
+          scope.cashReturnCount++;
+          scope.cashReturnMinor -= transfer.broker.amountMinor;
+        }
+      }
+    }
+    for (const scope of scopes.values()) consolidated.cashMinor += scope.cashMinor;
+    const serialize = (scope: ReturnType<typeof emptyScope>) => ({
+      ...scope, cashMinor: scope.cashMinor.toString(), contributionMinor: scope.contributionMinor.toString(),
+      cashReturnMinor: scope.cashReturnMinor.toString(),
+      openingByCategory: Object.fromEntries(Object.entries(scope.openingByCategory).map(([category, amount]) => [category, amount.toString()])),
+    });
+    return {
+      bankCashMinor: bankCashMinor.toString(), consolidated: serialize(consolidated),
+      accounts: brokers.map(({ id: accountId, name, openingDate }) => ({ accountId, name, openingDate, ...serialize(scopes.get(accountId)!) })),
+    };
   }
 
   private economicProjection(data: ReportingData) {

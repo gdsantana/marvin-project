@@ -1,6 +1,6 @@
 # PostgreSQL e migrations
 
-O workspace `@finance/db` guarda o schema Drizzle, o adapter de `FinanceRepository` e migrations SQL versionadas. As migrations iniciais cobrem as entidades monetárias, cartões, previsões de despesa e revisões de transação do MVP descritas em `docs/data-model.md` §§4–11. Investimentos não fazem parte delas.
+O workspace `@finance/db` guarda o schema Drizzle, o adapter de `FinanceRepository` e migrations SQL versionadas. As migrations iniciais cobrem as entidades monetárias, cartões, previsões de despesa e revisões de transação do MVP descritas em `docs/data-model.md` §§4–11. A migration 0009 estende as contas para o primeiro recorte de investimentos.
 
 ## Configuração e comandos
 
@@ -75,3 +75,7 @@ Atualiza o gatilho para aceitar a retirada do vínculo de uma fatura aberta
 com itens e o recebimento do valor por uma fatura fechada. O gatilho recusa
 alterações em faturas com pagamentos e alterações de status junto com o
 vínculo. A migration preserva os vínculos existentes.
+
+### Migration 0009 — Abertura de investimentos
+
+Inclui o tipo `investment`, exige instituição para corretoras e adiciona o mapa opcional `opening_investments`. A constraint aceita somente as quatro classes do catálogo, com centavos positivos representáveis em `BIGINT`. Contas existentes mantêm seus dados e recebem o campo opcional vazio. A migration é incremental e segue o fluxo padrão de atualização.

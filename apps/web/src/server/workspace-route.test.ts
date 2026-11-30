@@ -4,7 +4,7 @@ import { workspaceRoute } from "../components/workspace-route-data";
 
 test("persistent workspace resolves supported routes and account details", () => {
   assert.deepEqual(workspaceRoute("/"), { section: "overview" });
-  for (const section of ["settings", "accounts", "cards", "entries", "statements", "reports"]) {
+  for (const section of ["settings", "accounts", "investments", "cards", "entries", "statements", "reports"]) {
     assert.deepEqual(workspaceRoute(`/${section}`), { section });
     assert.deepEqual(workspaceRoute(`/${section}/`), { section });
   }

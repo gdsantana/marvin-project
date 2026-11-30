@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ChartSkeleton, CategorySkeleton } from "./workspace-skeleton";
+import { InvestmentCashSummary } from "./investment-overview";
 import { MonthlyFinanceChart } from "./finance-charts";
 import { categoryReportResponseSchema, type CategoryReport, type MonthlySummary } from "@finance/contracts";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -57,12 +58,14 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
           <CardContent>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] lg:gap-x-4">
               <Metric loading={pending} label="Resultado do período" value={formatCurrencyMinor(net.toString(), currency)} className={net < 0n ? "text-destructive" : undefined} />
-              <Metric loading={pending} label={`Patrimônio em ${formatDate(period.to)}`} value={formatCurrencyMinor(report?.balancesByCurrency[currency] ?? "0", currency)} />
+              <Metric loading={pending} label={`${report?.investments ? "Saldo líquido" : "Patrimônio"} em ${formatDate(period.to)}`} value={formatCurrencyMinor(report?.balancesByCurrency[currency] ?? "0", currency)} />
               <Metric loading={pending} label="Receitas" value={formatCurrencyMinor(income.toString(), currency)} className="text-primary" />
               <Metric loading={pending} label="Despesas líquidas" value={formatCurrencyMinor(expense.toString(), currency)} className="text-destructive" />
             </dl>
           </CardContent>
         </Card>
+
+        {index === 0 && report?.investments && <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />}
 
         {!analyticsUnavailable && <div className="grid min-w-0 gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
           <MonthlySeries loading={analyticsLoading && !series.length} currency={currency} series={series} />

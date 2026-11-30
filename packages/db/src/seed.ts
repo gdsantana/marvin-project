@@ -1,4 +1,6 @@
+import { parseArgs } from "node:util";
 import { FinanceService } from "@finance/domain";
+import { investmentFixture } from "../../../fixtures/investment-portfolio.js";
 import { createDatabase } from "./client.js";
 import { cleanDevelopment, developmentDatabaseErrorMessage, developmentDatabaseUrl } from "./clean.js";
 import { createFinanceRepository } from "./repositories.js";
@@ -83,6 +85,12 @@ export async function seedDevelopment(service: FinanceService, now = new Date())
 }
 
 async function main() {
+  const { values } = parseArgs({ options: { "investments-json": { type: "boolean" } } });
+  if (values["investments-json"]) {
+    console.log(JSON.stringify(investmentFixture, null, 2));
+    return;
+  }
+
   const { db, pool } = createDatabase(developmentDatabaseUrl());
   try {
     await cleanDevelopment(db);

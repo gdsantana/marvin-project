@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Image from "next/image";
 import logo from "../../marvin-logo.webp";
-import { ArrowDownUpIcon, ChartNoAxesCombinedIcon, CreditCardIcon, EllipsisIcon, HouseIcon, LogOutIcon, PlusCircleIcon, PlusIcon, ReceiptTextIcon, SettingsIcon, WalletIcon } from "lucide-react";
+import { ArrowDownUpIcon, ChartNoAxesCombinedIcon, ChartPieIcon, CreditCardIcon, EllipsisIcon, HouseIcon, LogOutIcon, PlusCircleIcon, PlusIcon, ReceiptTextIcon, SettingsIcon, WalletIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -16,6 +16,7 @@ const navigation = [
   { id: "overview", href: "/", label: "Início", mobileLabel: "Início", icon: HouseIcon },
   { id: "entries", href: "/entries", label: "Transações", mobileLabel: "Transações", icon: ArrowDownUpIcon },
   { id: "accounts", href: "/accounts", label: "Contas", mobileLabel: "Contas", icon: WalletIcon },
+  { id: "investments", href: "/investments", label: "Investimentos", mobileLabel: "Investimentos", icon: ChartPieIcon },
   { id: "cards", href: "/cards", label: "Cartões", mobileLabel: "Cartões", icon: CreditCardIcon },
   { id: "statements", href: "/statements", label: "Faturas", mobileLabel: "Faturas", icon: ReceiptTextIcon },
   { id: "reports", href: "/reports", label: "Relatórios", mobileLabel: "Relatórios", icon: ChartNoAxesCombinedIcon },

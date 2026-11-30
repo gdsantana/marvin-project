@@ -17,7 +17,7 @@ O cliente HTTP envia Bearer para a API, valida o envelope e valida `data` com sc
 ### Consulta
 
 - `get_institutions`: lista instituições.
-- `get_accounts`: lista contas e saldo derivado `balanceMinor`.
+- `get_accounts`: lista contas e saldo derivado `balanceMinor`. Em corretoras, esse saldo representa caixa e `openingInvestments` traz os valores por classe na data de abertura.
 - `get_card_settings`: recebe `accountId` e consulta limite disponível configurado, dias de fechamento/vencimento, fuso e modo do cartão.
 - `get_categories`: lista categorias para classificação.
 - `get_transactions`: recebe `from` e `to` e consulta o intervalo.
@@ -36,7 +36,7 @@ Todas as ferramentas abaixo exigem `idempotencyKey`; o MCP o envia como `Idempot
 
 Moeda suportada na criação de contas é BRL. `get_transactions` pode incluir `canReverse`, calculado pela API a partir do histórico completo. `get_statements` pode incluir `creditBalanceMinor`; o `status` derivado também vem da API. O MCP não implementa regras para esses campos.
 
-- `create_institution`, `create_account`, `create_category`.
+- `create_institution`, `create_account`, `create_category`. Para conta `investment`, confirme a instituição, a data, o caixa inicial e os valores de abertura informados. Envie `openingInvestments` apenas quando houver valores confirmados.
 - `allocate_opening_debt`: vincula a dívida de abertura pendente a uma fatura aberta. Com `sourceStatementId` e `statementId`, pode mover um vínculo isolado para uma fatura aberta anterior. Com `reason`, também corrige o vínculo para uma fatura anterior fechada e preserva os itens da origem. A origem deve estar aberta e ambas devem estar sem pagamentos. Exige confirmação do usuário e encaminha `POST /api/v1/statements/opening-debt`.
 
 Em `get_accounts`, `hasUnallocatedOpeningDebt` indica que a dívida inicial do
@@ -83,3 +83,7 @@ Entrada: `accountId`, `expectedOpeningBalanceMinor`, `openingBalanceMinor`,
 Confirmar novo valor e motivo com o usuário; dívida de cartão é negativa.
 Altera saldos históricos desde a abertura, sem despesa nem itens de fatura.
 Consultar contas novamente após conflito. Não excluir/recriar a conta.
+
+### Investimentos
+
+Use `get_accounts` para resolver as contas antes de chamar `create_transfer`. Para aporte ou devolução de caixa, confirme origem, destino e valor quando houver dúvida. Preserve a chave de idempotência em repetições do mesmo pedido. `get_monthly_summary` retorna caixa, aportes, devoluções e valores de abertura por conta e no consolidado. O MCP delega a classificação à API.

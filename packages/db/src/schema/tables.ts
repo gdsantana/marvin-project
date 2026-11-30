@@ -39,12 +39,21 @@ export const accounts = pgTable("accounts", {
   currency: text("currency").notNull(),
   openingBalanceMinor: money("opening_balance_minor").notNull().default(0n),
   openingDate: date("opening_date", { mode: "string" }).notNull(),
+  openingInvestments: jsonb("opening_investments").$type<NonNullable<Account["openingInvestments"]>>(),
   isArchived: boolean("is_archived").notNull().default(false),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => [
   check("accounts_name_nonempty", sql`length(trim(${table.name})) > 0`),
-  check("accounts_type_valid", sql`${table.type} in ('checking', 'savings', 'cash', 'credit_card')`),
+  check("accounts_type_valid", sql`${table.type} in ('checking', 'savings', 'cash', 'credit_card', 'investment')`),
+  check("accounts_investment_institution", sql`${table.type} <> 'investment' or ${table.institutionId} is not null`),
+  check("accounts_opening_investments_valid", sql`${table.openingInvestments} is null or (
+    ${table.type} = 'investment'
+    and jsonb_typeof(${table.openingInvestments}) = 'object'
+    and ${table.openingInvestments} <> '{}'::jsonb
+    and ${table.openingInvestments} - array['fixed_income', 'stocks', 'real_estate_funds', 'crypto'] = '{}'::jsonb
+    and not jsonb_path_exists(${table.openingInvestments}, 'strict $.* ? (@.type() != "string" || !(@ like_regex "^[1-9][0-9]{0,18}$") || (@ like_regex "^[0-9]{19}$" && @ > "9223372036854775807"))')
+  )`),
   check("accounts_currency_iso", sql`${table.currency} ~ '^[A-Z]{3}$'`),
   check("accounts_currency_brl", sql`${table.currency} = 'BRL'`),
   unique("accounts_id_type_unique").on(table.id, table.type),

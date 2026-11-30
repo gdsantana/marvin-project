@@ -243,6 +243,34 @@ test("PostgreSQL constraints and domain ports persist financial operations, fore
     const orderedHistory = await service.transactionHistory("2027-01-01", "2027-01-02");
     assert.deepEqual(orderedHistory.map(item => item.id), [orderIds[2], orderIds[1], orderIds[0]]);
 
+    const investmentAccount = { name: "Corretora", institutionId, type: "investment" as const, currency: "BRL", openingDate: "2027-01-01",
+      openingBalanceMinor: 100n, openingInvestments: { fixed_income: "9223372036854775807", stocks: "1234" } };
+    const insertOpening = (type: string, opening: unknown) => pool.query(
+      "INSERT INTO accounts (institution_id, name, type, currency, opening_date, opening_investments) VALUES ($1, 'Invalid scope', $2, 'BRL', '2027-01-01', $3::jsonb)",
+      [institutionId, type, JSON.stringify(opening)],
+    );
+    for (const invalid of [{}, { bonds: "1" }, { stocks: "0" }, { stocks: 12 }, { stocks: ["1"] }, { stocks: "9223372036854775808" }]) {
+      await assert.rejects(insertOpening("investment", invalid), { code: "23514" });
+    }
+    await assert.rejects(insertOpening("checking", { stocks: "1" }), { code: "23514" });
+    const [accountA, accountB] = await Promise.all([
+      service.createAccount(investmentAccount, "investment-account-concurrent"),
+      service.createAccount(investmentAccount, "investment-account-concurrent"),
+    ]);
+    assert.equal(accountA, accountB);
+    assert.deepEqual((await service.listAccounts()).find(account => account.id === accountA)?.openingInvestments, investmentAccount.openingInvestments);
+    const contribution = { fromAccountId: cashAccount, toAccountId: accountA, amountMinor: "575", occurredOn: "2027-01-03", description: "Aporte", source: "hermes" as const, reviewStatus: "confirmed" as const };
+    const replays = await Promise.all([
+      service.createTransfer(contribution, "investment-contribution-concurrent"),
+      service.createTransfer(contribution, "investment-contribution-concurrent"),
+    ]);
+    assert.deepEqual(replays.map(result => result.replayed).sort(), [false, true]);
+    const investment = (await service.monthlySummary("2027-01-01", "2027-01-31")).investments;
+    assert.equal(investment?.consolidated.cashMinor, "675");
+    assert.equal(investment?.consolidated.contributionCount, 1);
+    assert.equal(investment?.consolidated.contributionMinor, "575");
+    assert.deepEqual(investment?.consolidated.openingByCategory, investmentAccount.openingInvestments);
+
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schemaName}" CASCADE`);

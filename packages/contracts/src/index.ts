@@ -15,7 +15,13 @@ export const dateSchema = z.iso.date();
 export const idSchema = z.uuid();
 export const idempotencyKeySchema = z.string().trim().min(1).max(200);
 
-export const accountTypeSchema = z.enum(["checking", "savings", "cash", "credit_card"]);
+export const accountTypeSchema = z.enum(["checking", "savings", "cash", "credit_card", "investment"]);
+export const investmentCategorySchema = z.enum(["fixed_income", "stocks", "real_estate_funds", "crypto"]);
+export const openingInvestmentsSchema = z.partialRecord(investmentCategorySchema, positiveMinorAmountSchema).refine(
+  values => Object.keys(values).length > 0, "Informe ao menos um valor aplicado.",
+);
+export const investmentFlowSchema = z.enum(["contribution", "cash_return"]);
+export type InvestmentFlow = z.infer<typeof investmentFlowSchema>;
 export const categoryTypeSchema = z.enum(["income", "expense"]);
 export const paymentMethodSchema = z.enum(["pix", "debit", "credit", "bank_transfer", "cash", "other"]);
 export const transactionKindSchema = z.enum(["expense", "income", "transfer", "refund", "adjustment"]);
@@ -28,16 +34,18 @@ export const institutionSchema = z.object({ id: idSchema, name: z.string().trim(
 export const createInstitutionSchema = z.object({ name: z.string().trim().min(1).max(200) });
 export const accountSchema = z.object({
   id: idSchema, institutionId: idSchema.nullable(), name: z.string().trim().min(1), type: accountTypeSchema,
-  currency: currencySchema, openingBalanceMinor: minorAmountSchema, openingDate: dateSchema, isArchived: z.boolean().default(false),
+  currency: currencySchema, openingBalanceMinor: minorAmountSchema, openingDate: dateSchema, openingInvestments: openingInvestmentsSchema.nullish(), isArchived: z.boolean().default(false),
 });
 export const creditCardSettingsInputSchema = z.object({
   reportingAccountId: idSchema.nullable().optional(),
   creditLimitMinor: minorAmountSchema.nullable(), closingDay: z.number().int().min(1).max(31),
   dueDay: z.number().int().min(1).max(31), billingTimezone: z.string().min(1).refine(isIanaTimeZone, "Use um fuso horário IANA válido"), billingMode: billingModeSchema.default("manual"),
 });
-export const createAccountSchema = accountSchema.omit({ id: true, isArchived: true }).extend({ cardSettings: creditCardSettingsInputSchema.optional() }).superRefine((account, ctx) => {
+export const createAccountSchema = accountSchema.omit({ id: true, isArchived: true, openingInvestments: true }).extend({ openingInvestments: openingInvestmentsSchema.optional(), cardSettings: creditCardSettingsInputSchema.optional() }).superRefine((account, ctx) => {
   if (account.type === "credit_card" && !account.cardSettings) ctx.addIssue({ code: "custom", path: ["cardSettings"], message: "Configuração obrigatória para cartão" });
   if (account.type !== "credit_card" && account.cardSettings) ctx.addIssue({ code: "custom", path: ["cardSettings"], message: "Configuração de cartão não se aplica a esta conta" });
+  if (account.type === "investment" && !account.institutionId) ctx.addIssue({ code: "custom", path: ["institutionId"], message: "Selecione a instituição da conta de investimento." });
+  if (account.type !== "investment" && account.openingInvestments) ctx.addIssue({ code: "custom", path: ["openingInvestments"], message: "Valores aplicados na abertura exigem uma conta de investimento." });
 });
 export const correctOpeningBalanceSchema = z.object({
   accountId: idSchema, expectedOpeningBalanceMinor: minorAmountSchema, openingBalanceMinor: minorAmountSchema,
@@ -136,6 +144,7 @@ export const transactionResponseSchema = z.object({
   id: idSchema, kind: transactionKindSchema, occurredOn: dateSchema, postedOn: dateSchema.nullable(), description: z.string(),
   counterpartyName: z.string().nullable(), paymentMethod: paymentMethodSchema.nullable(), notes: z.string().nullable(),
   source: transactionSourceSchema, reviewStatus: reviewStatusSchema, relatedTransactionId: idSchema.nullable(),
+  investmentFlow: investmentFlowSchema.optional(),
   entries: z.array(entryResponseSchema), allocations: z.array(allocationResponseSchema),
   revisions: z.array(z.object({ id: idSchema, revisionNumber: z.number().int().positive(), reason: z.string(), actor: z.string(), source: transactionSourceSchema, createdAt: z.iso.datetime() })).default([]),
   reversalOfTransactionId: idSchema.nullable().default(null), reversedByTransactionIds: z.array(idSchema).default([]),
@@ -167,8 +176,21 @@ export const spendingReportSchema = z.object({
   paymentMethods: z.array(z.object({ method: spendingMethodSchema, amountMinor: derivedMinorAmountSchema })),
 });
 export type SpendingReport = z.infer<typeof spendingReportSchema>;
+const investmentScopeSchema = z.object({
+  cashMinor: derivedMinorAmountSchema,
+  contributionCount: z.number().int().nonnegative(), contributionMinor: derivedMinorAmountSchema,
+  cashReturnCount: z.number().int().nonnegative(), cashReturnMinor: derivedMinorAmountSchema,
+  openingByCategory: z.partialRecord(investmentCategorySchema, derivedMinorAmountSchema),
+});
+const investmentSummarySchema = z.object({
+  bankCashMinor: derivedMinorAmountSchema,
+  consolidated: investmentScopeSchema,
+  accounts: z.array(investmentScopeSchema.extend({ accountId: idSchema, name: z.string(), openingDate: dateSchema })),
+});
+export type InvestmentScope = z.infer<typeof investmentScopeSchema>;
+export type InvestmentSummary = z.infer<typeof investmentSummarySchema>;
 export const monthlySummarySchema = z.object({
-  from: dateSchema, to: dateSchema, balancesByCurrency: z.record(currencyMapKeySchema, derivedMinorAmountSchema),
+  from: dateSchema, to: dateSchema, investments: investmentSummarySchema.optional(), balancesByCurrency: z.record(currencyMapKeySchema, derivedMinorAmountSchema),
   incomeMinorByCurrency: z.record(currencyMapKeySchema, derivedMinorAmountSchema), expenseMinorByCurrency: z.record(currencyMapKeySchema, derivedMinorAmountSchema),
 });
 export const monthlySeriesSchema = z.array(monthlySummarySchema);
