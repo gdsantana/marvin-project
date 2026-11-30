@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/gdsantana/marvin-project/compare/v0.7.0...v0.8.0) (2026-11-30)
+
+
+### Features
+
+* registra caixa, aportes e abertura de investimentos ([#50](https://github.com/gdsantana/marvin-project/issues/50)) ([8728b96](https://github.com/gdsantana/marvin-project/commit/8728b9631d9025b8183c86516ac61df38d872863))
+
 ## [0.7.0](https://github.com/gdsantana/marvin-project/compare/v0.6.0...v0.7.0) (2026-11-29)
 
 
