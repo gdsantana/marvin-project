@@ -71,6 +71,13 @@
       "when": 1795852800001,
       "tag": "0009_opening_investments",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796428800000,
+      "tag": "0010_dashboard_preferences",
+      "breakpoints": true
     }
   ]
 }

@@ -72,6 +72,9 @@ export async function applyRuntimeGrants(client: PoolClient) {
     const columnList = columns.rows.map(row => escapeIdentifier(row.attname as string)).join(", ");
     await client.query(`REVOKE SELECT (${columnList}), INSERT (${columnList}), UPDATE (${columnList}), REFERENCES (${columnList}) ON ${table} FROM PUBLIC, marvin_app`);
     await client.query(`GRANT ${privileges} ON TABLE ${table} TO marvin_app`);
+    if (name === "auth_users" && columns.rows.some(row => row.attname === "dashboard_period_mode")) {
+      await client.query("GRANT UPDATE (financial_cycle_start_day, dashboard_period_mode) ON public.auth_users TO marvin_app");
+    }
   }
   if ((await client.query("SELECT to_regclass('public.accounts') AS name")).rows[0].name) {
     await client.query('GRANT UPDATE (opening_balance_minor) ON public.accounts TO marvin_app');

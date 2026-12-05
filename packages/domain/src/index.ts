@@ -1,4 +1,4 @@
-import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, openingInvestmentsSchema } from "@finance/contracts";
+import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, financialCycleAt, openingInvestmentsSchema } from "@finance/contracts";
 import type {
   AccountType, InvestmentFlow, InvestmentSummary, CreateAccountInput,
   CreateStatementAdjustmentInput, CreateCashbackInput, CreateCreditPurchaseInput, CreateExpenseInput, CreateIncomeInput, CreateRefundInput,
@@ -661,19 +661,18 @@ export class FinanceService {
     });
   }
 
-  async monthlySeries(from: string, to: string) {
+  async monthlySeries(from: string, to: string, cycleStartDay = 1) {
     return this.repository.transaction(async tx => {
       const data = await tx.reporting.load(), projection = this.economicProjection(data);
       const result = [];
-      let month = `${from.slice(0, 7)}-01`;
-      while (month <= to) {
-        const next = new Date(`${month}T00:00:00Z`);
-        next.setUTCMonth(next.getUTCMonth() + 1);
-        const last = new Date(next); last.setUTCDate(0);
-        const end = last.toISOString().slice(0, 10);
-        result.push(this.summaryFromData(data, projection, month < from ? from : month, end > to ? to : end));
+      let start = from;
+      while (start <= to) {
+        const { to: end } = financialCycleAt(start, cycleStartDay);
+        result.push(this.summaryFromData(data, projection, start, end > to ? to : end));
         if (end >= to) break;
-        month = next.toISOString().slice(0, 10);
+        const next = new Date(`${end}T00:00:00Z`);
+        next.setUTCDate(next.getUTCDate() + 1);
+        start = next.toISOString().slice(0, 10);
       }
       return result;
     });

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { ArrowDownIcon, ArrowLeftIcon } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createdIdResponseSchemaEnvelope, investmentCategorySchema, monthlySummaryResponseSchema, type CreateCategoryInput, type CategoryReport } from "@finance/contracts";
+import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { ListSkeleton } from "./workspace-skeleton";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
 import { recentMonths } from "./finance-chart-data";
@@ -26,7 +28,7 @@ import { ReportCommitments } from "./report-commitments";
 import { ActionDialog } from "./action-dialog";
 import { settingsActions, actionLabels, canPayStatement, openingDebtCards, statementStatusLabel, type Section, type Action, type AccountOption, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
 import { useRouter } from "next/navigation";
-import { formatCurrencyMinor, formatDate, formatMinor, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
+import { financialReportPeriod, formatCurrencyMinor, formatDate, formatMinor, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
 
 const titles: Record<Section, { title: string; intro: string }> = {
   settings: { title: "Configurações", intro: "Gerencie instituições, contas, cartões e categorias da plataforma." },
@@ -58,6 +60,15 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [range, setRange] = useState<ReportRange>("month");
+  const [homeRange, setHomeRange] = useState<ReportRange>("month");
+  const [preferences, setPreferences] = useState(defaultDashboardPreferences);
+  const [savingPreferences, setSavingPreferences] = useState(false);
+  const [slideMode, setSlideMode] = useState(false);
+  const cycleStartDay = section === "overview" && preferences.periodMode === "financial" ? preferences.cycleStartDay : undefined;
+  const reportRange = section === "overview" ? homeRange : range;
+  const { from: reportFrom, to: reportTo } = cycleStartDay === undefined
+    ? reportPeriod(reportRange) : financialReportPeriod(reportRange, cycleStartDay);
+  const reportScope = `${reportFrom}:${reportTo}:${cycleStartDay ?? "calendar"}`;
   const [references, setReferences] = useState<References>({ accounts: [], categories: [], transactions: [], statements: [], institutions: [] });
   const [spendingRange, setSpendingRange] = useState<ReportRange>("month");
   const [statementRange, setStatementRange] = useState<ReportRange | DateRange>("month");
@@ -80,6 +91,11 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const [analytics, setAnalytics] = useState<{ range: string; series: ReportData[]; categories: CategoryReport[] } | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState("");
+  const [lastDashboard, setLastDashboard] = useState<{
+    report: ReportData;
+    analytics: NonNullable<typeof analytics>;
+    financial: boolean;
+  } | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [pendingRequest, setPendingRequest] = useState<{ signature: string; key: string } | null>(null);
   const [pendingPreview, setPendingPreview] = useState<{ signature: string; data: Record<string, unknown> } | null>(null);
@@ -102,6 +118,11 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
 
   useEffect(() => {
     fetch("/api/auth/session", { cache: "no-store" }).then(response => response.json()).then(result => {
+      const saved = dashboardPreferencesSchema.safeParse(result.data.dashboardPreferences);
+      if (saved.success) {
+        setPreferences(saved.data);
+        setHomeRange("month");
+      }
       setAuthenticated(result.data.authenticated); setCsrf(result.data.csrfToken ?? "");
       if (!result.data.authenticated) router.replace("/login");
     }).catch(() => { setAuthenticated(false); router.replace("/login"); });
@@ -176,11 +197,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   }, [authenticated, reloadToken, router, historyPeriod, section]);
 
   useEffect(() => {
-    if (!authenticated) return;
+    if (!authenticated || (section !== "overview" && section !== "reports" && section !== "investments")) return;
     const controller = new AbortController();
-    const { from, to } = reportPeriod(range);
     setReportLoading(true); setReportError("");
-    fetch(`/api/v1/reports/summary?from=${from}&to=${to}`, { cache: "no-store", signal: controller.signal })
+    fetch(`/api/v1/reports/summary?from=${reportFrom}&to=${reportTo}`, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (response.status === 401) { router.replace("/login"); return null; }
         if (!response.ok) throw new Error(response.status === 403 ? "Você não tem permissão para consultar este relatório." : "Não foi possível carregar o relatório. Tente novamente.");
@@ -188,37 +208,75 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         if (!result.ok) throw new Error("Não foi possível carregar o relatório. Tente novamente.");
         return result.data;
       })
-      .then(data => { if (!controller.signal.aborted && data) setReport({ range, data }); })
+      .then(data => { if (!controller.signal.aborted && data) setReport({ range: reportScope, data }); })
       .catch(error => { if (!controller.signal.aborted) setReportError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar o relatório. Tente novamente."); })
       .finally(() => { if (!controller.signal.aborted) setReportLoading(false); });
     return () => controller.abort();
-  }, [authenticated, range, reloadToken, reportReload, router]);
+  }, [authenticated, section, reportFrom, reportTo, reportScope, reloadToken, reportReload, router]);
 
   useEffect(() => {
     if (!authenticated || (section !== "overview" && section !== "reports")) return;
     const controller = new AbortController();
-    const { from, to } = reportPeriod(range);
+    const firstMonth = recentMonths(reportTo, reportRange === "year" ? 12 : 6)[0]!.from;
+    const seriesFrom = cycleStartDay === undefined ? firstMonth : financialCycleAt(firstMonth, cycleStartDay).from;
+    const cycleQuery = cycleStartDay === undefined ? "" : `&cycleStartDay=${cycleStartDay}`;
     const urls = [
-      `/api/v1/reports/categories?from=${from}&to=${to}`,
-      `/api/v1/reports/monthly-series?from=${recentMonths(to, range === "year" ? 12 : 6)[0]!.from}&to=${to}`,
+      `/api/v1/reports/categories?from=${reportFrom}&to=${reportTo}`,
+      `/api/v1/reports/monthly-series?from=${seriesFrom}&to=${reportTo}${cycleQuery}`,
     ];
     setAnalyticsLoading(true); setAnalyticsError("");
     Promise.all(urls.map(url => fetch(url, { cache: "no-store", signal: controller.signal })))
       .then(async responses => {
         if (responses.some(response => response.status === 401)) { router.replace("/login"); return null; }
-        if (responses.some(response => !response.ok)) throw new Error("Não foi possível carregar os gráficos.");
+        if (responses.some(response => response.status === 403)) throw new Error("Você não tem permissão para consultar estes gráficos.");
+        if (responses.some(response => !response.ok)) throw new Error("Não foi possível carregar os gráficos. Tente novamente.");
         return Promise.all(responses.map(response => response.json()));
       })
       .then(results => {
-        if (!controller.signal.aborted && results) setAnalytics({ range, categories: results[0].data as CategoryReport[], series: results[1].data as ReportData[] });
+        if (!controller.signal.aborted && results) setAnalytics({ range: reportScope, categories: results[0].data as CategoryReport[], series: results[1].data as ReportData[] });
       })
-      .catch(() => { if (!controller.signal.aborted) setAnalyticsError("Não foi possível carregar os gráficos. Tente novamente."); })
+      .catch(error => { if (!controller.signal.aborted) setAnalyticsError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar os gráficos. Tente novamente."); })
       .finally(() => { if (!controller.signal.aborted) setAnalyticsLoading(false); });
     return () => controller.abort();
-  }, [authenticated, section, range, reloadToken, reportReload, router]);
+  }, [authenticated, section, reportRange, reportFrom, reportTo, reportScope, cycleStartDay, reloadToken, reportReload, router]);
 
-  const currentAnalytics = analytics?.range === range ? analytics : null;
-  const currentReport = report?.range === range ? report.data : null;
+  const currentAnalytics = analytics?.range === reportScope ? analytics : null;
+  const currentReport = report?.range === reportScope ? report.data : null;
+  const financial = cycleStartDay !== undefined;
+  const dashboardBlocked = reportError.startsWith("Você não tem permissão") || analyticsError.startsWith("Você não tem permissão");
+
+  useEffect(() => {
+    if (section !== "overview") return;
+    if (dashboardBlocked) setLastDashboard(null);
+    else if (currentReport && currentAnalytics) setLastDashboard({ report: currentReport, analytics: currentAnalytics, financial });
+  }, [section, currentReport, currentAnalytics, financial, dashboardBlocked]);
+
+  const dashboardFallback = section === "overview" && !(currentReport && currentAnalytics) && !dashboardBlocked ? lastDashboard : null;
+  const dashboardReport = dashboardFallback?.report ?? currentReport;
+  const dashboardAnalytics = dashboardFallback?.analytics ?? currentAnalytics;
+  const dashboardStale = dashboardFallback && dashboardFallback.analytics.range !== reportScope;
+  const dashboardPeriodStatus = reportError || analyticsError ? "Exibindo o período anterior" : "Atualizando período…";
+
+  async function savePreferences(update: Partial<DashboardPreferences>) {
+    setSavingPreferences(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/auth/preferences", {
+        method: "PATCH", headers: { "content-type": "application/json", "x-csrf-token": csrf },
+        body: JSON.stringify(update),
+      });
+      if (response.status === 401) { router.replace("/login"); return; }
+      if (!response.ok) throw new Error("Could not save dashboard preferences");
+      const result = dashboardPreferencesSchema.parse((await response.json()).data);
+      setPreferences(result);
+      if (result.periodMode !== preferences.periodMode) setHomeRange("month");
+      if (update.cycleStartDay !== undefined) setMessage("Dia de início do ciclo salvo.");
+    } catch {
+      setMessage("Não foi possível salvar a preferência. Tente novamente.");
+    } finally {
+      setSavingPreferences(false);
+    }
+  }
 
   const selectedAccount = accountId ? references.accounts.find(account => account.id === accountId && account.type !== "credit_card") : undefined;
   const current = titles[section];
@@ -381,7 +439,26 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     headerControl={accountId ? <DashboardPeriodSelect range={spendingRange} setRange={setSpendingRange} label="Período da conta" />
       : section === "entries" ? <DashboardPeriodSelect allowCustom range={entryRange} setRange={setEntryRange} label="Período das transações" />
       : section === "statements" ? <DashboardPeriodSelect allowCustom range={statementRange} setRange={setStatementRange} label="Período das faturas" />
-      : section === "overview" || section === "reports" || section === "investments" ? <DashboardPeriodSelect range={range} setRange={setRange} label={section === "reports" ? "Período do relatório" : section === "investments" ? "Período dos investimentos" : undefined} /> : undefined}
+      : section === "overview" ? <div className="grid shrink-0 justify-items-center gap-x-3 gap-y-1 py-2 sm:flex sm:items-center md:grid lg:flex">
+        <DashboardPeriodSelect range={homeRange} setRange={setHomeRange} cycleStartDay={cycleStartDay} datesTooltip />
+        <div role="group" aria-label="Modo de visualização" aria-busy={savingPreferences} className="relative isolate grid grid-cols-2 rounded-full bg-muted p-0.5">
+          <span aria-hidden="true" className={`pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-0.125rem)] rounded-full bg-background ${financial ? "translate-x-full" : "translate-x-0"} ${slideMode ? "motion-safe:transition-[translate] motion-safe:duration-180 motion-safe:ease-[cubic-bezier(0.77,0,0.175,1)]" : ""}`} />
+          {([["calendar", "Calendário"], ["financial", "Financeiro"]] as const).map(([periodMode, label]) => {
+            const selected = preferences.periodMode === periodMode;
+            return <Button key={periodMode} type="button" variant="ghost" disabled={!authenticated}
+              aria-label={`Mês ${label.toLocaleLowerCase("pt-BR")}`} aria-pressed={selected} aria-disabled={savingPreferences || undefined}
+              onClick={event => {
+                if (selected || savingPreferences) return;
+                setSlideMode(event.detail > 0);
+                void savePreferences({ periodMode });
+              }}
+              className="relative rounded-full px-2.5 text-sm text-muted-foreground aria-pressed:text-foreground pointer-fine:min-h-8 hover:bg-transparent">
+              {label}
+            </Button>;
+          })}
+        </div>
+      </div>
+      : section === "reports" || section === "investments" ? <DashboardPeriodSelect range={range} setRange={setRange} label={section === "reports" ? "Período do relatório" : "Período dos investimentos"} /> : undefined}
     titleAction={section === "entries" && (!dataError || hasData) ? <a href="#previsoes" className="ml-auto hidden min-h-11 items-center gap-1.5 rounded-sm text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:inline-flex">Ver previsões<ArrowDownIcon aria-hidden="true" className="size-4" /></a> : undefined}
     onCreate={action => { setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(""); setForm(action); }}
     onSignOut={async () => {
@@ -394,7 +471,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     }}>
         {dataError && <Alert variant="destructive" className="mb-5"><AlertDescription>{dataError}{hasData && !dataError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!dataError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReloadToken(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
         {message && !form && <Alert role="status" className="mb-5"><AlertDescription>{message}</AlertDescription></Alert>}
-        {(section === "overview" || section === "reports") && analyticsError && <Alert variant="destructive" className="mb-5"><AlertDescription>{analyticsError}{currentAnalytics && " Os dados exibidos podem estar desatualizados."}<Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
+        {(section === "overview" || section === "reports") && analyticsError && <Alert variant="destructive" className="mb-5"><AlertDescription>{analyticsError}{(dashboardFallback || currentAnalytics) && !dashboardBlocked && " Os dados exibidos podem estar desatualizados."}<Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
         {(section === "overview" || section === "reports" || section === "investments") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
         {(section === "overview" || section === "reports" || section === "investments") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
         {section === "investments" && authenticated && (!reportError || currentReport) && <InvestmentOverview
@@ -403,6 +480,26 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           onCreate={() => { setMessage(""); setForm("account"); }}
           onTransfer={() => { setMessage(""); setForm("transfer"); }}
         />}
+        {section === "settings" && <Card className="mb-4">
+          <CardHeader>
+            <CardTitle><h2>Ciclo financeiro</h2></CardTitle>
+            <CardDescription>Escolha o dia que inicia cada mês financeiro na Home.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+              event.preventDefault();
+              const day = Number(new FormData(event.currentTarget).get("cycleStartDay"));
+              void savePreferences({ cycleStartDay: day });
+            }}>
+              <div className="grid gap-2">
+                <Label htmlFor="cycle-start-day">Dia de início</Label>
+                <Input key={preferences.cycleStartDay} id="cycle-start-day" name="cycleStartDay" type="number" min={1} max={31}
+                  defaultValue={preferences.cycleStartDay} required disabled={!authenticated || savingPreferences} className="w-24" />
+              </div>
+              <Button type="submit" disabled={!authenticated || savingPreferences}>{savingPreferences ? "Salvando…" : "Salvar ciclo"}</Button>
+            </form>
+          </CardContent>
+        </Card>}
         {dataError && !hasData ? null : <>
           {(section === "overview" || section === "statements") && openingDebtCards(references).length > 0 &&
             <Alert className="mb-4">
@@ -411,7 +508,12 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
                 <Button className="min-h-11" variant="outline" onClick={() => setForm("allocateOpeningDebt")}>{actionLabels.allocateOpeningDebt}</Button>
               </AlertDescription>
             </Alert>}
-          {section === "overview" && <DashboardOverview referencesLoading={referencesLoading} newTransactionIds={newTransactionIds} series={currentAnalytics?.series ?? []} categories={currentAnalytics?.categories ?? []} analyticsLoading={analyticsLoading || (!currentAnalytics && !analyticsError)} analyticsUnavailable={Boolean(analyticsError && !currentAnalytics)} range={range} references={references} report={currentReport} reportError={Boolean(reportError && !currentReport)} />}
+          {section === "overview" && <DashboardOverview referencesLoading={referencesLoading} newTransactionIds={newTransactionIds}
+            series={dashboardAnalytics?.series ?? []} categories={dashboardAnalytics?.categories ?? []}
+            analyticsLoading={!dashboardAnalytics && (analyticsLoading || !analyticsError)} analyticsUnavailable={Boolean(analyticsError && !dashboardAnalytics)}
+            period={dashboardReport ?? { from: reportFrom, to: reportTo }} financial={dashboardFallback?.financial ?? financial}
+            periodStatus={dashboardStale ? dashboardPeriodStatus : undefined}
+            references={references} report={dashboardReport} reportError={Boolean(reportError && !dashboardReport)} />}
           {section === "settings" && <Card><CardHeader><CardTitle><h2>Cadastros e configurações</h2></CardTitle><CardDescription>Crie os cadastros usados nos lançamentos e ajuste o fechamento dos cartões.</CardDescription></CardHeader><CardContent><div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">{settingsActions.filter(action => !["correctOpeningBalance", "allocateOpeningDebt"].includes(action)).map(action => <Button key={action} variant="outline" disabled={referencesLoading} onClick={() => setForm(action)}>{actionLabels[action]}</Button>)}</div><div className="mt-6 border-t pt-5"><h3 className="font-medium">Ajustes de abertura</h3><p className="mt-1 text-sm text-muted-foreground">Corrija o saldo cadastrado ou vincule a dívida inicial de um cartão à fatura.</p><div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap">{settingsActions.filter(action => ["correctOpeningBalance", "allocateOpeningDebt"].includes(action)).map(action => <Button key={action} variant="outline" disabled={referencesLoading} onClick={() => setForm(action)}>{actionLabels[action]}</Button>)}</div></div></CardContent></Card>}
           {section === "accounts" && (accountId ? <div className="grid gap-3 sm:gap-4">
             {selectedAccount || referencesLoading ? <>

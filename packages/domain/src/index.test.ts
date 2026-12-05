@@ -490,6 +490,21 @@ test("monthly series preserves ISO years below 100 and the final supported year"
   assert.equal(final[0]?.to, "9999-12-31");
 });
 
+test("financial series counts both sides of the cycle boundary once and loads one snapshot", async () => {
+  const repository = new MemoryRepository(), service = new FinanceService(repository);
+  const accountId = await service.createAccount({ name: "Conta", type: "checking", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2027-12-01", institutionId: null }, "cycle-account");
+  await service.createIncome({ ...metadata, accountId, occurredOn: "2028-02-28", amountMinor: "100", categoryId: null }, "cycle-last-day");
+  await service.createIncome({ ...metadata, accountId, occurredOn: "2028-02-29", amountMinor: "200", categoryId: null }, "cycle-first-day");
+  const loads = repository.reportingLoadCount;
+  const series = await service.monthlySeries("2027-12-31", "2028-03-30", 31);
+  assert.deepEqual(series.map(row => [row.from, row.to, row.incomeMinorByCurrency.BRL ?? "0"]), [
+    ["2027-12-31", "2028-01-30", "0"],
+    ["2028-01-31", "2028-02-28", "100"],
+    ["2028-02-29", "2028-03-30", "200"],
+  ]);
+  assert.equal(repository.reportingLoadCount, loads + 1);
+});
+
 test("ajuste de fatura reconhece somente a diferença como despesa e dívida, sem parcelas futuras", async () => {
   const repository = new MemoryRepository(), service = new FinanceService(repository);
   const categoryId = await service.createCategory({ name: "Ajuste de fatura", type: "expense", parentId: null }, "adjust-category");

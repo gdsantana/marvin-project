@@ -4,7 +4,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, Pie, PieChart, ReferenceLine, Sector, XAxis, YAxis, type PieProps } from "recharts";
 import { ChartContainer, ChartLegend, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { formatCurrencyMinor, formatMinor } from "./finance-format";
+import { formatCurrencyMinor, formatDate, formatMinor } from "./finance-format";
 import { amountChartData, magnitude, monthlyChartData, type FinanceSeriesPoint } from "./finance-chart-data";
 import { chartOpacityTransition, chartPointerOnly, chartTextOpacity, useChartHighlight } from "./chart-highlight";
 
@@ -34,16 +34,17 @@ function monthlyTickLabel(coordinate: number, maximum: bigint, currency: string)
   return `${amount < 0n ? "−" : ""}${symbol} ${compactMoney.format(magnitude(amount) / 100n)}`;
 }
 
-export function MonthlyFinanceChart({ series, currency, variant = "bar", showLegend = true, compactEmpty = false }: { series: FinanceSeriesPoint[]; currency: string; variant?: "bar" | "line"; showLegend?: boolean; compactEmpty?: boolean }) {
+export function MonthlyFinanceChart({ series, currency, variant = "bar", showLegend = true, compactEmpty = false, financial = false }: { series: FinanceSeriesPoint[]; currency: string; variant?: "bar" | "line"; showLegend?: boolean; compactEmpty?: boolean; financial?: boolean }) {
   const animate = useChartAnimation();
   const { isDimmed, setActive } = useChartHighlight();
-  const { rows: data, maximum } = useMemo(() => monthlyChartData(series, currency), [series, currency]);
+  const { rows: data, maximum } = useMemo(() => monthlyChartData(series, currency, financial), [series, currency, financial]);
+  const intervalLabel = (row: (typeof data)[number]) => `${formatDate(row.from)} a ${formatDate(row.to)}`;
   const isLine = variant === "line";
   const Chart = isLine ? LineChart : BarChart;
   const formatAmount = isLine ? formatCurrencyMinor : formatMinor;
   if (!data.some(row => BigInt(row.incomeMinor) !== 0n || BigInt(row.expenseMinor) !== 0n)) return <div className={compactEmpty ? "h-40" : "h-64 lg:h-72"}><ChartEmpty /></div>;
   return <>
-    <div className="relative"><ChartContainer config={monthlyConfig} className="h-64 min-h-64 w-full min-w-0 aspect-auto lg:h-72" aria-label={`Receitas e despesas líquidas por mês em ${currency}`}
+    <div className="relative"><ChartContainer config={monthlyConfig} className="h-64 min-h-64 w-full min-w-0 aspect-auto lg:h-72" aria-label={`Receitas e despesas líquidas por ${financial ? "ciclo" : "mês"} em ${currency}`}
       {...chartPointerOnly}
       onPointerLeave={() => setActive(null)}
       onPointerMove={event => {
@@ -61,7 +62,10 @@ export function MonthlyFinanceChart({ series, currency, variant = "bar", showLeg
           domain={[(min: number) => Math.min(0, min), (max: number) => Math.max(0, max)]}
           tickFormatter={coordinate => monthlyTickLabel(coordinate, maximum, currency)} /> : <YAxis hide domain={["auto", "auto"]} />}
         <ReferenceLine y={0} stroke="var(--border)" />
-        <ChartTooltip content={<ChartTooltipContent formatter={(_value, name, item) => {
+        <ChartTooltip content={<ChartTooltipContent labelFormatter={financial ? (label, payload) => {
+          const row = payload[0]?.payload as (typeof data)[number] | undefined;
+          return row ? intervalLabel(row) : label;
+        } : undefined} formatter={(_value, name, item) => {
           const row = item.payload as (typeof data)[number];
           const key = name === "income" ? "incomeMinor" : "expenseMinor";
           return <span className={chartTextOpacity(isDimmed(name === "income" ? 0 : 1))}>{name === "income" ? monthlyConfig.income.label : monthlyConfig.expense.label}: <span className="font-mono">{formatAmount(row[key], currency)}</span></span>;
@@ -83,7 +87,9 @@ export function MonthlyFinanceChart({ series, currency, variant = "bar", showLeg
         })}
       </Chart>
     </ChartContainer></div>
-    <table className="sr-only"><caption>Valores mensais em {currency}</caption><thead><tr><th>Mês</th><th>{monthlyConfig.income.label}</th><th>{monthlyConfig.expense.label}</th></tr></thead><tbody>{data.map((row, index) => <tr key={index}><th>{row.label}</th><td>{formatAmount(row.incomeMinor, currency)}</td><td>{formatAmount(row.expenseMinor, currency)}</td></tr>)}</tbody></table>
+    <div className="sr-only">
+      <table><caption>Valores por {financial ? "ciclo" : "mês"} em {currency}</caption><thead><tr><th>{financial ? "Ciclo" : "Mês"}</th><th>{monthlyConfig.income.label}</th><th>{monthlyConfig.expense.label}</th></tr></thead><tbody>{data.map(row => <tr key={row.from}><th>{financial ? intervalLabel(row) : row.label}</th><td>{formatAmount(row.incomeMinor, currency)}</td><td>{formatAmount(row.expenseMinor, currency)}</td></tr>)}</tbody></table>
+    </div>
   </>;
 }
 

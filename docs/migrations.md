@@ -79,3 +79,7 @@ vínculo. A migration preserva os vínculos existentes.
 ### Migration 0009 — Abertura de investimentos
 
 Inclui o tipo `investment`, exige instituição para corretoras e adiciona o mapa opcional `opening_investments`. A constraint aceita somente as quatro classes do catálogo, com centavos positivos representáveis em `BIGINT`. Contas existentes mantêm seus dados e recebem o campo opcional vazio. A migration é incremental e segue o fluxo padrão de atualização.
+
+### Migration 0010 — Preferências do dashboard
+
+Adiciona duas colunas ao perfil. Perfis existentes começam com dia 1 e mês calendário. O runner concede à aplicação permissão de edição nas colunas de preferência.
