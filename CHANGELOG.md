@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/gdsantana/marvin-project/compare/v0.8.0...v0.9.0) (2026-12-05)
+
+
+### Features
+
+* **web:** adiciona mês financeiro ao dashboard ([#53](https://github.com/gdsantana/marvin-project/issues/53)) ([6517323](https://github.com/gdsantana/marvin-project/commit/65173234929db08406e9615d360e70006db7b15a))
+
 ## [0.8.0](https://github.com/gdsantana/marvin-project/compare/v0.7.0...v0.8.0) (2026-11-30)
 
 

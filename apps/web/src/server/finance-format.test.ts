@@ -49,3 +49,12 @@ test("monthly navigation uses absolute civil months across years and leap days",
   assert.deepEqual(reportPeriod("2028-02", new Date("2029-04-01T12:00:00Z")), { from: "2028-02-01", to: "2028-02-29" });
   assert.equal(formatReportMonth("2026-11-01"), "Nov. 2026");
 });
+test("financial month follows the closing month and changes at the next start in São Paulo", async () => {
+  const { financialReportPeriod } = await import("../components/finance-format");
+  const before = new Date("2026-12-21T02:59:59Z");
+  const after = new Date("2026-12-21T03:00:00Z");
+  assert.deepEqual(financialReportPeriod("month", 21, before), { from: "2026-11-21", to: "2026-12-20" });
+  assert.deepEqual(financialReportPeriod("month", 21, after), { from: "2026-12-21", to: "2027-01-20" });
+  assert.deepEqual(financialReportPeriod("last-month", 21, after), financialReportPeriod("2026-12", 21, after));
+  assert.deepEqual(financialReportPeriod("2027-03", 31, after), { from: "2027-02-28", to: "2027-03-30" });
+});

@@ -648,6 +648,46 @@ async function main() {
           assert.equal(await dialog.getByLabel("Limite (moeda do cartão)", { exact: true }).inputValue(), "200,00");
           assert.equal(await dialog.getByLabel("Dia de vencimento", { exact: true }).inputValue(), "22");
         });
+        await scenario("financial-cycle-suggestion", async page => {
+          const secondCard = { ...accounts[2], id: ids[5], name: "Cartão com fechamento no dia 31" };
+          const archivedCard = { ...accounts[2], id: ids[6], name: "Cartão arquivado", isArchived: true };
+          let savedDay = 1;
+          const writes: unknown[] = [];
+          await page.route("**/api/v1/accounts", route => json(route, [...accounts, secondCard, archivedCard]));
+          await page.route("**/api/v1/cards/settings?*", route => {
+            const accountId = new URL(route.request().url()).searchParams.get("accountId");
+            return json(route, { ...fixtures["/api/v1/cards/settings"], accountId, closingDay: accountId === secondCard.id ? 31 : 20 });
+          });
+          await page.route("**/api/auth/session", route => json(route, { authenticated: true, csrfToken: "synthetic-csrf", dashboardPreferences: { cycleStartDay: savedDay, periodMode: "calendar" } }));
+          await page.route("**/api/auth/preferences", route => {
+            assert.equal(route.request().method(), "PATCH");
+            const body = route.request().postDataJSON();
+            writes.push(body);
+            savedDay = body.cycleStartDay;
+            return json(route, { cycleStartDay: savedDay, periodMode: "calendar" });
+          });
+          await page.goto(`${base.origin}/settings`);
+          const cards = page.getByLabel("Usar fechamento de um cartão", { exact: true });
+          const day = page.getByLabel("Dia de início", { exact: true });
+          await cards.selectOption(secondCard.id);
+          await visibleText(page, "Fechamento no dia 31. Confira a sugestão antes de salvar.");
+          assert.equal(await day.inputValue(), "1");
+          assert.equal(await cards.locator(`option[value="${archivedCard.id}"]`).count(), 0);
+          await cards.selectOption(ids[2]!);
+          await visibleText(page, "Fechamento no dia 20. Confira a sugestão antes de salvar.");
+          assert.equal(await day.inputValue(), "21");
+          const dates = await page.locator("[data-slot=card]").filter({ has: page.getByRole("heading", { name: "Ciclo financeiro" }) })
+            .locator("time").evaluateAll(times => times.map(time => time.dateTime.slice(-2)));
+          assert.deepEqual(dates, ["21", "20"]);
+          assert.deepEqual(writes, []);
+          await day.fill("22");
+          assert.equal(await cards.inputValue(), "");
+          await page.getByRole("button", { name: "Salvar ciclo", exact: true }).click();
+          await visibleText(page, "Dia de início do ciclo salvo.");
+          assert.deepEqual(writes, [{ cycleStartDay: 22 }]);
+          await page.reload();
+          await page.waitForFunction(() => (document.querySelector("#cycle-start-day") as HTMLInputElement | null)?.value === "22");
+        });
         await scenario("P3-preview-retry", async (page, state) => {
           await page.goto(`${base.origin}/entries`);
           await visibleText(page, "Receita sintética");

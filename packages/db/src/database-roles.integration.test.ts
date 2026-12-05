@@ -66,7 +66,9 @@ test("database roles isolate runtime from migrations and keep login and finance 
     const login = await auth.login("owner", "a long test password");
     assert.equal(login.status, "authenticated");
     if (login.status !== "authenticated") throw new Error("login failed");
-    assert.equal((await auth.readSession(login.token))?.username, "owner");
+    const session = await auth.readSession(login.token);
+    assert.equal(session?.username, "owner");
+    assert.deepEqual(await auth.updateDashboardPreferences(session!.userId, { cycleStartDay: 21, periodMode: "financial" }), { cycleStartDay: 21, periodMode: "financial" });
     await auth.revokeSession(login.token);
     assert.equal(await auth.readSession(login.token), null);
 

@@ -7,10 +7,14 @@ export const authUsers = pgTable("auth_users", {
   passwordHash: text("password_hash").notNull(),
   isActive: boolean("is_active").notNull().default(true),
   owner: boolean("owner").notNull().default(true),
+  financialCycleStartDay: integer("financial_cycle_start_day").notNull().default(1),
+  dashboardPeriodMode: text("dashboard_period_mode").notNull().default("calendar"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, table => [
   check("auth_users_username_valid", sql`${table.username} ~ '^[a-z0-9][a-z0-9_.-]{2,63}$'`),
   check("auth_users_owner_only", sql`${table.owner} = true`),
+  check("auth_users_financial_cycle_start_day_valid", sql`${table.financialCycleStartDay} BETWEEN 1 AND 31`),
+  check("auth_users_dashboard_period_mode_valid", sql`${table.dashboardPeriodMode} IN ('calendar', 'financial')`),
   uniqueIndex("auth_users_single_owner").on(table.owner),
 ]);
 export const authSessions = pgTable("auth_sessions", {

@@ -12,6 +12,18 @@ export const minorAmountSchema = z.string().regex(minorAmountPattern, "Dinheiro 
 export const derivedMinorAmountSchema = z.string().regex(/^-?\d+$/, "Dinheiro derivado deve ser inteiro em unidades mínimas");
 export const positiveMinorAmountSchema = z.string().regex(positiveMinorAmountPattern).refine(value => !positiveMinorAmountPattern.test(value) || BigInt(value) <= MAX_BIGINT, "Valor excede o intervalo BIGINT do PostgreSQL");
 export const dateSchema = z.iso.date();
+export { financialCycleAt } from "./financial-cycle.js";
+export const financialCycleStartDaySchema = z.number().int().min(1).max(31);
+export const dashboardPreferencesSchema = z.object({
+  cycleStartDay: financialCycleStartDaySchema,
+  periodMode: z.enum(["calendar", "financial"]),
+});
+export type DashboardPreferences = z.infer<typeof dashboardPreferencesSchema>;
+export const dashboardPreferencesUpdateSchema = z.union([
+  dashboardPreferencesSchema.pick({ cycleStartDay: true }).strict(),
+  dashboardPreferencesSchema.pick({ periodMode: true }).strict(),
+]);
+export const defaultDashboardPreferences: DashboardPreferences = { cycleStartDay: 1, periodMode: "calendar" };
 export const idSchema = z.uuid();
 export const idempotencyKeySchema = z.string().trim().min(1).max(200);
 

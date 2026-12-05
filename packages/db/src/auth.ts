@@ -7,7 +7,8 @@ import { OwnerProvisionError } from "./provision-config.js";
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 7;
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const dummyHash = `scrypt$32768$8$3$${"0".repeat(32)}$${"0".repeat(128)}`;
-export type AuthSession = { userId: string; username: string; csrfToken: string; expiresAt: number };
+type DashboardPreferences = { cycleStartDay: number; periodMode: "calendar" | "financial" };
+export type AuthSession = { userId: string; username: string; csrfToken: string; expiresAt: number; dashboardPreferences: DashboardPreferences };
 
 export function createAuthRepository(db: Database) {
   return {
@@ -40,12 +41,26 @@ export function createAuthRepository(db: Database) {
     },
     async readSession(token: string | undefined): Promise<AuthSession | null> {
       if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-      const result = await db.execute<{ user_id: string; username: string; csrf_token: string; expires_at: Date }>(sql`
-        SELECT s.user_id, u.username, s.csrf_token, s.expires_at FROM auth_sessions s
+      const result = await db.execute<DashboardPreferences & { user_id: string; username: string; csrf_token: string; expires_at: Date }>(sql`
+        SELECT s.user_id, u.username, s.csrf_token, s.expires_at,
+          u.financial_cycle_start_day AS "cycleStartDay", u.dashboard_period_mode AS "periodMode"
+        FROM auth_sessions s
         JOIN auth_users u ON u.id = s.user_id
         WHERE s.token_hash = ${digest(token)} AND s.expires_at > now() AND u.is_active = true`);
       const row = result.rows[0];
-      return row ? { userId: row.user_id, username: row.username, csrfToken: row.csrf_token, expiresAt: new Date(row.expires_at).getTime() } : null;
+      return row ? {
+        userId: row.user_id, username: row.username, csrfToken: row.csrf_token, expiresAt: new Date(row.expires_at).getTime(),
+        dashboardPreferences: { cycleStartDay: row.cycleStartDay, periodMode: row.periodMode },
+      } : null;
+    },
+    async updateDashboardPreferences(userId: string, update: Partial<DashboardPreferences>): Promise<DashboardPreferences | null> {
+      const result = await db.execute<DashboardPreferences>(sql`
+        UPDATE auth_users SET
+          financial_cycle_start_day = COALESCE(${update.cycleStartDay ?? null}, financial_cycle_start_day),
+          dashboard_period_mode = COALESCE(${update.periodMode ?? null}, dashboard_period_mode)
+        WHERE id = ${userId} AND is_active
+        RETURNING financial_cycle_start_day AS "cycleStartDay", dashboard_period_mode AS "periodMode"`);
+      return result.rows[0] ?? null;
     },
     async revokeSession(token: string) {
       await db.execute(sql`DELETE FROM auth_sessions WHERE token_hash = ${digest(token)}`);

@@ -25,6 +25,7 @@ test("owner login persists limits and revocable sessions without creating a seco
     await pool.query(await readFile(new URL("../migrations/0003_local_auth.sql", import.meta.url), "utf8"));
     const auth = createAuthRepository(db);
     await provisionOwner(db, "owner", "a long test password");
+    await pool.query(await readFile(new URL("../migrations/0010_dashboard_preferences.sql", import.meta.url), "utf8"));
     await assert.rejects(provisionOwner(db, "another", "a long test password"));
     await assert.rejects(pool.query("INSERT INTO auth_users (username, password_hash) VALUES ('another', 'hash')"));
     assert.deepEqual(await auth.login("unknown", "wrong"), { status: "invalid" });
@@ -35,6 +36,13 @@ test("owner login persists limits and revocable sessions without creating a seco
     const session = await createAuthRepository(db).readSession(login.token);
     assert.equal(session?.username, "owner");
     assert.match(session!.userId, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(session!.dashboardPreferences, { cycleStartDay: 1, periodMode: "calendar" });
+    await Promise.all([
+      auth.updateDashboardPreferences(session!.userId, { cycleStartDay: 21 }),
+      auth.updateDashboardPreferences(session!.userId, { periodMode: "financial" }),
+    ]);
+    assert.deepEqual((await auth.readSession(login.token))?.dashboardPreferences, { cycleStartDay: 21, periodMode: "financial" });
+    await assert.rejects(auth.updateDashboardPreferences(session!.userId, { cycleStartDay: 32 }));
     assert.equal(await auth.readSession(`${login.token}x`), null);
     assert.notEqual((await pool.query("SELECT token_hash FROM auth_sessions")).rows[0].token_hash, login.token);
     await auth.revokeSession(login.token);
