@@ -20,6 +20,7 @@ test("login route rejects missing credentials and origins, sets secure cookies, 
       return status === "authenticated" ? { status, token: "test-token", csrfToken: "csrf" } : { status };
     },
     async readSession() { return null; },
+    async updateDashboardPreferences() { return null; },
     async revokeSession() {},
   };
   const request = (body: unknown, allowed = true) => new NextRequest("https://marvin.test/api/auth/login", { method: "POST", headers: { origin: allowed ? "https://marvin.test" : "https://evil.test", "content-type": "application/json" }, body: JSON.stringify(body) });

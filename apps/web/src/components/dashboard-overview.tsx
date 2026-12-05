@@ -1,13 +1,15 @@
 "use client";
 
 import { useListArrival } from "@/hooks/use-list-arrival";
+import { Tooltip } from "@base-ui/react/tooltip";
 import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useRef, useState } from "react";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
+import { AnimatedPercentage } from "./animated-percentage";
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart, MonthlyFinanceChart } from "./finance-charts";
 import { InvestmentAllocationCard, InvestmentCashSummary } from "./investment-overview";
@@ -15,7 +17,7 @@ import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { visibleTransactions } from "./transaction-list";
 import { chartCoordinate, magnitude } from "./finance-chart-data";
 import { DateRangeDialog, type DateRange } from "./date-range-select";
-import { formatDate, formatCurrencyMinor, formatReportMonth, offsetReportMonth, reportPeriod, type ReportMonth, type ReportRange } from "@/components/finance-format";
+import { financialReportPeriod, formatDate, formatCurrencyMinor, formatReportMonth, offsetReportMonth, reportPeriod, todayCivil, type ReportMonth, type ReportRange } from "@/components/finance-format";
 import type { CategoryReport } from "@finance/contracts";
 import { statementStatusLabel, type References, type ReportData, type TransactionOption } from "@/components/workspace-types";
 
@@ -32,10 +34,12 @@ export type DashboardOverviewProps = {
   categories: DashboardCategory[];
   analyticsLoading: boolean;
   analyticsUnavailable: boolean;
-  range: ReportRange;
+  period: DateRange;
+  periodStatus?: string;
+  financial?: boolean;
 };
 
-export function DashboardOverview({ referencesLoading = false, newTransactionIds = [], references, report, reportError, series, categories, analyticsLoading, analyticsUnavailable, range }: DashboardOverviewProps) {
+export function DashboardOverview({ referencesLoading = false, newTransactionIds = [], references, report, reportError, series, categories, analyticsLoading, analyticsUnavailable, period, periodStatus, financial = false }: DashboardOverviewProps) {
   const listRoot = useListArrival(newTransactionIds);
   const balances = Object.entries(report?.balancesByCurrency ?? {});
   const incomes = Object.entries(report?.incomeMinorByCurrency ?? {});
@@ -50,16 +54,30 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
     statementTotals.set(currency, (statementTotals.get(currency) ?? 0n) + remaining);
   }
   const hasCard = references.accounts.some(account => account.type === "credit_card");
-  const balanceDate = report?.to ?? reportPeriod(range).to;
+  const balanceDate = period.to;
+  const today = todayCivil();
+  const future = period.from > today;
+  const results: [string, string][] = [...new Set([...incomes, ...expenses].map(([currency]) => currency))].map(currency => [
+    currency,
+    (safeMinor(report?.incomeMinorByCurrency[currency] ?? "0") - safeMinor(report?.expenseMinorByCurrency[currency] ?? "0")).toString(),
+  ]);
+  const seriesTitle = financial ? "Evolução por ciclo" : "Evolução mensal";
   const loading = !report && !reportError;
 
   return <div ref={listRoot} className="flex flex-col gap-3 pb-6 sm:gap-4">
     <Card size="sm" className="gap-2 px-1">
-      <CardHeader><CardTitle><h2>Resumo do período</h2></CardTitle></CardHeader>
-      <CardContent className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3 sm:gap-x-4">
-        <div className="col-span-2 grid min-w-0 gap-0.5 sm:col-span-1">
-          <p className="text-sm text-muted-foreground">{report?.investments ? "Saldo líquido" : "Patrimônio"} em <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></p>
-          <SummaryValues loading={loading} values={balances} unavailable={reportError} className="text-xl text-foreground" />
+      <CardHeader>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <CardTitle><h2>Resumo do período</h2></CardTitle>
+          {periodStatus && <p role="status" className="text-xs text-muted-foreground">{periodStatus}</p>}
+        </div>
+        {future && <CardDescription>Ciclo futuro. Valores já registrados.</CardDescription>}
+      </CardHeader>
+      <CardContent className="grid grid-cols-2 items-start gap-x-3 gap-y-3 sm:gap-x-4 lg:grid-cols-4">
+        <div className="grid min-w-0 gap-0.5">
+          <p className="text-sm text-muted-foreground">{report?.investments ? "Saldo líquido" : "Patrimônio"}</p>
+          <SummaryValues loading={loading} values={balances} unavailable={reportError} className="text-lg text-foreground" />
+          <p className="text-xs text-muted-foreground">{balanceDate > today ? "Registrado até" : "Em"} <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></p>
         </div>
         <div className="grid min-w-0 gap-0.5">
           <p className="text-sm text-muted-foreground">Receitas</p>
@@ -69,16 +87,20 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
           <p className="text-sm text-muted-foreground">Despesas líquidas</p>
           <SummaryValues loading={loading} values={expenses} unavailable={reportError} className="text-lg text-destructive" />
         </div>
+        <div className="grid min-w-0 gap-0.5">
+          <p className="text-sm text-muted-foreground">Resultado do período</p>
+          <SummaryValues loading={loading} values={results} unavailable={reportError} className="text-lg text-foreground" />
+        </div>
       </CardContent>
     </Card>
 
     <div className="grid gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
       <Card>
         <CardHeader>
-          <CardTitle><h2>Evolução mensal</h2></CardTitle>
+          <CardTitle><h2>{seriesTitle}</h2></CardTitle>
           {series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
         </CardHeader>
-        <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading && !series.length ? <ChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="A evolução mensal não está disponível no momento." /> : <MonthlyBalanceChart series={series} />}</CardContent>
+        <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <ChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <MonthlyBalanceChart series={series} financial={financial} />}</CardContent>
       </Card>
       <Card className="gap-1">
         <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
@@ -86,7 +108,7 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
           <DashboardLink href="/reports#spending-by-category-BRL">Ver relatório</DashboardLink>
         </CardHeader>
         <CardContent className="@container">
-          {analyticsLoading && !categories.length ? <ChartSkeleton donut /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <CategoryDistribution categories={categories} />}
+          {analyticsLoading ? <ChartSkeleton donut /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <CategoryDistribution categories={categories} />}
         </CardContent>
       </Card>
     </div>
@@ -147,24 +169,28 @@ function DashboardLink({ href, children }: { href: string; children: string }) {
   return <Link href={href} className="inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline">{children}<ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link>;
 }
 
-type PeriodSelectProps = { label?: string } & (
-  | { range: ReportRange; setRange: (range: ReportRange) => void; allowCustom?: false }
+type PeriodSelectProps = { label?: string; datesTooltip?: boolean } & (
+  | { range: ReportRange; setRange: (range: ReportRange) => void; allowCustom?: false; cycleStartDay?: number }
   | { range: ReportRange | DateRange; setRange: (range: ReportRange | DateRange) => void; allowCustom: true }
 );
 
-export function DashboardPeriodSelect({ label = "Período do resumo", ...props }: PeriodSelectProps) {
+export function DashboardPeriodSelect({ label = "Período do resumo", datesTooltip = false, ...props }: PeriodSelectProps) {
   const [customOpen, setCustomOpen] = useState(false);
   const selectRef = useRef<HTMLSelectElement>(null);
   const datesId = useId();
   const now = new Date();
+  const cycleStartDay = props.allowCustom ? undefined : props.cycleStartDay;
+  const financial = cycleStartDay !== undefined;
+  const getPeriod = (range: ReportRange) => financial ? financialReportPeriod(range, cycleStartDay, now) : reportPeriod(range, now);
   const range = typeof props.range === "string" ? props.range : "custom";
   const custom = typeof props.range === "object" ? props.range : null;
-  const period = typeof props.range === "string" ? reportPeriod(props.range, now) : props.range;
+  const period = typeof props.range === "string" ? getPeriod(props.range) : props.range;
   const { from, to } = period;
-  const currentMonth = reportPeriod("month", now).from;
-  const anchor = range === "year" ? currentMonth : from;
-  const presets = ["month", "last-month", "year"] as const;
-  const periods: ReportRange[] = range === "custom" || range === "month" || range === "last-month" || range === "year" ? [...presets] : [range, ...presets];
+  const currentPeriod = getPeriod("month");
+  const currentMonth = financial ? currentPeriod.to : currentPeriod.from;
+  const anchor = range === "year" ? currentMonth : financial ? to : from;
+  const presets: ReportRange[] = financial ? ["month", "last-month"] : ["month", "last-month", "year"];
+  const periods = range === "custom" || presets.includes(range) ? presets : [range, ...presets];
   const arrowClass = "inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-35 disabled:hover:bg-transparent pointer-fine:size-8";
 
   function selectMonth(month: ReportMonth) {
@@ -173,8 +199,8 @@ export function DashboardPeriodSelect({ label = "Período do resumo", ...props }
     else props.setRange(month);
   }
 
-  return <div role="group" aria-label="Navegação por período" className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5">
-    <button type="button" aria-label="Mês anterior" className={arrowClass} disabled={Boolean(custom) || anchor <= "0001-01-01"} onClick={() => selectMonth(offsetReportMonth(anchor, -1))}>
+  const navigation = <div role="group" aria-label="Navegação por período" className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5">
+    <button type="button" aria-label={financial ? "Ciclo anterior" : "Mês anterior"} className={arrowClass} disabled={Boolean(custom) || anchor.slice(0, 7) <= "0001-01"} onClick={() => selectMonth(offsetReportMonth(anchor, -1))}>
       <ChevronLeftIcon className="size-4" aria-hidden="true" />
     </button>
     <NativeSelect ref={selectRef} className={`${custom ? "w-24 min-[360px]:w-28" : "w-20 min-[360px]:w-24"} [&>svg]:hidden [&>select]:rounded-full [&>select]:border-transparent [&>select]:bg-transparent [&>select]:px-1 [&>select]:text-center [&>select]:text-sm [&>select]:font-medium [&>select:hover]:bg-background pointer-fine:[&>select]:min-h-8`} aria-label={label} aria-describedby={datesId} title={custom ? `${formatDate(from)} a ${formatDate(to)}` : undefined} value={range} onChange={event => {
@@ -184,18 +210,30 @@ export function DashboardPeriodSelect({ label = "Período do resumo", ...props }
     }}>
       {custom && <NativeSelectOptGroup label={`${formatDate(from)} a ${formatDate(to)}`}><NativeSelectOption value="custom">{formatCustomPeriod(custom)}</NativeSelectOption></NativeSelectOptGroup>}
       {periods.map(value => {
-        const period = reportPeriod(value, now);
-        const label = value === "year" ? `Ano ${period.from.slice(0, 4)}` : formatReportMonth(period.from);
+        const period = getPeriod(value);
+        const label = value === "year" ? `Ano ${period.from.slice(0, 4)}` : formatReportMonth(financial ? period.to : period.from);
         return <NativeSelectOptGroup key={value} label={`${formatDate(period.from)} a ${formatDate(period.to)}`}><NativeSelectOption value={value}>{label}</NativeSelectOption></NativeSelectOptGroup>;
       })}
       {props.allowCustom && <NativeSelectOption value="edit-custom">Período personalizado…</NativeSelectOption>}
     </NativeSelect>
-    <button type="button" aria-label="Próximo mês" className={arrowClass} disabled={Boolean(custom) || anchor >= currentMonth} onClick={() => selectMonth(offsetReportMonth(anchor, 1))}>
+    <button type="button" aria-label={financial ? "Próximo ciclo" : "Próximo mês"} className={arrowClass} disabled={Boolean(custom) || (financial ? anchor.slice(0, 7) >= "9999-12" : anchor >= currentMonth)} onClick={() => selectMonth(offsetReportMonth(anchor, 1))}>
       <ChevronRightIcon className="size-4" aria-hidden="true" />
     </button>
+  </div>;
+  return <>
+    {datesTooltip ? <Tooltip.Root>
+      <Tooltip.Trigger render={navigation} delay={350} />
+      <Tooltip.Portal>
+        <Tooltip.Positioner side="bottom" sideOffset={6} className="z-50">
+          <Tooltip.Popup role="tooltip" className="rounded-lg border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap text-popover-foreground shadow-sm tabular-nums">
+            {formatDate(from)} a {formatDate(to)}
+          </Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root> : navigation}
     <span id={datesId} aria-live="polite" className="sr-only"><time dateTime={from}>{formatDate(from)}</time> a <time dateTime={to}>{formatDate(to)}</time></span>
     {props.allowCustom && <DateRangeDialog open={customOpen} onOpenChange={setCustomOpen} value={period} onChange={props.setRange} finalFocus={selectRef} />}
-  </div>;
+  </>;
 }
 
 function formatCustomPeriod({ from, to }: DateRange) {
@@ -207,15 +245,15 @@ function formatCustomPeriod({ from, to }: DateRange) {
   return `${formatDate(from).slice(0, 5)}–${formatDate(to).slice(0, 5)}`;
 }
 
-function MonthlyBalanceChart({ series }: { series: DashboardSeriesPoint[] }) {
+function MonthlyBalanceChart({ series, financial }: { series: DashboardSeriesPoint[]; financial: boolean }) {
   const currencies = [...new Set(series.flatMap(point => [...Object.keys(point.incomeMinorByCurrency), ...Object.keys(point.expenseMinorByCurrency)]))].sort();
-  if (!series.length || !currencies.length) return <EmptyPanel text="Não há comparativo mensal disponível." />;
+  if (!series.length || !currencies.length) return <EmptyPanel text="Nenhuma movimentação para comparar." />;
 
   return <div className="grid gap-5">
     {currencies.map(currency => {
-      return <section key={currency} aria-label={`Evolução mensal em ${currency}`} className="min-w-0">
+      return <section key={currency} aria-label={`Evolução ${financial ? "por ciclo" : "mensal"} em ${currency}`} className="min-w-0">
         {currencies.length > 1 && <p className="mb-2 font-mono text-xs text-muted-foreground">{currency}</p>}
-        <MonthlyFinanceChart series={series} currency={currency} variant="line" />
+        <MonthlyFinanceChart series={series} currency={currency} variant="line" financial={financial} />
       </section>;
     })}
     {series.some(point => Object.values(point.expenseMinorByCurrency).some(amount => safeMinor(amount) < 0n)) && <p className="text-xs text-muted-foreground">Reembolsos podem deixar despesas negativas.</p>}
@@ -226,7 +264,6 @@ const categoryColors = [
   "var(--chart-2)", "var(--chart-income)", "var(--chart-3)", "var(--chart-expense)", "var(--chart-4)",
   "#a78bfa", "#f472b6", "#a3e635", "#fb923c", "#38bdf8",
 ];
-const categoryPercentage = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 2 });
 
 function CategoryDistribution({ categories }: { categories: DashboardCategory[] }) {
   const expenses = categories.map(item => ({ ...item, amount: safeMinor(item.expenseMinor) })).filter(item => item.amount !== 0n);
@@ -263,7 +300,7 @@ function CategoryDistributionChart({ rows, currency, showCurrency }: { rows: (Da
             <span className="flex min-w-0 items-baseline gap-1.5"><span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: segment.fill }} /><span className={`min-w-0 break-words ${textOpacity}`}>{segment.label}</span></span>
             <span className={`ml-auto flex min-w-0 flex-wrap justify-end gap-x-2 text-right font-mono tabular-nums ${textOpacity}`}>
               <span className={item.amount < 0n ? "text-success" : "text-muted-foreground"}>{formatCurrencyMinor(item.expenseMinor, currency)}</span>
-              <span>{categoryPercentage.format(chartCoordinate(magnitude(item.amount), total) / 100)}</span>
+              <AnimatedPercentage value={chartCoordinate(magnitude(item.amount), total)} />
             </span>
           </li>;
         })}

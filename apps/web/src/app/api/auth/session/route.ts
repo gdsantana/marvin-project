@@ -7,7 +7,7 @@ export async function GET() {
   try {
     const jar = await cookies();
     const session = await readSession(jar.get(SESSION_COOKIE)?.value);
-    return Response.json({ ok: true, data: { authenticated: Boolean(session), csrfToken: session?.csrfToken ?? null, user: session ? { id: session.userId, username: session.username } : null } }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ ok: true, data: { authenticated: Boolean(session), csrfToken: session?.csrfToken ?? null, user: session ? { id: session.userId, username: session.username } : null, dashboardPreferences: session?.dashboardPreferences ?? null } }, { headers: { "Cache-Control": "no-store" } });
   } catch { return apiError("AUTH_UNAVAILABLE", "Não foi possível verificar sua sessão. Tente novamente.", 503); }
 }
 

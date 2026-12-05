@@ -54,7 +54,11 @@ JSON: `{"username":"owner","password":"senha local"}`. Valida credenciais no ban
 
 ### `GET /auth/session`
 
-Retorna `{"ok":true,"data":{"authenticated":true,"csrfToken":"...","user":{"id":"UUID","username":"owner"}}}` quando a sessão é válida; sem sessão, `authenticated` é `false`, `csrfToken` e `user` são `null`. Indisponibilidade do banco retorna `503 AUTH_UNAVAILABLE`. Respostas de sessão não são armazenáveis em cache.
+Retorna `{"ok":true,"data":{"authenticated":true,"csrfToken":"...","user":{"id":"UUID","username":"owner"},"dashboardPreferences":{"cycleStartDay":1,"periodMode":"calendar"}}}` quando a sessão é válida. Sem sessão, `authenticated` é `false` e os demais campos são `null`. Indisponibilidade do banco retorna `503 AUTH_UNAVAILABLE`. Respostas de sessão não são armazenáveis em cache.
+
+### `PATCH /auth/preferences`
+
+Atualiza a preferência da conta autenticada no navegador e devolve `{ "ok": true, "data": { "cycleStartDay": 21, "periodMode": "financial" } }`. Cada requisição aceita um campo, `cycleStartDay` com inteiro de 1 a 31 ou `periodMode` com `calendar` ou `financial`. Exige sessão web, origem válida e CSRF.
 
 ### `DELETE /auth/session`
 
@@ -343,7 +347,9 @@ Consultas de transações retornam a transação efetiva, lista de revisões (mo
 
 ## Leituras e campos derivados
 
-Contas e previsões aceitam somente `BRL`. Relatórios mensais agrupam receita, despesa e saldo por moeda, sem conversão. `GET /v1/reports/monthly-series?from=YYYY-MM-DD&to=YYYY-MM-DD` retorna `{ "value": [...] }`, com um `monthlySummaryResponseSchema` por mês e intervalo inclusivo.
+Contas e previsões aceitam somente `BRL`. Relatórios mensais agrupam receita, despesa e saldo por moeda, sem conversão. `GET /v1/reports/monthly-series?from=YYYY-MM-DD&to=YYYY-MM-DD` retorna `{ "ok": true, "data": [...] }`, com um resumo por mês no intervalo inclusivo.
+
+O parâmetro opcional `cycleStartDay` (1 a 31) agrupa a série em ciclos financeiros. O início usa o último dia disponível quando o mês é curto. Cada ciclo termina na véspera do próximo início e a série respeita os limites inclusivos `from` e `to`. O padrão é dia 1.
 
 Leituras de faturas e previsões aceitam `includePending=true|false` opcional para incluir itens pendentes do período na resposta. O status da fatura é derivado dos itens e pagamentos; uma fatura fechada com saldo restante zero é `paid`. Detalhes de conta incluem `creditBalanceMinor`, exposição assinada do cartão, e `canReverse`, indicando se a operação pode ser revertida pelas regras atuais.
 

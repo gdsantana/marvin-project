@@ -1,3 +1,5 @@
+import { financialCycleAt } from "@finance/contracts";
+
 export function parseMajorToMinor(value: string): string | null {
   const match = /^(-?)(\d+)(?:[.,](\d{1,2}))?$/.exec(value.trim());
   if (!match) return null;
@@ -65,4 +67,12 @@ export function reportPeriod(range: ReportRange, now = new Date()) {
   const end = new Date(start);
   end.setUTCMonth(range === "year" ? 12 : start.getUTCMonth() + 1, 0);
   return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
+}
+export function financialReportPeriod(range: ReportRange, startDay: number, now = new Date()) {
+  if (range === "year") return reportPeriod(range, now);
+  const today = todayCivil(now);
+  const current = financialCycleAt(today, startDay);
+  if (range === "month") return current;
+  const month = range === "last-month" ? offsetReportMonth(current.to, -1) : range;
+  return financialCycleAt(`${month}-01`, startDay);
 }

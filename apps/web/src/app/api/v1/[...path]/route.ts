@@ -6,7 +6,7 @@ import {
   creditPurchaseCreatedResponseSchema, institutionsResponseSchema, monthlySummaryResponseSchema, monthlySeriesResponseSchema, categoryReportResponseSchema,
   correctTransactionSchema, expenseForecastCreatedResponseSchema, expenseForecastResponseSchema, expenseForecastSchema,
   allocateOpeningDebtSchema, createStatementAdjustmentSchema, payStatementSchema, previewTransactionResponseEnvelopeSchema, previewTransactionSchema, realizeExpenseForecastSchema, responseSchema,
-  reportQuerySchema, spendingReportQuerySchema, spendingReportResponseSchema, reverseTransactionSchema, persistedResultSchema, statementCloseResponseSchema, statementPaymentCreatedResponseSchema,
+  financialCycleStartDaySchema, reportQuerySchema, spendingReportQuerySchema, spendingReportResponseSchema, reverseTransactionSchema, persistedResultSchema, statementCloseResponseSchema, statementPaymentCreatedResponseSchema,
   statementsResponseSchema, transactionCorrectionResponseSchema, transactionCreatedResponseSchema, transactionReversedResponseSchema, transactionResponseSchema, transactionsResponseSchema,
 } from "@finance/contracts";
 import { authorize, apiError, domainErrorResponse, readJsonBody } from "@/server/http";
@@ -86,7 +86,11 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
     if (route === "reports/monthly-series") {
       const dates = parsePeriod(url);
       if (!dates.success) return dates.response;
-      return json(await service.monthlySeries(dates.from, dates.to), 200, monthlySeriesResponseSchema);
+      const cycleStartDay = url.searchParams.get("cycleStartDay");
+      if (cycleStartDay === null) return json(await service.monthlySeries(dates.from, dates.to), 200, monthlySeriesResponseSchema);
+      const parsed = financialCycleStartDaySchema.safeParse(Number(cycleStartDay));
+      if (!parsed.success) return validationError(parsed.error);
+      return json(await service.monthlySeries(dates.from, dates.to, parsed.data), 200, monthlySeriesResponseSchema);
     }
     if (route === "reports/summary") {
       const dates = parsePeriod(url);
