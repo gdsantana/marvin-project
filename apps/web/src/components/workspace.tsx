@@ -12,12 +12,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { ListSkeleton } from "./workspace-skeleton";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
 import { recentMonths } from "./finance-chart-data";
 import { DashboardOverview, DashboardPeriodSelect } from "./dashboard-overview";
+import { FinancialCycleSettings } from "./financial-cycle-settings";
 import { InvestmentOverview } from "./investment-overview";
 import { readCategoryAllocations } from "./transaction-form-data";
 import type { DateRange } from "./date-range-select";
@@ -480,26 +479,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           onCreate={() => { setMessage(""); setForm("account"); }}
           onTransfer={() => { setMessage(""); setForm("transfer"); }}
         />}
-        {section === "settings" && <Card className="mb-4">
-          <CardHeader>
-            <CardTitle><h2>Ciclo financeiro</h2></CardTitle>
-            <CardDescription>Escolha o dia que inicia cada mês financeiro na Home.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
-              event.preventDefault();
-              const day = Number(new FormData(event.currentTarget).get("cycleStartDay"));
-              void savePreferences({ cycleStartDay: day });
-            }}>
-              <div className="grid gap-2">
-                <Label htmlFor="cycle-start-day">Dia de início</Label>
-                <Input key={preferences.cycleStartDay} id="cycle-start-day" name="cycleStartDay" type="number" min={1} max={31}
-                  defaultValue={preferences.cycleStartDay} required disabled={!authenticated || savingPreferences} className="w-24" />
-              </div>
-              <Button type="submit" disabled={!authenticated || savingPreferences}>{savingPreferences ? "Salvando…" : "Salvar ciclo"}</Button>
-            </form>
-          </CardContent>
-        </Card>}
+        {section === "settings" && <FinancialCycleSettings key={preferences.cycleStartDay} startDay={preferences.cycleStartDay} accounts={references.accounts}
+          disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
         {dataError && !hasData ? null : <>
           {(section === "overview" || section === "statements") && openingDebtCards(references).length > 0 &&
             <Alert className="mb-4">

@@ -10,6 +10,8 @@ Nomear o ciclo pelo mês de término e usar a data civil de São Paulo para loca
 
 Guardar o dia inicial e o modo de visualização no perfil web. A migration 0010 usa os padrões dia 1 e mês calendário e limita as alterações da aplicação às colunas de preferência.
 
+Em Configurações, a pessoa pode escolher um cartão para sugerir o dia seguinte ao fechamento cadastrado. Fechamento no dia 31 sugere início no dia 1. A prévia usa o ciclo atual e o dia só vira preferência após salvar.
+
 A Home usa um ciclo global para consultar a projeção econômica existente. Compras e estornos seguem a data reconhecida no relatório. As parcelas e os pagamentos continuam nos fluxos de faturamento e caixa. O backend agrupa a série em uma leitura, com os mesmos limites exibidos na interface.
 
 ## Consequências
