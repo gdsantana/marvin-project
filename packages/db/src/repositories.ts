@@ -51,21 +51,25 @@ const isRetryable = (error: unknown): boolean => {
   return false;
 };
 
+export async function serializableFinanceTransaction<T>(db: Database, work: (executor: Database) => Promise<T>, maxRetries = 3): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await db.transaction(work, { isolationLevel: "serializable" });
+    } catch (error) {
+      if (!isRetryable(error) || attempt >= maxRetries) throw error;
+    }
+  }
+}
+
 export function createFinanceRepository(db: Database, maxRetries = 3): FinanceRepository {
   return {
-    async transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await db.transaction(async (executor) => work(createContext(executor)), { isolationLevel: "serializable" });
-        } catch (error) {
-          if (!isRetryable(error) || attempt >= maxRetries) throw error;
-        }
-      }
+    transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
+      return serializableFinanceTransaction(db, executor => work(createFinanceTransactionContext(executor)), maxRetries);
     },
   };
 }
 
-function createContext(db: Database): TransactionContext {
+export function createFinanceTransactionContext(db: Database): TransactionContext {
   let activePayloadHash: string | undefined;
   return {
     institutions: {

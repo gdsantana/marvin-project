@@ -380,3 +380,17 @@ de fatura. Dívida de cartão usa valor negativo. Ver ADR 0015.
 ### Atualização da interface por SSE
 
 `GET /api/events` abre um fluxo `text/event-stream` para uma sessão Web válida. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Comentários periódicos mantêm a conexão ativa e a sessão é revalidada. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
+
+## Meu Pluggy
+
+Rotas Web autenticadas em `/api/integrations/pluggy`. Escritas validam sessão, origem e CSRF. As respostas desativam cache HTTP.
+
+| Método e caminho relativo | Operação |
+| --- | --- |
+| `GET /settings` e `PATCH /settings` | Consultar a configuração, cadastrar ou substituir a credencial, selecionar a data inicial e ativar ou pausar a conferência. A leitura retorna o Client ID e se há uma chave cadastrada. |
+| `GET /connections`, `POST /connections`, `PATCH /connections` | Consultar estado da autorização e contas, cadastrar o item do Meu Pluggy e associar ou desassociar contas. |
+| `GET /dashboard?from=…&to=…` | Consultar o extrato da fonte Pluggy, com cobertura e data da fonte. O servidor usa cache efêmero. |
+| `POST /sync` | Disparar a conferência manual, com `requestId` UUID. |
+| `GET /review`, `POST /review/preview`, `POST /review` | Consultar pendências, criar preview e confirmar o preview por ID. A confirmação requer `Idempotency-Key`. |
+
+As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.

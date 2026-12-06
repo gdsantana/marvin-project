@@ -11,7 +11,10 @@ import {
 } from "@finance/contracts";
 import { authorize, apiError, domainErrorResponse, readJsonBody } from "@/server/http";
 import { financeApplication } from "@/server/finance";
-import { withFinanceNotifications } from "@/server/finance-events";
+import { notifyFinanceChanges, withFinanceNotifications } from "@/server/finance-events";
+import { PluggyPossibleDuplicateError, withManualPluggyGuard } from "@/server/pluggy/manual";
+import type { PreviewTransactionInput } from "@finance/contracts";
+import type { FinanceService } from "@finance/domain";
 
 const uuidSchema = z.uuid();
 const closeStatementSchema = z.object({ statementId: uuidSchema });
@@ -112,15 +115,23 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   try {
     const { path } = await context.params;
     const route = path.join("/");
-    const service = withFinanceNotifications(financeApplication().service);
+    const { service: finance, pluggyManualGuard } = financeApplication();
+    const service = withFinanceNotifications(finance);
     if (route === "transactions/preview") {
       const parsed = previewTransactionSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return json(await service.previewTransaction(parsed.data), 200, previewTransactionResponseEnvelopeSchema);
+      const preview = await withManualPluggyGuard(pluggyManualGuard, access, request, parsed.data, undefined, finance,
+        service => service.previewTransaction(parsed.data));
+      return json(preview, 200, previewTransactionResponseEnvelopeSchema);
     }
 
     const key = request.headers.get("idempotency-key")?.trim();
     if (!key || key.length > 200) return apiError("IDEMPOTENCY_KEY_REQUIRED", "Envie uma chave Idempotency-Key (até 200 caracteres).", 400);
+    const guardedMutation = async <T>(input: PreviewTransactionInput, execute: (service: FinanceService) => Promise<T>) => {
+      const result = await withManualPluggyGuard(pluggyManualGuard, access, request, input, key, finance, execute);
+      notifyFinanceChanges();
+      return result;
+    };
 
     if (route === "institutions") {
       const parsed = createInstitutionSchema.safeParse(raw);
@@ -157,12 +168,14 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     if (route === "transactions/income") {
       const parsed = createIncomeSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult(service.createIncome(parsed.data, key), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult(guardedMutation({ ...parsed.data, operation: "income" },
+        service => service.createIncome(parsed.data, key)), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
     }
     if (route === "transactions/expense") {
       const parsed = createExpenseSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult(service.createExpense(parsed.data, key), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult(guardedMutation({ ...parsed.data, operation: "expense" },
+        service => service.createExpense(parsed.data, key)), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
     }
     if (route === "transactions/transfer") {
       const parsed = createTransferSchema.safeParse(raw);
@@ -172,7 +185,8 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     if (route === "transactions/credit-purchase") {
       const parsed = createCreditPurchaseSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      const result = await service.createCreditPurchase(parsed.data, key);
+      const result = await guardedMutation({ ...parsed.data, operation: "credit_purchase" },
+        service => service.createCreditPurchase(parsed.data, key));
       const transaction = (await service.transactionHistory(parsed.data.occurredOn, parsed.data.occurredOn)).find(row => row.id === result.value.transaction.id);
       if (!transaction) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar a compra registrada.", 500);
       return json({ value: { ...result.value, transaction }, replayed: result.replayed }, 201, creditPurchaseCreatedResponseSchema);
@@ -273,6 +287,10 @@ function validationError(error: z.ZodError) {
 }
 
 function handleError(error: unknown) {
+  if (error instanceof PluggyPossibleDuplicateError) {
+    return Response.json({ ok: false, error: { code: "PLUGGY_POSSIBLE_DUPLICATE", message: error.message, details: error.details } },
+      { status: 409, headers: { "Cache-Control": "no-store" } });
+  }
   if (error && typeof error === "object") {
     const candidate = error as { code?: unknown; message?: unknown; details?: unknown };
     const code = domainErrorCodeSchema.safeParse(candidate.code);

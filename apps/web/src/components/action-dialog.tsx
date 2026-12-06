@@ -332,7 +332,9 @@ function StatementSummary({ statement }: { statement: StatementOption }) {
   </section>;
 }
 
-export function ActionDialog({ action, busy, message, close, submit, references, selectedTransaction, selectedForecast, initialStatementId, setAction, pendingPreview, pendingReverseReview, clearPreview, investment = false, loading = false }: { investment?: boolean; loading?: boolean; action: Action; busy: boolean; message: string; close: (returnToEntries?: boolean) => void; submit: (event: FormEvent<HTMLFormElement>) => void; references: References; selectedTransaction: TransactionOption | null; selectedForecast: ExpenseForecastOption | null; initialStatementId?: string; setAction: (action: Action) => void; pendingPreview: { signature: string; data: Record<string, unknown> } | null; pendingReverseReview: { signature: string; reason: string; replacement: Record<string, unknown> | null } | null; clearPreview: () => void }) {
+export type PluggyDuplicateMatch = { transactionId: string; occurredOn: string; amountMinor: string };
+
+export function ActionDialog({ action, busy, message, close, submit, references, selectedTransaction, selectedForecast, initialStatementId, setAction, pendingPreview, pendingReverseReview, pluggyDuplicate, clearPreview, investment = false, loading = false }: { investment?: boolean; loading?: boolean; action: Action; busy: boolean; message: string; close: (returnToEntries?: boolean) => void; submit: (event: FormEvent<HTMLFormElement>) => void; references: References; selectedTransaction: TransactionOption | null; selectedForecast: ExpenseForecastOption | null; initialStatementId?: string; setAction: (action: Action) => void; pendingPreview: { signature: string; data: Record<string, unknown> } | null; pendingReverseReview: { signature: string; reason: string; replacement: Record<string, unknown> | null } | null; pluggyDuplicate?: readonly PluggyDuplicateMatch[]; clearPreview: () => void }) {
   const [returnFocus] = useState(() => typeof document === "undefined" ? null : document.activeElement as HTMLElement | null);
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
@@ -436,6 +438,8 @@ export function ActionDialog({ action, busy, message, close, submit, references,
     {pendingPreview && <Button type="button" variant="outline" disabled={busy} onClick={() => { clearPreview(); requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>("input:not([type=hidden]),select")?.focus()); }}>Editar dados</Button>}
     {!pendingPreview && <Button type="button" onClick={() => close()} disabled={busy} variant="outline">Cancelar</Button>}
     {!statementUnavailable && !missingTransactionAccount && <Button type="submit" form={formId} disabled={busy || loading || (requiresStatement && !selectedStatement) || (action === "configureCard" && !cardSettingsReady)}>{submitting || submitLabel}</Button>}
+    {pluggyDuplicate && <Button type="submit" form={formId} name="pluggyConfirmSeparate" value="true" variant="outline"
+      disabled={busy || loading} className="col-span-2">Registrar separadamente</Button>}
   </div>;
   const form = openingDebtUnavailable ? <OpeningDebtUnavailable accounts={references.accounts} onCorrectBalance={() => setAction("correctOpeningBalance")} /> : <>
     <span role="status" className="sr-only">{busy ? "Processando operação" : ""}</span>
@@ -449,7 +453,11 @@ export function ActionDialog({ action, busy, message, close, submit, references,
       </fieldset>
       {pendingPreview && <div ref={reviewRef} tabIndex={-1} className="outline-none"><PreviewSummary result={pendingPreview.data} references={references} {...reviewDetails} /></div>}
       {pendingReverseReview && selectedTransaction && <ReversalReview transaction={selectedTransaction} references={references} reason={pendingReverseReview.reason} replacement={pendingReverseReview.replacement} />}
-      {message && <Alert ref={errorRef} tabIndex={-1} role="alert" variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
+      {message && <Alert ref={errorRef} tabIndex={-1} role="alert" variant="destructive"><AlertDescription>{message}
+        {pluggyDuplicate && <ul className="mt-2 space-y-1">{pluggyDuplicate.map(match => <li key={match.transactionId}>
+          {formatCurrencyMinor(match.amountMinor, "BRL")} em {formatDate(match.occurredOn)}
+        </li>)}</ul>}
+      </AlertDescription></Alert>}
     </form>
   </>;
   const title = creatingInvestment ? "Cadastrar conta" : action === "income" || action === "expense" ? "Nova transação" : actionLabels[action];

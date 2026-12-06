@@ -12,6 +12,8 @@ import { migrateDatabase } from "./migrate-database.js";
 import { createDatabase } from "./client.js";
 import { createAuthRepository, provisionOwner } from "./auth.js";
 import { createFinanceRepository } from "./repositories.js";
+import { createPluggyRepository } from "./pluggy.js";
+import { createPluggyManualGuard } from "./pluggy-manual.js";
 import { wipeFinancialData } from "./wipe.js";
 import { FinanceService } from "@finance/domain";
 
@@ -55,7 +57,7 @@ test("database roles isolate runtime from migrations and keep login and finance 
       "ALTER TABLE accounts ADD COLUMN forbidden integer", "TRUNCATE accounts",
       "DROP TABLE accounts", "CREATE ROLE forbidden_role", "SET ROLE marvin_migrator", "GRANT marvin_migrator TO marvin_app",
       "SELECT * FROM drizzle.__drizzle_migrations", "SELECT * FROM public.future_table",
-      "UPDATE auth_users SET password_hash = 'forbidden'", "DELETE FROM transactions",
+      "UPDATE auth_users SET password_hash = 'forbidden'", "DELETE FROM transactions", "DELETE FROM pluggy_observations",
       "ALTER TABLE account_entries DISABLE TRIGGER ALL",
     ]) await assert.rejects(app.pool.query(query), { code: "42501" });
 
@@ -94,6 +96,103 @@ test("database roles isolate runtime from migrations and keep login and finance 
     const permissions = await app.pool.query("SELECT has_table_privilege(current_user, 'account_entries', 'UPDATE') AS mutable, has_schema_privilege(current_user, 'public', 'CREATE') AS ddl");
     assert.deepEqual(permissions.rows[0], { mutable: false, ddl: false });
 
+    const pluggy = createPluggyRepository(app.db);
+    const ownerId = session!.userId;
+    const storedSettings = {
+      clientId: randomUUID(), encryptedSecret: `1.${"a".repeat(16)}.${"b".repeat(22)}.YQ`,
+      reconciliationEnabled: true, fromOn: "2026-01-01",
+    };
+    const initialSettings = await pluggy.saveSettings(ownerId, null, storedSettings);
+    assert.equal(initialSettings?.revision, 1);
+    assert.equal(await pluggy.saveSettings(ownerId, null, storedSettings), null);
+    assert.equal(await pluggy.getSettings(randomUUID()), null);
+    const pluggyConnection = (await pluggy.addConnection(ownerId, 1, { itemId: randomUUID(), name: "Synthetic institution" }))!;
+    const link = { connectionId: pluggyConnection.id, externalAccountId: randomUUID(), accountId: checking };
+    assert.ok(await pluggy.saveAccountLink(ownerId, 2, link));
+    assert.equal(await pluggy.saveAccountLink(ownerId, 2, link), null);
+    const run = await pluggy.startRun(ownerId, 3, randomUUID(), "2026-01-05");
+    assert.equal(run.status, "claimed");
+    if (run.status !== "claimed") throw new Error("Pluggy run not claimed");
+    assert.equal((await pluggy.startRun(ownerId, 3, randomUUID(), "2026-01-05")).status, "existing");
+    const lease = (await pluggy.claimConnection(ownerId, pluggyConnection.id, 3))!;
+    assert.ok(lease);
+    assert.equal(await pluggy.claimConnection(ownerId, pluggyConnection.id, 3), null);
+    const observedAt = new Date();
+    const observation = {
+      externalTransactionId: randomUUID(), bookedOn: "2026-01-04", occurredOn: "2026-01-04", observedAt,
+      amountMinor: -125n, description: "Synthetic expense", kind: "expense", status: "posted",
+      state: "missing_local", candidates: [], fingerprint: "a".repeat(64),
+    } as const;
+    assert.equal(await pluggy.saveAccountSync(ownerId, 3, randomUUID(), link, [{ ...observation, candidates: [] }], observedAt), false);
+    assert.equal((await pluggy.listAccountLinks(ownerId))[0]?.checkpointAt, null);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(await pluggy.saveAccountSync(ownerId, 3, lease, link, [{ ...observation, candidates: [] }], observedAt), true);
+    }
+    const [candidate] = await pluggy.listObservations(ownerId);
+    assert.equal(candidate?.version, 1);
+    assert.equal(await pluggy.countPendingObservations(ownerId), 1);
+    assert.equal((await pluggy.listAccountLinks(ownerId))[0]?.checkpointAt?.toISOString(), observedAt.toISOString());
+    const proposal = await pluggy.saveProposal(ownerId, candidate!.id, 1, "Synthetic context");
+    assert.equal(proposal?.version, 2);
+    assert.equal(await pluggy.saveProposal(ownerId, candidate!.id, 1, "Stale context"), null);
+    const preview = await pluggy.createPreview(ownerId, {
+      observationId: candidate!.id, observationVersion: 2, action: "create", payload: { operation: "expense" }, payloadHash: "c".repeat(64),
+    });
+    assert.ok(preview);
+    const normalizedExpense = { ...meta, source: "import" as const, accountId: checking, amountMinor: "125", paymentMethod: "debit" as const, allocations: [{ categoryId: category, amountMinor: "125" }] };
+    const beforePluggyCommit = await service.accountBalance(checking);
+    await assert.rejects(pluggy.commitPreview(ownerId, preview.id, async (_preview, _observation, finance) => {
+      const ledger = new FinanceService({ transaction: work => work(finance) });
+      await ledger.createExpense(normalizedExpense, "pluggy-preview-integration");
+      throw new Error("rollback candidate");
+    }), /rollback candidate/);
+    assert.equal(await service.accountBalance(checking), beforePluggyCommit);
+    const confirm = () => pluggy.commitPreview(ownerId, preview.id, async (_preview, _observation, finance) => {
+      const ledger = new FinanceService({ transaction: work => work(finance) });
+      const created = await ledger.createExpense(normalizedExpense, "pluggy-preview-integration");
+      return { value: created, transactionId: created.value.id };
+    });
+    const confirmations = (await Promise.allSettled([confirm(), confirm()])).map(result => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+    assert.deepEqual(confirmations.map(result => result.status).sort(), ["applied", "replayed"]);
+    const decision = confirmations.find(result => result.status === "applied");
+    assert.equal(await service.accountBalance(checking), beforePluggyCommit - 125n);
+    assert.equal((await pluggy.commitPreview(ownerId, preview.id, () => { throw new Error("duplicate"); })).status, "replayed");
+    if (!decision?.transactionId) throw new Error("Pluggy decision not applied");
+    const guard = createPluggyManualGuard(app.db);
+    const repeated = { userId: ownerId, accountId: checking, kind: "expense", amountMinor: -125n, occurredOn: "2026-01-05" } as const;
+    const duplicate = await guard(repeated, () => false, () => { throw new Error("unexpected write"); });
+    assert.equal(duplicate.type, "duplicate");
+    if (duplicate.type !== "duplicate") throw new Error("Pluggy duplicate missing");
+    assert.equal(duplicate.evidence.matches[0]?.transactionId, decision.transactionId);
+    assert.deepEqual(await guard({ ...repeated, idempotencyKey: "new-guard-test" }, () => true, async () => "confirmed"), { type: "completed", value: "confirmed" });
+    assert.deepEqual(await guard({ ...repeated, amountMinor: -126n }, () => false, async () => "distinct"), { type: "completed", value: "distinct" });
+    const matching = [{
+      transactionId: decision.transactionId, occurredOn: "2026-01-05", amountMinor: "-125",
+      description: "Synthetic expense", score: 65, reasons: ["Valor exato"],
+    }];
+    assert.equal(await pluggy.saveAccountSync(ownerId, 3, lease, link, [{
+      ...observation, state: "possible_duplicate", candidates: matching,
+    }], observedAt), true);
+    assert.deepEqual(await pluggy.listObservations(ownerId), []);
+    assert.equal(await pluggy.countPendingObservations(ownerId), 0);
+    assert.equal((await pluggy.listAccountObservationsForSync(ownerId, link.connectionId, link.externalAccountId))[0]?.state, "resolved");
+    assert.equal(await pluggy.saveAccountSync(ownerId, 3, lease, link, [{
+      ...observation, fingerprint: "b".repeat(64), state: "possible_duplicate", candidates: matching,
+    }], observedAt), true);
+    const [reopened] = await pluggy.listObservations(ownerId);
+    assert.equal(reopened?.version, 4);
+    assert.equal(reopened?.linkedTransactionId, decision.transactionId);
+    assert.equal(await pluggy.saveAccountSync(ownerId, 3, lease, link, [{
+      ...observation, fingerprint: "b".repeat(64), state: "missing_local", candidates: [],
+    }], observedAt), true);
+    assert.equal((await pluggy.getObservation(ownerId, candidate!.id))?.version, 5);
+    assert.equal(await pluggy.countPendingObservations(ownerId), 1);
+    await pluggy.releaseConnection(ownerId, pluggyConnection.id, lease);
+    assert.equal((await pluggy.finishRun(ownerId, run.run.requestId, run.run.leaseToken, { status: "succeeded", retrieved: 1, pending: 1 }))?.status, "succeeded");
+
     await service.createCategory({ name: "Child", type: "expense", parentId: category }, "role-category-child");
     const activeLogin = await auth.login("owner", "a long test password");
     assert.equal(activeLogin.status, "authenticated");
@@ -109,6 +208,10 @@ test("database roles isolate runtime from migrations and keep login and finance 
       await assert.rejects(wipeFinancialData(app.db, async () => true), /marvin_migrator/);
       assert.equal(await wipeFinancialData(reset.db, async target => target.database === database), true);
       assert.deepEqual(await service.listAccounts(), []);
+      assert.equal((await pluggy.getSettings(ownerId))?.encryptedSecret, storedSettings.encryptedSecret);
+      assert.equal((await pluggy.listConnections(ownerId))[0]?.id, pluggyConnection.id);
+      assert.deepEqual(await pluggy.listAccountLinks(ownerId), []);
+      assert.equal(await pluggy.lastRun(ownerId), null);
       assert.deepEqual(await service.transactionHistory("2026-01-01", "2026-01-31"), []);
       assert.equal((await auth.readSession(activeLogin.token))?.username, "owner");
       assert.deepEqual(await readPreserved(), before);

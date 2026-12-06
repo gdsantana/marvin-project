@@ -192,3 +192,7 @@ não cria despesa nem itens de fatura. Ver ADR 0015 e modelo §20.
 A Web oferece `GET /api/events`, um fluxo SSE autenticado pela sessão da interface. Após operações de escrita concluídas na API, inclusive chamadas pelo MCP, e após fechamento automático de faturas, a Web envia um aviso sem dados financeiros. A interface recarrega as consultas existentes ao receber o aviso, ao conectar e ao voltar ao primeiro plano; desconexões são recuperadas pelo EventSource e pela recarga na reconexão. Sessões são verificadas periodicamente. A entrega é eventual: avisos podem ser perdidos entre o commit e a notificação ou durante uma desconexão.
 
 A distribuição é em memória, limitada ao processo Web: múltiplos processos ou réplicas exigem um mecanismo compartilhado e reconciliação. O SSE não é uma fila durável nem substitui o PostgreSQL como fonte dos dados. O proxy precisa encaminhar o fluxo sem buffering e permitir os heartbeats; a conexão não deve ser colocada em cache.
+
+## Integração com Meu Pluggy
+
+O [ADR 0019](docs/adr/0019-meu-pluggy-open-finance.md) documenta o disparo de conferência pelo cron do Hermes e a confirmação Web para movimentações. O piloto autenticado e a ativação do cron no homelab estão pendentes. A Visão geral permite alternar entre dados locais e leitura direta da Pluggy no mesmo período. O [desenho](specs/pluggy/design.md) registra limites do Meu Pluggy, fronteiras de segurança e semântica financeira. O [plano](specs/pluggy/tasks.md) organiza a implementação em fases paralelas.

@@ -1,0 +1,47 @@
+{
+  "results": [
+    {
+      "id": "45b69850-aded-442f-a8b9-000000000017",
+      "accountId": "45b69850-aded-442f-a8b9-00000000000c",
+      "description": "Parcela 2/3 loja sintética",
+      "amount": 100,
+      "date": "2026-12-01T00:00:00Z",
+      "type": "DEBIT",
+      "status": "POSTED",
+      "creditCardMetadata": {
+        "installmentNumber": 2,
+        "totalInstallments": 3,
+        "billId": "45b69850-aded-442f-a8b9-000000000028"
+      },
+      "currencyCode": "BRL",
+      "createdAt": "2026-12-04T09:00:00Z",
+      "updatedAt": "2026-12-04T09:00:00Z"
+    },
+    {
+      "id": "45b69850-aded-442f-a8b9-00000000001a",
+      "accountId": "45b69850-aded-442f-a8b9-00000000000c",
+      "description": "Compra postada com atraso sintética",
+      "amount": 80,
+      "date": "2026-11-30T00:00:00Z",
+      "type": "DEBIT",
+      "status": "POSTED",
+      "createdAt": "2026-12-04T06:00:00Z",
+      "currencyCode": "BRL",
+      "updatedAt": "2026-12-04T06:00:00Z"
+    },
+    {
+      "id": "45b69850-aded-442f-a8b9-00000000001b",
+      "accountId": "45b69850-aded-442f-a8b9-00000000000c",
+      "currencyCode": "BRL",
+      "description": "Crédito de pagamento da fatura sintético",
+      "amount": -431.2,
+      "type": "CREDIT",
+      "status": "POSTED",
+      "operationType": "PAGAMENTO_FATURA",
+      "date": "2026-12-03T00:00:00Z",
+      "createdAt": "2026-12-04T08:15:00Z",
+      "updatedAt": "2026-12-04T08:15:00Z"
+    }
+  ],
+  "next": null
+}

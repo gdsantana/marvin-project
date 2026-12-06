@@ -16,6 +16,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
 import { recentMonths } from "./finance-chart-data";
 import { DashboardOverview, DashboardPeriodSelect } from "./dashboard-overview";
+import { PluggySettingsPanel } from "./pluggy-settings";
+import { PluggyDashboard } from "./pluggy-dashboard";
+import { PluggyReview } from "./pluggy-review";
+import { useWorkspacePluggy } from "./workspace-pluggy";
 import { FinancialCycleSettings } from "./financial-cycle-settings";
 import { InvestmentOverview } from "./investment-overview";
 import { readCategoryAllocations } from "./transaction-form-data";
@@ -24,7 +28,7 @@ import { TransactionList } from "./transaction-list";
 import { SpendingBreakdown } from "./spending-breakdown";
 import { ReportsDashboard } from "./reports-dashboard";
 import { ReportCommitments } from "./report-commitments";
-import { ActionDialog } from "./action-dialog";
+import { ActionDialog, type PluggyDuplicateMatch } from "./action-dialog";
 import { settingsActions, actionLabels, canPayStatement, openingDebtCards, statementStatusLabel, type Section, type Action, type AccountOption, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
 import { useRouter } from "next/navigation";
 import { financialReportPeriod, formatCurrencyMinor, formatDate, formatMinor, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
@@ -67,6 +71,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const reportRange = section === "overview" ? homeRange : range;
   const { from: reportFrom, to: reportTo } = cycleStartDay === undefined
     ? reportPeriod(reportRange) : financialReportPeriod(reportRange, cycleStartDay);
+  const pluggy = useWorkspacePluggy({
+    authenticated, overview: section === "overview", settingsPage: section === "settings", from: reportFrom, to: reportTo, csrf,
+  });
+  const { showingPluggy } = pluggy;
   const reportScope = `${reportFrom}:${reportTo}:${cycleStartDay ?? "calendar"}`;
   const [references, setReferences] = useState<References>({ accounts: [], categories: [], transactions: [], statements: [], institutions: [] });
   const [spendingRange, setSpendingRange] = useState<ReportRange>("month");
@@ -97,6 +105,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   } | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [pendingRequest, setPendingRequest] = useState<{ signature: string; key: string } | null>(null);
+  const [duplicate, setDuplicate] = useState<{
+    signature: string; token: string; matches: PluggyDuplicateMatch[]; confirmed: boolean;
+  } | null>(null);
+  const [pluggyReviewId, setPluggyReviewId] = useState<string | null>(null);
   const [pendingPreview, setPendingPreview] = useState<{ signature: string; data: Record<string, unknown> } | null>(null);
   const [forecasts, setForecasts] = useState<ExpenseForecastOption[]>([]);
   const [initialStatementId, setInitialStatementId] = useState<string>();
@@ -106,6 +118,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
 
   useEffect(() => {
     setMessage("");
+    setDuplicate(null);
+    setPluggyReviewId(section === "settings" ? new URLSearchParams(window.location.search).get("pluggyReview") : null);
     setNewTransactionIds([]);
     setForm(null);
     setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined);
@@ -153,7 +167,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   }, [newTransactionIds]);
 
   useEffect(() => {
-    if (!authenticated) return;
+    if (!authenticated || showingPluggy) return;
     let cancelled = false;
     setDataLoading(true); setDataError("");
     const today = todayCivil();
@@ -193,10 +207,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     }).catch(error => { if (!cancelled) setDataError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar os dados. Tente novamente."); })
       .finally(() => { if (!cancelled) setDataLoading(false); });
     return () => { cancelled = true; };
-  }, [authenticated, reloadToken, router, historyPeriod, section]);
+  }, [authenticated, reloadToken, router, historyPeriod, section, showingPluggy]);
 
   useEffect(() => {
-    if (!authenticated || (section !== "overview" && section !== "reports" && section !== "investments")) return;
+    if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports" && section !== "investments")) return;
     const controller = new AbortController();
     setReportLoading(true); setReportError("");
     fetch(`/api/v1/reports/summary?from=${reportFrom}&to=${reportTo}`, { cache: "no-store", signal: controller.signal })
@@ -211,10 +225,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       .catch(error => { if (!controller.signal.aborted) setReportError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar o relatório. Tente novamente."); })
       .finally(() => { if (!controller.signal.aborted) setReportLoading(false); });
     return () => controller.abort();
-  }, [authenticated, section, reportFrom, reportTo, reportScope, reloadToken, reportReload, router]);
+  }, [authenticated, section, reportFrom, reportTo, reportScope, reloadToken, reportReload, router, showingPluggy]);
 
   useEffect(() => {
-    if (!authenticated || (section !== "overview" && section !== "reports")) return;
+    if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports")) return;
     const controller = new AbortController();
     const firstMonth = recentMonths(reportTo, reportRange === "year" ? 12 : 6)[0]!.from;
     const seriesFrom = cycleStartDay === undefined ? firstMonth : financialCycleAt(firstMonth, cycleStartDay).from;
@@ -237,7 +251,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       .catch(error => { if (!controller.signal.aborted) setAnalyticsError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar os gráficos. Tente novamente."); })
       .finally(() => { if (!controller.signal.aborted) setAnalyticsLoading(false); });
     return () => controller.abort();
-  }, [authenticated, section, reportRange, reportFrom, reportTo, reportScope, cycleStartDay, reloadToken, reportReload, router]);
+  }, [authenticated, section, reportRange, reportFrom, reportTo, reportScope, cycleStartDay, reloadToken, reportReload, router, showingPluggy]);
 
   const currentAnalytics = analytics?.range === reportScope ? analytics : null;
   const currentReport = report?.range === reportScope ? report.data : null;
@@ -286,7 +300,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     setInitialStatementId(statementId);
     setForm(action);
   };
-  const closeDialog = useCallback((returnToEntries = true) => { setForm(null); setMessage(""); setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined); if (openNew && returnToEntries) router.replace("/entries"); }, [openNew, router]);
+  const closeDialog = useCallback((returnToEntries = true) => { setForm(null); setMessage(""); setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined); if (openNew && returnToEntries) router.replace("/entries"); }, [openNew, router]);
 
   async function createInlineCategory(input: CreateCategoryInput, key: string): Promise<CategoryOption> {
     const response = await fetch("/api/v1/categories", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": key }, body: JSON.stringify(input) });
@@ -407,22 +421,33 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     const operation: Record<string, string> = { income: "income", expense: "expense", transfer: "transfer", purchase: "credit_purchase", cashback: "cashback", refund: "refund", statementAdjustment: "statement_adjustment", payment: "statement_payment" };
     const previewBody = operation[form] ? { ...body, operation: operation[form] } : null;
     const signature = JSON.stringify({ path, body });
+    const idempotencyKey = pendingRequest?.signature === signature ? pendingRequest.key : crypto.randomUUID();
+    setPendingRequest({ signature, key: idempotencyKey });
+    const conflict = duplicate?.signature === signature ? duplicate : null;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const explicitSeparate = submitter instanceof HTMLButtonElement && submitter.name === "pluggyConfirmSeparate";
+    const confirmationHeader: Record<string, string> = conflict && (conflict.confirmed || explicitSeparate)
+      ? { "x-pluggy-confirm-separate": conflict.token } : {};
+    const recordDuplicate = (error: { code?: string; details?: { matches?: PluggyDuplicateMatch[]; confirmationToken?: string } } | undefined) => {
+      if (error?.code !== "PLUGGY_POSSIBLE_DUPLICATE" || typeof error.details?.confirmationToken !== "string") return;
+      setDuplicate({ signature, token: error.details.confirmationToken, matches: error.details.matches ?? [], confirmed: false });
+    };
     if (previewBody && pendingPreview?.signature !== signature) {
       try {
-        const response = await fetch("/api/v1/transactions/preview", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(previewBody) });
+        const response = await fetch("/api/v1/transactions/preview", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": idempotencyKey, ...confirmationHeader }, body: JSON.stringify(previewBody) });
         const result = await response.json().catch(() => null);
-        if (!response.ok) { setMessage(result?.error?.message ?? "Não foi possível validar esta operação."); return; }
+        if (!response.ok) { recordDuplicate(result?.error); setMessage(result?.error?.message ?? "Não foi possível validar esta operação."); return; }
+        if (conflict && explicitSeparate) setDuplicate({ ...conflict, confirmed: true });
         setPendingPreview({ signature, data: result.data });
         return;
       } catch { setMessage("Falha de conexão ao validar. Revise os dados e tente novamente."); return; }
       finally { setBusy(false); }
     }
-    const idempotencyKey = pendingRequest?.signature === signature ? pendingRequest.key : crypto.randomUUID();
-    setPendingRequest({ signature, key: idempotencyKey });
     try {
-      const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": idempotencyKey }, body: JSON.stringify(body) });
+      const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": idempotencyKey, ...confirmationHeader }, body: JSON.stringify(body) });
       const result = await response.json().catch(() => null);
-      if (!response.ok) { setMessage(result?.error?.message ?? "Não foi possível salvar."); return; }
+      if (!response.ok) { recordDuplicate(result?.error); setMessage(result?.error?.message ?? "Não foi possível salvar."); return; }
+      setDuplicate(null);
       setPendingRequest(null); setPendingPreview(null); setPendingReverseReview(null); setForm(null); setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(form === "close" ? "Fatura fechada." : form === "payment" ? "Pagamento registrado." : form === "statementAdjustment" ? "Ajuste registrado." : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(form) ? "Transação salva." : "Registro salvo."); setReloadToken(value => value + 1); if (openNew) router.replace("/entries"); else router.refresh();
     } catch { setMessage("Falha de conexão. Tente novamente; a mesma chave de idempotência será reutilizada."); }
     finally { setBusy(false); }
@@ -431,7 +456,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const referencesLoading = !hasData && !dataError;
   const historyLoading = loadedHistoryScope !== historyScope && !dataError;
 
-  return <AppShell createDisabled={!authenticated || dataLoading || Boolean(dataError)} newTransactionDisabled={!authenticated || !hasData || Boolean(dataError)} section={section} title={selectedAccount?.name ?? current.title} description={accountId ? "" : current.intro} compact={Boolean(accountId) || section === "statements"} showOperations={!accountId}
+  return <AppShell createDisabled={!authenticated || showingPluggy || dataLoading || Boolean(dataError)} newTransactionDisabled={!authenticated || showingPluggy || !hasData || Boolean(dataError)} section={section} title={selectedAccount?.name ?? current.title} description={accountId ? "" : current.intro} compact={Boolean(accountId) || section === "statements"} showOperations={!accountId}
     beforeTitle={accountId ? <Link href="/accounts" className="inline-flex min-h-11 w-fit items-center gap-1.5 rounded-sm text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
       <ArrowLeftIcon aria-hidden="true" className="size-4 shrink-0" />Contas
     </Link> : undefined}
@@ -456,6 +481,15 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
             </Button>;
           })}
         </div>
+        {pluggy.configured && <div role="group" aria-label="Fonte dos dados" className="flex rounded-full bg-muted p-0.5">
+          {([["marvin", "Marvin"], ["pluggy", "Pluggy"]] as const).map(([value, label]) =>
+            <Button key={value} variant="ghost" type="button" aria-pressed={pluggy.source === value}
+              onClick={() => pluggy.setSource(value)}
+              className="min-h-11 rounded-full px-3 text-sm aria-pressed:bg-background pointer-fine:min-h-8">
+              {label}
+            </Button>
+          )}
+        </div>}
       </div>
       : section === "reports" || section === "investments" ? <DashboardPeriodSelect range={range} setRange={setRange} label={section === "reports" ? "Período do relatório" : "Período dos investimentos"} /> : undefined}
     titleAction={section === "entries" && (!dataError || hasData) ? <a href="#previsoes" className="ml-auto hidden min-h-11 items-center gap-1.5 rounded-sm text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:inline-flex">Ver previsões<ArrowDownIcon aria-hidden="true" className="size-4" /></a> : undefined}
@@ -468,11 +502,11 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         router.replace("/login");
       } catch { setMessage("Não foi possível conectar para sair. Tente novamente."); }
     }}>
-        {dataError && <Alert variant="destructive" className="mb-5"><AlertDescription>{dataError}{hasData && !dataError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!dataError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReloadToken(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
+        {!showingPluggy && dataError && <Alert variant="destructive" className="mb-5"><AlertDescription>{dataError}{hasData && !dataError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!dataError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReloadToken(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
         {message && !form && <Alert role="status" className="mb-5"><AlertDescription>{message}</AlertDescription></Alert>}
-        {(section === "overview" || section === "reports") && analyticsError && <Alert variant="destructive" className="mb-5"><AlertDescription>{analyticsError}{(dashboardFallback || currentAnalytics) && !dashboardBlocked && " Os dados exibidos podem estar desatualizados."}<Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
-        {(section === "overview" || section === "reports" || section === "investments") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
-        {(section === "overview" || section === "reports" || section === "investments") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
+        {!showingPluggy && (section === "overview" || section === "reports") && analyticsError && <Alert variant="destructive" className="mb-5"><AlertDescription>{analyticsError}{(dashboardFallback || currentAnalytics) && !dashboardBlocked && " Os dados exibidos podem estar desatualizados."}<Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
+        {!showingPluggy && (section === "overview" || section === "reports" || section === "investments") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
+        {!showingPluggy && (section === "overview" || section === "reports" || section === "investments") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
         {section === "investments" && authenticated && (!reportError || currentReport) && <InvestmentOverview
           investment={currentReport?.investments} to={currentReport?.to ?? reportPeriod(range).to}
           loading={!currentReport} createDisabled={!hasData || dataLoading || Boolean(dataError)}
@@ -481,7 +515,19 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         />}
         {section === "settings" && <FinancialCycleSettings key={preferences.cycleStartDay} startDay={preferences.cycleStartDay} accounts={references.accounts}
           disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
-        {dataError && !hasData ? null : <>
+        {section === "settings" && authenticated && <PluggySettingsPanel
+          settings={pluggy.settings} connections={pluggy.connections} accounts={references.accounts}
+          loading={pluggy.settingsLoading} error={pluggy.settingsError} onRetry={pluggy.refreshSettings}
+          onSaveSettings={pluggy.saveSettings} onAddConnection={pluggy.addConnection}
+          onLinkAccount={pluggy.linkAccount} onRun={pluggy.run}
+        />}
+        {section === "settings" && authenticated && pluggy.settings?.reconciliationEnabled && <PluggyReview
+          csrf={csrf} authenticated={authenticated} accounts={references.accounts} categories={references.categories}
+          observationId={pluggyReviewId} onApplied={() => setReloadToken(value => value + 1)}
+        />}
+        {showingPluggy && <PluggyDashboard from={reportFrom} to={reportTo} snapshot={pluggy.snapshot}
+          loading={pluggy.snapshotLoading} error={pluggy.snapshotError} onRetry={pluggy.refreshSnapshot} />}
+        {showingPluggy || (dataError && !hasData) ? null : <>
           {(section === "overview" || section === "statements") && openingDebtCards(references).length > 0 &&
             <Alert className="mb-4">
               <AlertDescription className="flex flex-wrap items-center gap-2">
@@ -524,7 +570,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
             <ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />
           </div>}
         </>}
-    {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={references} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} clearPreview={() => { setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
+    {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={references} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
   </AppShell>;
 }
 

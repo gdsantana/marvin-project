@@ -262,3 +262,38 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     await new Promise<void>((resolve, reject) => httpServer.close(error => error ? reject(error) : resolve()));
   }
 });
+
+test("Pluggy MCP authenticates separately and exposes only review tools", async () => {
+  const scopedToken = "pluggy-hermes-token-with-at-least-32-bytes";
+  const scopedApiToken = "pluggy-api-token-with-at-least-32-bytes";
+  const financeApi = new WebApiClient("http://web.test/api/", apiToken, async () => { throw new Error("finance API called"); });
+  const requests: string[] = [];
+  const pluggyApi = new WebApiClient("http://web.test/api/", scopedApiToken, async (input, init) => {
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${scopedApiToken}`);
+    requests.push(String(input));
+    return Response.json({ ok: true, data: [] });
+  });
+  const server = createHttpServer(createMcpApp(token, financeApi, { token: scopedToken, api: pluggyApi }));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const client = new Client({ name: "pluggy-review-test", version: "0.0.0" });
+  try {
+    const forbidden = await fetch(baseUrl + "/mcp", { headers: { authorization: `Bearer ${scopedToken}` } });
+    assert.equal(forbidden.status, 401);
+    const legacy = await fetch(baseUrl + "/mcp/pluggy", { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(legacy.status, 401);
+    await client.connect(new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp/pluggy"), {
+      requestInit: { headers: { authorization: `Bearer ${scopedToken}` } },
+    }));
+    const tools = await client.listTools();
+    assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ["get_pluggy_pending_reviews", "propose_pluggy_review_context"]);
+    const result = await client.callTool({ name: "get_pluggy_pending_reviews", arguments: {} });
+    assert.ok(!result.isError);
+    assert.deepEqual(requests, ["http://web.test/api/v1/pluggy/agent"]);
+  } finally {
+    await client.close();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});

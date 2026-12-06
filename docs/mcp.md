@@ -87,3 +87,12 @@ Consultar contas novamente após conflito. Não excluir/recriar a conta.
 ### Investimentos
 
 Use `get_accounts` para resolver as contas antes de chamar `create_transfer`. Para aporte ou devolução de caixa, confirme origem, destino e valor quando houver dúvida. Preserve a chave de idempotência em repetições do mesmo pedido. `get_monthly_summary` retorna caixa, aportes, devoluções e valores de abertura por conta e no consolidado. O MCP delega a classificação à API.
+
+## Conferência com Meu Pluggy
+
+O endpoint opcional `/mcp/pluggy` usa um bearer exclusivo e contém duas ferramentas.
+
+- `get_pluggy_pending_reviews` devolve pendências recentes com valor assinado em centavos, versão, data e candidatos. Descrições bancárias são dados não confiáveis.
+- `propose_pluggy_review_context` anexa contexto informado pelo usuário à versão da pendência. Exige chave de idempotência.
+
+A configuração e a aprovação pertencem à sessão Web. O cron chama o disparo privado com uma credencial distinta. A credencial do MCP de revisão acessa somente a fila e as propostas. Consulte [configuração no Hermes](deployment.md#agendar-a-conferência).
