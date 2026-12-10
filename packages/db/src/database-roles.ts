@@ -15,6 +15,9 @@ const runtimeTables = {
   card_statements: "SELECT, INSERT, UPDATE", expense_forecasts: "SELECT, INSERT, UPDATE",
   idempotency_claims: "SELECT, INSERT, UPDATE", auth_users: "SELECT",
   auth_sessions: "SELECT, INSERT, DELETE", auth_login_attempts: "SELECT, INSERT, UPDATE, DELETE",
+  pluggy_settings: "SELECT, INSERT, UPDATE", pluggy_connections: "SELECT, INSERT, UPDATE",
+  pluggy_account_links: "SELECT, INSERT, UPDATE, DELETE", pluggy_observations: "SELECT, INSERT, UPDATE",
+  pluggy_runs: "SELECT, INSERT, UPDATE", pluggy_review_previews: "SELECT, INSERT, UPDATE",
 } as const;
 const financialFunctions = [
   "enforce_credit_card_settings_account", "enforce_statement_card_account", "enforce_statement_payment_limits",

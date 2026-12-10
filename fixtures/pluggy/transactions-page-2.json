@@ -1,0 +1,30 @@
+{
+  "results": [
+    {
+      "id": "45b69850-aded-442f-a8b9-000000000018",
+      "accountId": "45b69850-aded-442f-a8b9-00000000000b",
+      "description": "Estorno compra sintética",
+      "amount": 120.5,
+      "date": "2026-12-02T00:00:00Z",
+      "type": "CREDIT",
+      "status": "POSTED",
+      "currencyCode": "BRL",
+      "createdAt": "2026-12-04T09:00:00Z",
+      "updatedAt": "2026-12-04T09:00:00Z"
+    },
+    {
+      "id": "45b69850-aded-442f-a8b9-000000000019",
+      "accountId": "45b69850-aded-442f-a8b9-00000000000b",
+      "description": "Pagamento fatura sintético",
+      "amount": -431.2,
+      "date": "2026-12-03T00:00:00Z",
+      "type": "DEBIT",
+      "status": "POSTED",
+      "currencyCode": "BRL",
+      "createdAt": "2026-12-04T09:00:00Z",
+      "updatedAt": "2026-12-04T09:00:00Z",
+      "operationType": "PAGAMENTO_FATURA"
+    }
+  ],
+  "next": null
+}

@@ -749,3 +749,9 @@ O total faturado usa `opening_debt_minor + SUM(card_statement_items.amount_minor
 com dívida ausente tratada como zero. Uma compra de R$ 50 em um cartão com
 saldo inicial de −R$ 100 gera saldo patrimonial de −R$ 150 e cobrança de R$ 150
 quando a compra e a dívida de abertura pertencem ao mesmo ciclo.
+
+## 22. Integração Meu Pluggy
+
+A Visão geral consulta o extrato externo em memória, com origem e cobertura próprias. A configuração por usuário persiste o client ID, o segredo cifrado, a revisão, a data inicial e a habilitação da conferência. A chave de cifragem pertence ao runtime Web.
+
+A conferência tem tabelas próprias para conexões, vínculos, checkpoints, rodadas, observações e previews. As observações guardam o mínimo para explicar uma diferença e manter a idempotência. O vínculo com um lançamento exige uma decisão Web e um preview versionado. A decisão e a gravação financeira usam a mesma transação PostgreSQL. Reset financeiro remove a conferência e seus vínculos com o ledger, preservando as credenciais e conexões cadastradas.

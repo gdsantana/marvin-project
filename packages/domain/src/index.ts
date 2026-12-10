@@ -1041,3 +1041,5 @@ export class FinanceService {
 }
 
 export function groupByCurrency<T extends { currency: string }>(rows: T[]): Map<string, T[]> { return splitByCurrency(rows); }
+
+export { suggestPluggyReconciliations, type LocalPluggyTransaction, type PluggyReconciliationInput } from "./pluggy-reconciliation.js";

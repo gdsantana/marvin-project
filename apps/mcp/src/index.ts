@@ -15,5 +15,14 @@ if (!apiToken || Buffer.byteLength(apiToken) < 32) {
 }
 if (hermesToken === apiToken) throw new Error("MCP_HERMES_BEARER_TOKEN e MCP_API_TOKEN devem ser diferentes");
 
-const app = createMcpApp(hermesToken, new WebApiClient(apiUrl, apiToken));
+const pluggyHermesToken = process.env.PLUGGY_HERMES_BEARER_TOKEN;
+const pluggyApiToken = process.env.PLUGGY_AGENT_API_TOKEN;
+const pluggyTokens = [hermesToken, apiToken, pluggyHermesToken, pluggyApiToken];
+if ((pluggyHermesToken || pluggyApiToken) && (!pluggyHermesToken || !pluggyApiToken
+  || Buffer.byteLength(pluggyApiToken) < 32 || new Set(pluggyTokens).size !== pluggyTokens.length)) {
+  throw new Error("Configure credenciais Pluggy distintas para o Hermes e para a API");
+}
+const pluggy = pluggyHermesToken && pluggyApiToken
+  ? { token: pluggyHermesToken, api: new WebApiClient(apiUrl, pluggyApiToken) } : undefined;
+const app = createMcpApp(hermesToken, new WebApiClient(apiUrl, apiToken), pluggy);
 app.listen(port, "0.0.0.0", () => console.info(`MCP HTTP server listening on port ${port}`));

@@ -1,0 +1,297 @@
+"use client";
+
+import { useId, useRef, useState, type FormEvent } from "react";
+import {
+  pluggyConnectionInputSchema,
+  pluggySettingsPatchSchema,
+  type PluggyConnection,
+  type PluggySettings,
+  type PluggySyncSummary,
+} from "@finance/contracts";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatDate, todayCivil } from "./finance-format";
+import type { AccountOption } from "./workspace-types";
+
+export type PluggySettingsPanelProps = {
+  settings: PluggySettings | null;
+  connections: readonly PluggyConnection[];
+  accounts: readonly Pick<AccountOption, "id" | "name" | "type" | "isArchived">[];
+  loading?: boolean;
+  error?: boolean;
+  onRetry?: () => void;
+  onSaveSettings: (input: ReturnType<typeof pluggySettingsPatchSchema.parse>) => Promise<void>;
+  onAddConnection: (input: ReturnType<typeof pluggyConnectionInputSchema.parse>) => Promise<void>;
+  onLinkAccount: (connectionId: string, externalAccountId: string, accountId: string | null) => Promise<void>;
+  onRun: () => Promise<PluggySyncSummary>;
+};
+
+const dateAndTime = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short",
+});
+
+const connectionLabels: Record<PluggyConnection["status"], string> = {
+  active: "Ativa",
+  attention: "Autorização precisa de revisão",
+  expired: "Autorização expirada",
+  unavailable: "Indisponível",
+};
+
+function syncNotice(result: PluggySyncSummary) {
+  switch (result.status) {
+    case "paused": return { text: "A conciliação está pausada.", error: true };
+    case "failed": return { text: "Não foi possível concluir a conferência. Tente novamente.", error: true };
+    case "in_progress": return { text: "Já existe uma conferência em andamento.", error: false };
+    case "partial": return { text: "A conferência terminou com conexões indisponíveis. Tente novamente para concluir.", error: true };
+    case "succeeded": return {
+      text: result.pending === 1
+        ? "Conferência concluída. Uma movimentação aguarda revisão."
+        : result.pending > 1
+          ? `Conferência concluída. ${result.pending} movimentações aguardam revisão.`
+          : "Conferência concluída. Nenhuma movimentação aguarda revisão.",
+      error: false,
+    };
+  }
+}
+
+export function PluggySettingsPanel({
+  settings, connections, accounts, loading = false, error = false, onRetry,
+  onSaveSettings, onAddConnection, onLinkAccount, onRun,
+}: PluggySettingsPanelProps) {
+  const id = useId();
+  const inflight = useRef(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const today = todayCivil();
+  const earliestStart = new Date(Date.parse(today) - 90 * 86_400_000).toISOString().slice(0, 10);
+
+  async function perform(action: string, work: () => Promise<{ text: string; error: boolean }>, failure: string) {
+    if (inflight.current) return;
+    inflight.current = true;
+    setBusy(action);
+    setNotice(null);
+    try {
+      setNotice(await work());
+    } catch {
+      setNotice({ text: failure, error: true });
+    } finally {
+      inflight.current = false;
+      setBusy(null);
+    }
+  }
+
+  function saveCredentials(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settings || inflight.current) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const clientId = String(fields.get("clientId") ?? "").trim();
+    const clientSecret = String(fields.get("clientSecret") ?? "");
+    const secretInput = form.querySelector<HTMLInputElement>('input[name="clientSecret"]');
+    if (secretInput) secretInput.value = "";
+
+    if (!clientSecret && (!settings.configured || settings.clientId !== clientId)) {
+      setNotice({ text: "Informe o Client Secret para este Client ID.", error: true });
+      secretInput?.focus();
+      return;
+    }
+
+    if (!clientSecret) {
+      setNotice({ text: "As credenciais atuais foram mantidas.", error: false });
+      return;
+    }
+
+    const parsed = pluggySettingsPatchSchema.safeParse({ clientId, clientSecret });
+    if (!parsed.success) {
+      setNotice({ text: "Confira o Client ID e o Client Secret.", error: true });
+      return;
+    }
+
+    void perform("credentials", async () => {
+      await onSaveSettings(parsed.data);
+      return { text: "Credenciais salvas.", error: false };
+    }, "Não foi possível salvar as credenciais. Confira os dados no painel da Pluggy.");
+  }
+
+  function addConnection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const parsed = pluggyConnectionInputSchema.safeParse({
+      itemId: String(fields.get("itemId") ?? "").trim(),
+      name: fields.get("name"),
+    });
+    if (!parsed.success) {
+      setNotice({ text: "Confira o nome e o Item ID da conexão.", error: true });
+      return;
+    }
+
+    void perform("connection", async () => {
+      await onAddConnection(parsed.data);
+      form.reset();
+      return { text: "Conexão adicionada.", error: false };
+    }, "Não foi possível adicionar a conexão. Confira o Item ID e a autorização na Pluggy.");
+  }
+
+  function updateReconciliation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settings) return;
+    const reconciliationEnabled = !settings.reconciliationEnabled;
+    const fromOn = String(new FormData(event.currentTarget).get("fromOn") ?? "");
+    const nextStart = reconciliationEnabled && fromOn !== settings.fromOn ? fromOn : "";
+    if (nextStart && (nextStart < earliestStart || nextStart > today)) {
+      setNotice({ text: "Escolha uma data de início entre hoje e 90 dias atrás.", error: true });
+      return;
+    }
+    const parsed = pluggySettingsPatchSchema.safeParse({
+      reconciliationEnabled,
+      ...(nextStart ? { fromOn: nextStart } : {}),
+    });
+    if (!parsed.success || (reconciliationEnabled && !fromOn && !settings.fromOn)) {
+      setNotice({ text: "Informe a data de início para ativar a conciliação.", error: true });
+      return;
+    }
+    void perform("reconciliation", async () => {
+      await onSaveSettings(parsed.data);
+      return { text: reconciliationEnabled ? "Conciliação ativada." : "Conciliação pausada.", error: false };
+    }, "Não foi possível atualizar a conciliação. Confira a data ou tente novamente.");
+  }
+
+  return <Card className="mb-4" aria-busy={loading || busy !== null}>
+    <CardHeader>
+      <CardTitle><h2>Pluggy</h2></CardTitle>
+      <CardDescription>Conecte suas contas para consultar extratos ou conferir lançamentos no Marvin.</CardDescription>
+    </CardHeader>
+    <CardContent className="grid gap-5">
+      {loading && !settings ? <div role="status" className="grid gap-2">
+        <span className="sr-only">Carregando configuração da Pluggy.</span>
+        <Skeleton className="h-5 w-40" />
+        <Skeleton className="h-11 w-full max-w-2xl" />
+        <Skeleton className="h-11 w-full max-w-2xl" />
+      </div> : error || !settings ? <div className="grid justify-items-start gap-2">
+        <Alert variant="destructive"><AlertDescription>Não foi possível carregar a configuração da Pluggy.</AlertDescription></Alert>
+        {onRetry && <Button type="button" variant="outline" onClick={onRetry}>Tentar novamente</Button>}
+      </div> : <>
+        <form key={settings.clientId} method="post" className="grid gap-3" onSubmit={saveCredentials}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor={`${id}-client-id`}>Client ID</Label>
+              <Input id={`${id}-client-id`} name="clientId" defaultValue={settings.clientId ?? ""} autoComplete="off"
+                spellCheck={false} autoCapitalize="none" maxLength={36} required disabled={busy !== null} />
+            </div>
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor={`${id}-client-secret`}>Client Secret</Label>
+              <Input id={`${id}-client-secret`} name="clientSecret" type="password" autoComplete="new-password"
+                aria-describedby={`${id}-secret-help`} maxLength={1024} required={!settings.configured} disabled={busy !== null} />
+            </div>
+          </div>
+          <p id={`${id}-secret-help`} className="text-sm text-muted-foreground">{settings.configured
+            ? "Já existe um segredo cadastrado. Preencha o campo somente para substituí-lo."
+            : "Copie o Client ID e o Client Secret da sua aplicação no painel da Pluggy."}</p>
+          <Button type="submit" className="justify-self-start" disabled={busy !== null}>
+            {busy === "credentials" ? "Salvando…" : "Salvar credenciais"}
+          </Button>
+        </form>
+        {settings.configured && <>
+          <section className="grid gap-3 border-t pt-4" aria-labelledby={`${id}-connections`}>
+            <h3 id={`${id}-connections`} className="font-medium">Conexões</h3>
+            <p className="text-sm text-muted-foreground">Autorize a conexão no Meu Pluggy e copie o Item ID da aplicação.</p>
+            <form onSubmit={addConnection} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+              <div className="grid min-w-0 gap-2">
+                <Label htmlFor={`${id}-connection-name`}>Nome</Label>
+                <Input id={`${id}-connection-name`} name="name" autoComplete="off" maxLength={200} required disabled={busy !== null} />
+              </div>
+              <div className="grid min-w-0 gap-2">
+                <Label htmlFor={`${id}-item-id`}>Item ID</Label>
+                <Input id={`${id}-item-id`} name="itemId" autoComplete="off" spellCheck={false}
+                  autoCapitalize="none" maxLength={36} required disabled={busy !== null} />
+              </div>
+              <Button type="submit" variant="outline" className="justify-self-start" disabled={busy !== null}>
+                {busy === "connection" ? "Adicionando…" : "Adicionar conexão"}
+              </Button>
+            </form>
+            {connections.length > 0 && <ul className="divide-y divide-border">
+              {connections.map(connection => <li key={connection.id} className="grid gap-2 py-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <p className="min-w-0 break-words font-medium">{connection.name}</p>
+                  <p className="text-sm text-muted-foreground">{connectionLabels[connection.status]}</p>
+                </div>
+                {connection.lastCollectedAt && <p className="text-sm text-muted-foreground">
+                  Última coleta em <time dateTime={connection.lastCollectedAt}>{dateAndTime.format(new Date(connection.lastCollectedAt))}</time>
+                </p>}
+                {connection.accounts.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma conta disponível nesta conexão.</p>}
+                {connection.accounts.map(external => {
+                  const rowId = `${id}-${connection.id}-${external.externalAccountId}`;
+                  const compatible = accounts.filter(account => !account.isArchived && (external.type === "credit_card"
+                    ? account.type === "credit_card"
+                    : account.type === "checking" || account.type === "savings"));
+                  const canEdit = busy === null && connection.status === "active" && (compatible.length > 0 || Boolean(external.linkedAccountId));
+                  return <form key={`${rowId}-${external.linkedAccountId}`} className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={event => {
+                    event.preventDefault();
+                    const accountId = String(new FormData(event.currentTarget).get("accountId") ?? "");
+                    if (!canEdit || accountId === (external.linkedAccountId ?? "")) return;
+                    void perform(rowId, async () => {
+                      await onLinkAccount(connection.id, external.externalAccountId, accountId || null);
+                      return { text: "Vínculo atualizado.", error: false };
+                    }, "Não foi possível atualizar o vínculo. Tente novamente.");
+                  }}>
+                    <div className="grid min-w-0 gap-2">
+                      <Label htmlFor={rowId} className="break-words">{external.name}<span className="sr-only"> no Marvin</span></Label>
+                      <NativeSelect id={rowId} className="w-full" name="accountId" defaultValue={external.linkedAccountId ?? ""} disabled={!canEdit}>
+                        <NativeSelectOption value="">{compatible.length ? "Sem vínculo" : "Nenhuma conta compatível"}</NativeSelectOption>
+                        {external.linkedAccountId && !compatible.some(account => account.id === external.linkedAccountId)
+                          && <NativeSelectOption value={external.linkedAccountId}>Conta vinculada indisponível</NativeSelectOption>}
+                        {compatible.map(account => <NativeSelectOption key={account.id} value={account.id}>{account.name}</NativeSelectOption>)}
+                      </NativeSelect>
+                    </div>
+                    <Button variant="outline" type="submit" className="justify-self-start" disabled={!canEdit}>
+                      {busy === rowId ? "Salvando…" : "Salvar vínculo"}
+                    </Button>
+                  </form>;
+                })}
+              </li>)}
+            </ul>}
+          </section>
+          <section className="grid gap-3 border-t pt-4" aria-labelledby={`${id}-reconciliation`}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h3 id={`${id}-reconciliation`} className="font-medium">Conciliação</h3>
+              <p className="text-sm text-muted-foreground">{settings.reconciliationEnabled ? "Ativa" : "Pausada"}</p>
+            </div>
+            <p className="text-sm text-muted-foreground">{settings.lastRunAt
+              ? <>Última conferência em <time dateTime={settings.lastRunAt}>{dateAndTime.format(new Date(settings.lastRunAt))}</time></>
+              : "Nenhuma conferência realizada."}</p>
+            {settings.reconciliationEnabled && settings.fromOn && <p className="text-sm text-muted-foreground">
+              Conferência a partir de <time dateTime={settings.fromOn}>{formatDate(settings.fromOn)}</time>
+            </p>}
+            <form method="post" className="flex flex-wrap items-end gap-2" onSubmit={updateReconciliation}>
+              {!settings.reconciliationEnabled && <div className="grid w-full gap-2 sm:w-auto">
+                <Label htmlFor={`${id}-reconciliation-from`}>Data de início</Label>
+                <Input id={`${id}-reconciliation-from`} type="date" name="fromOn" defaultValue={settings.fromOn ?? ""}
+                  min={settings.fromOn && settings.fromOn < earliestStart ? settings.fromOn : earliestStart}
+                  max={today} required disabled={busy !== null} aria-describedby={`${id}-reconciliation-help`} />
+              </div>}
+              <Button variant="outline" type="submit" className="self-start sm:self-auto" disabled={busy !== null}>
+                {busy === "reconciliation" ? "Salvando…" : settings.reconciliationEnabled ? "Pausar conciliação" : "Ativar conciliação"}
+              </Button>
+              {settings.reconciliationEnabled && <Button type="button" disabled={busy !== null}
+                onClick={() => void perform("run", async () => syncNotice(await onRun()), "Não foi possível iniciar a conferência. Tente novamente.")}>
+                {busy === "run" ? "Conferindo…" : "Conferir agora"}
+              </Button>}
+            </form>
+            {!settings.reconciliationEnabled && <p id={`${id}-reconciliation-help`} className="text-sm text-muted-foreground">
+              A primeira conferência cobre até 90 dias.
+            </p>}
+          </section>
+        </>}
+        {notice && <Alert role={notice.error ? "alert" : "status"} variant={notice.error ? "destructive" : "default"}>
+          <AlertDescription>{notice.text}</AlertDescription>
+        </Alert>}
+      </>}
+    </CardContent>
+  </Card>;
+}
