@@ -1,0 +1,195 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  createdIdResponseSchemaEnvelope, investmentCategorySchema, investmentPositionHistoryResponseSchema,
+  investmentPositionInputSchema, type InvestmentPosition,
+} from "@finance/contracts";
+import { Alert, AlertDescription } from "./ui/alert";
+import { Button } from "./ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Field, FieldLabel } from "./ui/field";
+import { Input } from "./ui/input";
+import { NativeSelect } from "./ui/native-select";
+import { formatCurrencyMinor, formatDate, majorInputFromMinor, parseMajorToMinor, todayCivil } from "./finance-format";
+import { investmentCategoryLabels } from "./investment-categories";
+
+const path = "/api/v1/investments/positions";
+const categories = investmentCategorySchema.options;
+const formatShare = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
+const money = (value?: string | null) => value == null ? "Não informado" : formatCurrencyMinor(value, "BRL");
+
+export function InvestmentPositions({ account, csrf, reloadToken }: {
+  account: { accountId: string; name: string; openingDate: string };
+  csrf: string;
+  reloadToken: number;
+}) {
+  const [history, setHistory] = useState<InvestmentPosition[]>([]);
+  const [referenceOn, setReferenceOn] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [draft, setDraft] = useState<{ correction?: InvestmentPosition } | null>(null);
+  const [status, setStatus] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError("");
+    async function load() {
+      try {
+        const response = await fetch(`${path}?accountId=${encodeURIComponent(account.accountId)}`, {
+          cache: "no-store", signal: controller.signal,
+        });
+        const result = investmentPositionHistoryResponseSchema.parse(await response.json());
+        if (!result.ok) throw new Error(result.error.message);
+        if (!controller.signal.aborted) setHistory(result.data);
+      } catch (error) {
+        if (!controller.signal.aborted) setLoadError(error instanceof Error && error.name === "Error" ? error.message : "Não foi possível carregar o histórico.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [account.accountId, refresh, reloadToken]);
+
+  const position = history.find(row => row.referenceOn === referenceOn) ?? history[0];
+  const previous = history.find(row => row.referenceOn === position?.previousOn);
+  return <Card>
+    <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+      <div className="grid gap-1">
+        <CardTitle><h2>Histórico da carteira</h2></CardTitle>
+        <CardDescription>{account.name}</CardDescription>
+      </div>
+      <Button ref={trigger} type="button" disabled={!csrf} onClick={() => setDraft({})}>Registrar posição</Button>
+    </CardHeader>
+    <CardContent className="grid min-w-0 gap-4">
+      {status && <p role="status" className="text-sm">{status}</p>}
+      {loading && <p role="status" className={position ? "sr-only" : "text-sm text-muted-foreground"}>Carregando posições…</p>}
+      {loadError && <Alert variant="destructive"><AlertDescription>{loadError} <Button variant="outline" onClick={() => setRefresh(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
+      {!position && !loading && !loadError && <p className="text-sm text-muted-foreground">Registre uma posição com os valores do extrato para começar o histórico.</p>}
+      {position && <>
+        <div className="flex flex-wrap items-end gap-2">
+          <Field className="w-full sm:w-64">
+            <FieldLabel htmlFor="position-reference">Data da posição</FieldLabel>
+            <NativeSelect id="position-reference" className="w-full" value={position.referenceOn} onChange={event => setReferenceOn(event.target.value)}>
+              {history.map(row => <option key={row.referenceOn} value={row.referenceOn}>
+                {formatDate(row.referenceOn)}{row.source === "opening" ? " · Abertura" : ""}
+              </option>)}
+            </NativeSelect>
+          </Field>
+          {position.id && <Button type="button" variant="outline" disabled={!csrf || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>Corrigir posição</Button>}
+        </div>
+        <dl className="grid gap-3 sm:grid-cols-2">
+          <div><dt className="text-sm text-muted-foreground">{position.source === "opening" ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
+          <div><dt className="text-sm text-muted-foreground">Patrimônio na data</dt><dd className="font-mono [overflow-wrap:anywhere]">{position.totalMinor === null ? "Posição incompleta" : money(position.totalMinor)}</dd></div>
+        </dl>
+        {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação inclui movimentações da categoria.</p>}
+        <ul className="divide-y divide-border border-t">
+          {categories.map(category => {
+            const share = position.sharesInTenthsOfPercent[category];
+            const change = position.changeByCategory[category];
+            return <li key={category} className="grid gap-1 py-3 text-sm sm:grid-cols-[1fr_1fr_1.3fr] sm:gap-3">
+              <span className="font-medium">{investmentCategoryLabels[category]}</span>
+              <span className="font-mono tabular-nums [overflow-wrap:anywhere]">
+                {money(position.byCategory[category])}
+                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)}</span>}
+              </span>
+              {previous && <span className="text-muted-foreground [overflow-wrap:anywhere]">
+                Anterior {money(previous.byCategory[category])}
+                {change !== undefined && <span className="block">Variação {BigInt(change) > 0n ? "+" : ""}{money(change)}</span>}
+              </span>}
+            </li>;
+          })}
+        </ul>
+      </>}
+    </CardContent>
+    {draft && <PositionDialog account={account} csrf={csrf} correction={draft.correction} returnFocus={trigger}
+      close={() => setDraft(null)} onSaved={date => {
+        setDraft(null);
+        setReferenceOn(date);
+        setStatus(`Posição de ${formatDate(date)} salva.`);
+        setRefresh(value => value + 1);
+      }} />}
+  </Card>;
+}
+
+function PositionDialog({ account, csrf, correction, returnFocus, close, onSaved }: {
+  account: { accountId: string; name: string; openingDate: string };
+  csrf: string;
+  correction?: InvestmentPosition;
+  returnFocus: React.RefObject<HTMLButtonElement | null>;
+  close: () => void;
+  onSaved: (date: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef<{ body: string; key: string } | null>(null);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    const form = new FormData(event.currentTarget);
+    const byCategory = Object.fromEntries(categories.flatMap(category => {
+      const input = String(form.get(category) ?? "").trim();
+      return input ? [[category, parseMajorToMinor(input)]] : [];
+    }));
+    const parsed = investmentPositionInputSchema.safeParse({
+      accountId: account.accountId,
+      referenceOn: correction?.referenceOn ?? form.get("referenceOn"),
+      cashMinor: parseMajorToMinor(String(form.get("cash") ?? "")),
+      byCategory,
+      ...(correction?.id ? { replacesId: correction.id } : {}),
+    });
+    if (!parsed.success) {
+      setError("Confira a data e os valores. Use até duas casas decimais, sem separador de milhar. Valores aplicados devem ser zero ou positivos.");
+      return;
+    }
+    const body = JSON.stringify(parsed.data);
+    if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
+    setBusy(true);
+    try {
+      const response = await fetch(path, { method: "POST", body, headers: {
+        "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": pending.current.key,
+      } });
+      const result = createdIdResponseSchemaEnvelope.parse(await response.json());
+      if (!result.ok) { setError(result.error.message); return; }
+      onSaved(parsed.data.referenceOn);
+    } catch {
+      setError("Não foi possível confirmar o registro. Tente novamente.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
+    <DialogContent className="sm:max-w-lg" finalFocus={returnFocus} showCloseButton={!busy}>
+      <DialogHeader>
+        <DialogTitle>{correction ? "Corrigir posição" : "Registrar posição"}</DialogTitle>
+        <DialogDescription>{account.name}. Use o extrato da data escolhida. Informe zero para saldo zerado e deixe em branco valores desconhecidos.</DialogDescription>
+      </DialogHeader>
+      <form className="grid gap-4" onSubmit={submit}>
+        <fieldset disabled={busy} className="grid min-w-0 grid-cols-2 gap-3">
+          <Field className="min-w-0"><FieldLabel htmlFor="position-date">Data de referência</FieldLabel>
+            <Input id="position-date" name="referenceOn" type="date" required min={account.openingDate} max={todayCivil()} defaultValue={correction?.referenceOn ?? todayCivil()} readOnly={Boolean(correction)} />
+          </Field>
+          <Field className="min-w-0"><FieldLabel htmlFor="position-cash">Caixa no extrato (R$)</FieldLabel>
+            <Input id="position-cash" name="cash" inputMode="decimal" required defaultValue={majorInputFromMinor(correction?.cashMinor ?? null)} />
+          </Field>
+          {categories.map(category => <Field key={category} className="min-w-0">
+            <FieldLabel htmlFor={`position-${category}`}>{investmentCategoryLabels[category]} (R$)</FieldLabel>
+            <Input id={`position-${category}`} name={category} inputMode="decimal" defaultValue={majorInputFromMinor(correction?.byCategory[category] ?? null)} />
+          </Field>)}
+        </fieldset>
+        {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={close} disabled={busy}>Cancelar</Button>
+          <Button type="submit" disabled={busy}>{busy ? "Salvando…" : "Salvar posição"}</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>;
+}

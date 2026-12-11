@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   integer,
   index,
   jsonb,
@@ -16,7 +17,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { Account, Category, ExpenseForecast, Statement, Transaction, TransactionRevision } from "@finance/domain";
+import type { Account, Category, ExpenseForecast, Statement, StoredInvestmentPosition, Transaction, TransactionRevision } from "@finance/domain";
 
 const id = () => uuid("id").defaultRandom().primaryKey();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -57,6 +58,33 @@ export const accounts = pgTable("accounts", {
   check("accounts_currency_iso", sql`${table.currency} ~ '^[A-Z]{3}$'`),
   check("accounts_currency_brl", sql`${table.currency} = 'BRL'`),
   unique("accounts_id_type_unique").on(table.id, table.type),
+]);
+
+export const investmentPositions = pgTable("investment_positions", {
+  id: id(),
+  accountId: uuid("account_id").notNull(),
+  accountType: text("account_type").notNull().default("investment"),
+  referenceOn: date("reference_on", { mode: "string" }).notNull(),
+  cashMinor: money("cash_minor").notNull(),
+  byCategory: jsonb("by_category").$type<StoredInvestmentPosition["byCategory"]>().notNull(),
+  source: text("source").$type<StoredInvestmentPosition["source"]>().notNull(),
+  recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  replacesId: uuid("replaces_id"),
+}, table => [
+  foreignKey({ name: "investment_positions_account_fk", columns: [table.accountId, table.accountType], foreignColumns: [accounts.id, accounts.type] }),
+  unique("investment_positions_id_account_date_unique").on(table.id, table.accountId, table.referenceOn),
+  foreignKey({ name: "investment_positions_replacement_fk", columns: [table.replacesId, table.accountId, table.referenceOn], foreignColumns: [table.id, table.accountId, table.referenceOn] }),
+  unique("investment_positions_replacement_unique").on(table.replacesId),
+  uniqueIndex("investment_positions_root_unique").on(table.accountId, table.referenceOn).where(sql`${table.replacesId} IS NULL`),
+  index("investment_positions_account_date_idx").on(table.accountId, table.referenceOn),
+  check("investment_positions_account_type_check", sql`${table.accountType} = 'investment'`),
+  check("investment_positions_source_check", sql`${table.source} IN ('manual', 'hermes')`),
+  check("investment_positions_no_self_replacement", sql`${table.replacesId} IS DISTINCT FROM ${table.id}`),
+  check("investment_positions_categories_valid", sql`
+    jsonb_typeof(${table.byCategory}) = 'object'
+    and ${table.byCategory} - array['fixed_income', 'stocks', 'real_estate_funds', 'crypto'] = '{}'::jsonb
+    and not jsonb_path_exists(${table.byCategory}, 'strict $.* ? (@.type() != "string" || !(@ like_regex "^(0|[1-9][0-9]{0,18})$") || (@ like_regex "^[0-9]{19}$" && @ > "9223372036854775807"))')
+  `),
 ]);
 
 export const creditCardSettings = pgTable("credit_card_settings", {

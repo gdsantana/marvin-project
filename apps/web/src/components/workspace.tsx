@@ -33,7 +33,7 @@ const titles: Record<Section, { title: string; intro: string }> = {
   settings: { title: "Configurações", intro: "Gerencie instituições, contas, cartões e categorias da plataforma." },
   overview: { title: "Visão geral", intro: "" },
   accounts: { title: "Contas", intro: "Instituições e contas que fazem parte da sua vida financeira." },
-  investments: { title: "Investimentos", intro: "Acompanhe o caixa, os aportes e as posições de abertura." },
+  investments: { title: "Investimentos", intro: "Acompanhe a carteira, o caixa e os aportes." },
   cards: { title: "Cartões", intro: "Acompanhe os saldos e limites disponíveis dos seus cartões." },
   entries: { title: "Transações", intro: "" },
   statements: { title: "Faturas", intro: "" },
@@ -474,7 +474,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         {(section === "overview" || section === "reports" || section === "investments") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
         {(section === "overview" || section === "reports" || section === "investments") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
         {section === "investments" && authenticated && (!reportError || currentReport) && <InvestmentOverview
-          investment={currentReport?.investments} to={currentReport?.to ?? reportPeriod(range).to}
+          investment={currentReport?.investments} csrf={csrf} reloadToken={reloadToken} to={currentReport?.to ?? reportPeriod(range).to}
           loading={!currentReport} createDisabled={!hasData || dataLoading || Boolean(dataError)}
           onCreate={() => { setMessage(""); setForm("account"); }}
           onTransfer={() => { setMessage(""); setForm("transfer"); }}

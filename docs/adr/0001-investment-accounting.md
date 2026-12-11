@@ -82,6 +82,17 @@ O MCP consulta as contas antes de registrar o aporte, confirma a origem ou o
 destino quando houver dúvidas e usa a mesma chave de idempotência ao repetir
 uma requisição.
 
+### Posições manuais ao longo do tempo
+
+A migration 0011 acrescenta registros por corretora e data, com o caixa
+informado no extrato e os valores aplicados por categoria. Abertura pode
+servir de primeira referência. Web e MCP usam a mesma API. As correções
+acrescentam uma versão e preservam o registro anterior. O domínio calcula
+variação para categorias conhecidas nas duas datas e patrimônio quando
+todas as classes foram preenchidas. Esses valores independem do livro de
+movimentações. Rentabilidade por classe depende de fluxos por categoria,
+como compras e vendas, que ainda pertencem à evolução de operações.
+
 ### Evolução para ativos
 
 O catálogo local poderá guardar nome, identificador e classe do ativo.

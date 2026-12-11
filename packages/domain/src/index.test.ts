@@ -5,13 +5,14 @@ import {
   addMonths, DomainError, FinanceService, splitInstallments,
   type Account, type Allocation, type Entry, type FinanceRepository, type Statement,
   type StatementItem, type StatementPayment, type Transaction, type TransactionContext,
-  type ExpenseForecast, type TransactionRevision, type CardSettings,
+  type ExpenseForecast, type StoredInvestmentPosition, type TransactionRevision, type CardSettings,
 } from "./index.js";
 
 class MemoryRepository implements FinanceRepository {
   institutions = new Map<string, { id: string; name: string; isArchived: boolean }>();
   accounts = new Map<string, Account>(); categories = new Map<string, { id: string; type: "income" | "expense"; isArchived: boolean; name: string; parentId: string | null }>();
   transactions = new Map<string, Transaction>(); entries: Entry[] = []; allocations: Allocation[] = [];
+  positions: StoredInvestmentPosition[] = [];
   forecasts = new Map<string, ExpenseForecast>(); revisions: TransactionRevision[] = [];
   settings = new Map<string, CardSettings & { accountId: string }>();
   statements = new Map<string, Statement>(); items: StatementItem[] = []; plans = new Map<string, { id: string; purchaseTransactionId: string; totalAmountMinor: bigint; installmentCount: number }>(); payments: StatementPayment[] = [];
@@ -21,8 +22,12 @@ class MemoryRepository implements FinanceRepository {
 
   async transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
     this.transactionCount++;
-    const snapshot = { institutions: new Map(this.institutions), accounts: new Map(this.accounts), categories: new Map(this.categories), transactions: new Map(this.transactions), entries: [...this.entries], allocations: [...this.allocations], forecasts: new Map(this.forecasts), revisions: [...this.revisions], settings: new Map(this.settings), statements: new Map(this.statements), items: [...this.items], plans: new Map(this.plans), payments: [...this.payments], idempotency: new Map([...this.idempotency].map(([key, value]) => [key, { ...value }])) };
+    const snapshot = { positions: [...this.positions], institutions: new Map(this.institutions), accounts: new Map(this.accounts), categories: new Map(this.categories), transactions: new Map(this.transactions), entries: [...this.entries], allocations: [...this.allocations], forecasts: new Map(this.forecasts), revisions: [...this.revisions], settings: new Map(this.settings), statements: new Map(this.statements), items: [...this.items], plans: new Map(this.plans), payments: [...this.payments], idempotency: new Map([...this.idempotency].map(([key, value]) => [key, { ...value }])) };
     const tx: TransactionContext = {
+      investmentPositions: {
+        list: async accountId => this.positions.filter(row => row.accountId === accountId && !this.positions.some(other => other.replacesId === row.id)),
+        insert: async position => { this.positions.push(position); },
+      },
       institutions: { get: async id => this.institutions.get(id) ?? null, save: async value => { this.institutions.set(value.id, value); }, list: async () => [...this.institutions.values()] },
       accounts: {
         correctOpeningBalance: async (id, openingBalanceMinor) => { const account = this.accounts.get(id)!; this.accounts.set(id, { ...account, openingBalanceMinor }); },
@@ -87,6 +92,7 @@ class MemoryRepository implements FinanceRepository {
       reporting: { load: async () => { this.reportingLoadCount++; return { transactions: [...this.transactions.values()], entries: [...this.entries], allocations: [...this.allocations], revisions: [...this.revisions], accounts: [...this.accounts.values()], categories: [...this.categories.values()] }; } },
     };
     try { return await work(tx); } catch (error) {
+      this.positions = snapshot.positions;
       this.institutions = snapshot.institutions; this.accounts = snapshot.accounts; this.categories = snapshot.categories; this.transactions = snapshot.transactions; this.entries = snapshot.entries; this.allocations = snapshot.allocations; this.forecasts = snapshot.forecasts; this.revisions = snapshot.revisions; this.settings = snapshot.settings; this.statements = snapshot.statements; this.items = snapshot.items; this.plans = snapshot.plans; this.payments = snapshot.payments; this.idempotency = snapshot.idempotency;
       throw error;
     }
@@ -650,4 +656,40 @@ test("caixa, abertura, aportes e devoluções de corretoras reconciliam sem afet
   assert.equal(corrected.investments?.consolidated.contributionMinor, "2800");
   assert.equal(corrected.investments?.consolidated.cashMinor, "2700");
   assert.deepEqual(corrected.balancesByCurrency, { BRL: "10500" });
+});
+
+test("posições comparam valores conhecidos, preservam revisões e não movimentam caixa", async () => {
+  const repository = new MemoryRepository();
+  const service = new FinanceService(repository);
+  const institutionId = await service.createInstitution({ name: "Corretora" }, "position-institution");
+  const account = { institutionId, name: "Investimentos", currency: "BRL", openingDate: "2026-01-01", openingBalanceMinor: 800n };
+  const bankId = await service.createAccount({ ...account, type: "checking" }, "position-bank");
+  const accountId = await service.createAccount({ ...account, type: "investment", openingInvestments: { stocks: "3000" } }, "position-account");
+  const input = { accountId, referenceOn: "2026-02-01", cashMinor: "200", byCategory: { stocks: "0", crypto: "800" } };
+  const positionId = await service.recordInvestmentPosition(input, "position-one", "manual");
+  assert.equal(await service.recordInvestmentPosition(input, "position-one", "manual"), positionId);
+  await assert.rejects(service.recordInvestmentPosition({ ...input, cashMinor: "3" }, "position-one", "manual"), { code: "IDEMPOTENCY_CONFLICT" });
+  await assert.rejects(service.recordInvestmentPosition(input, "position-duplicate", "manual"), { code: "CONFLICT" });
+  await assert.rejects(service.recordInvestmentPosition({ ...input, accountId: bankId }, "position-bank-reject", "manual"), { code: "INVALID_ACCOUNT_TYPE" });
+  await assert.rejects(service.recordInvestmentPosition({ ...input, referenceOn: "2025-12-31" }, "position-before", "manual"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(service.recordInvestmentPosition({ ...input, referenceOn: "9999-12-31" }, "position-future", "manual"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(service.recordInvestmentPosition({ ...input, byCategory: { stocks: "-1" } }, "position-negative", "manual"), { code: "VALIDATION_ERROR" });
+
+  const [partial, opening] = await service.investmentPositionHistory(accountId);
+  assert.equal(opening.source, "opening");
+  assert.equal(partial.previousOn, opening.referenceOn);
+  assert.equal(partial.totalMinor, null);
+  assert.deepEqual(partial.changeByCategory, { stocks: "-3000" });
+  assert.deepEqual(partial.sharesInTenthsOfPercent, {});
+
+  const correction = { ...input, replacesId: positionId, byCategory: { stocks: "200", crypto: "800", fixed_income: "0", real_estate_funds: "0" } };
+  await service.recordInvestmentPosition(correction, "position-correction", "hermes");
+  await assert.rejects(service.recordInvestmentPosition(correction, "position-stale", "manual"), { code: "CONFLICT" });
+  const [complete] = await service.investmentPositionHistory(accountId);
+  assert.equal(complete.source, "hermes");
+  assert.equal(complete.totalMinor, "1200");
+  assert.deepEqual(complete.sharesInTenthsOfPercent, { stocks: 200, crypto: 800, fixed_income: 0, real_estate_funds: 0 });
+  assert.equal(repository.positions.length, 2);
+  assert.equal((await service.listAccounts()).find(item => item.id === accountId)?.balanceMinor, 800n);
+  assert.equal(repository.transactions.size, 0);
 });

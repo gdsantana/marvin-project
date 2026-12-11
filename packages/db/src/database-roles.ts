@@ -8,6 +8,7 @@ const managedRoleComment = "marvin-project: database role separation v1";
 
 // Deliberately deny new tables until their runtime access is reviewed here.
 const runtimeTables = {
+  investment_positions: "SELECT, INSERT",
   institutions: "SELECT, INSERT", accounts: "SELECT, INSERT", categories: "SELECT, INSERT",
   transactions: "SELECT, INSERT", account_entries: "SELECT, INSERT", category_allocations: "SELECT, INSERT",
   installment_plans: "SELECT, INSERT", card_statement_items: "SELECT, INSERT", statement_payments: "SELECT, INSERT",
