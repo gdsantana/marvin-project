@@ -87,3 +87,27 @@ Consultar contas novamente após conflito. Não excluir/recriar a conta.
 ### Investimentos
 
 Use `get_accounts` para resolver as contas antes de chamar `create_transfer`. Para aporte ou devolução de caixa, confirme origem, destino e valor quando houver dúvida. Preserve a chave de idempotência em repetições do mesmo pedido. `get_monthly_summary` retorna caixa, aportes, devoluções e valores de abertura por conta e no consolidado. O MCP delega a classificação à API.
+
+## Posições de investimento
+
+- `get_investment_positions` recebe `accountId` e retorna as posições por data, o caixa informado no extrato e a comparação com a referência anterior.
+- `record_investment_position` grava a conta, a data (`referenceOn`), o caixa informado no extrato (`cashMinor`) e o mapa `byCategory`. Envie valores em centavos como texto. As chaves são `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. Omita valores desconhecidos e use `"0"` para saldos confirmados em zero. Confirme conta, data e valores antes da escrita. Reuse `idempotencyKey` se repetir o mesmo pedido. Para corrigir, confirme a substituição e envie o ID vigente em `replacesId` junto aos valores da nova versão.
+
+## Lembrete mensal de investimentos no Hermes
+
+Cadastre o lembrete no Hermes com o gateway e o MCP do Marvin configurados. No chat privado em que deseja recebê-lo, peça ao Hermes para criar um cron com a instrução abaixo. A sugestão roda às 9h do dia 1 para pedir a posição no último dia do mês anterior. Confira o fuso do agendador e a próxima execução na listagem do Hermes. [Guia de agendamento do Hermes](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/guides/automate-with-cron.md)
+
+```text
+Crie um lembrete recorrente no cron do Hermes com a expressão 0 9 1 * *.
+Entregue o lembrete neste chat privado. Em cada execução:
+- Consulte get_accounts e considere as contas de investimento ativas.
+- Peça, para cada corretora, a posição do último dia do mês anterior:
+  caixa disponível no extrato, renda fixa, ações, FIIs e cripto, em reais.
+- Oriente a informar zero quando o saldo estiver zerado e deixar
+  valores desconhecidos em branco.
+- Apenas envie o lembrete. Na conversa que receber a resposta, confirme
+  corretora, data e valores com o usuário antes de gravar via
+  record_investment_position. Consulte o histórico em caso de duplicata.
+```
+
+Confira a entrega no chat antes de depender do lembrete. O registro acontece na conversa que recebe os valores confirmados.

@@ -1,6 +1,6 @@
-import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, financialCycleAt, openingInvestmentsSchema } from "@finance/contracts";
+import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, financialCycleAt, investmentCategorySchema, investmentPositionInputSchema, openingInvestmentsSchema } from "@finance/contracts";
 import type {
-  AccountType, InvestmentFlow, InvestmentSummary, CreateAccountInput,
+  AccountType, InvestmentFlow, InvestmentPosition, InvestmentPositionInput, InvestmentSummary, CreateAccountInput,
   CreateStatementAdjustmentInput, CreateCashbackInput, CreateCreditPurchaseInput, CreateExpenseInput, CreateIncomeInput, CreateRefundInput,
   AllocateOpeningDebtInput, CreateStatementInput, CreateTransferInput, DomainErrorCode, PayStatementInput,
   PreviewTransactionInput, PreviewTransactionOutput, CreateExpenseForecastInput, CategoryReport, SpendingReport,
@@ -27,9 +27,19 @@ export type StatementPayment = { id: UUID; statementId: UUID; transferTransactio
 export type Persisted<T> = { value: T; replayed: boolean };
 export type Idempotency = { key: string; payload: unknown };
 
+export type StoredInvestmentPosition = InvestmentPositionInput & {
+  id: UUID;
+  source: "manual" | "hermes";
+  recordedAt: string;
+};
+
 export type ReportingData = { transactions: Transaction[]; entries: Entry[]; allocations: Allocation[]; revisions: TransactionRevision[]; accounts: Account[]; categories: Category[] };
 
 export interface TransactionContext {
+  readonly investmentPositions: {
+    list(accountId: UUID): Promise<StoredInvestmentPosition[]>;
+    insert(position: StoredInvestmentPosition): Promise<void>;
+  };
   readonly reporting: { load(): Promise<ReportingData> };
   readonly institutions: { get(id: UUID): Promise<Institution | null>; save(value: Institution): Promise<void>; list(): Promise<Institution[]> };
   readonly accounts: { correctOpeningBalance(id: UUID, amount: Minor): Promise<void>; get(id: UUID): Promise<Account | null>; save(value: Account): Promise<void>; balance(id: UUID, through?: string): Promise<Minor>; list(): Promise<Account[]> };
@@ -122,6 +132,57 @@ export class FinanceService {
       const result = await work(tx);
       await tx.idempotency.complete(key, result);
       return { value: result, replayed: false };
+    });
+  }
+
+  async recordInvestmentPosition(input: InvestmentPositionInput, key: string, source: StoredInvestmentPosition["source"]): Promise<UUID> {
+    const parsed = investmentPositionInputSchema.safeParse(input);
+    if (!parsed.success) return fail("VALIDATION_ERROR", "Confira os valores e a data da posição.");
+    return (await this.idempotent("recordInvestmentPosition", key, { input: parsed.data, source }, async tx => {
+      const account = await this.requireAccount(tx, input.accountId);
+      if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
+      if (input.referenceOn < account.openingDate) fail("VALIDATION_ERROR", "A data da posição deve ser igual ou posterior à abertura da conta.");
+      const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
+      if (input.referenceOn > today) fail("VALIDATION_ERROR", "Use uma data de referência até hoje.");
+      const current = (await tx.investmentPositions.list(account.id)).find(row => row.referenceOn === input.referenceOn);
+      if (current?.id !== input.replacesId) fail("CONFLICT", "Já existe uma posição nessa data ou a posição foi alterada. Consulte o histórico antes de corrigir.");
+      const positionId = id();
+      await tx.investmentPositions.insert({ ...parsed.data, id: positionId, source, recordedAt: new Date().toISOString() });
+      return positionId;
+    })).value;
+  }
+
+  async investmentPositionHistory(accountId: UUID): Promise<InvestmentPosition[]> {
+    return this.repository.transaction(async tx => {
+      const account = await tx.accounts.get(accountId);
+      if (!account) return fail("NOT_FOUND", "Conta não encontrada.");
+      if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
+      const stored = await tx.investmentPositions.list(accountId);
+      const rows: Array<Omit<InvestmentPosition, "totalMinor" | "sharesInTenthsOfPercent" | "previousOn" | "changeByCategory">> = [...stored];
+      if (account.openingInvestments && !stored.some(row => row.referenceOn === account.openingDate)) {
+        rows.push({
+          id: null, accountId, referenceOn: account.openingDate, source: "opening", recordedAt: null,
+          cashMinor: account.openingBalanceMinor.toString(), byCategory: account.openingInvestments,
+        });
+      }
+      rows.sort((a, b) => a.referenceOn.localeCompare(b.referenceOn));
+      return rows.map((row, index) => {
+        const previous = rows[index - 1];
+        const complete = investmentCategorySchema.options.every(category => row.byCategory[category] !== undefined);
+        const invested = Object.values(row.byCategory).reduce((sum, value) => sum + BigInt(value), 0n);
+        const sharesInTenthsOfPercent: InvestmentPosition["sharesInTenthsOfPercent"] = {};
+        const changeByCategory: InvestmentPosition["changeByCategory"] = {};
+        for (const category of investmentCategorySchema.options) {
+          const value = row.byCategory[category];
+          if (value === undefined) continue;
+          const amount = BigInt(value);
+          if (complete && invested > 0n) sharesInTenthsOfPercent[category] = Number((amount * 1000n + invested / 2n) / invested);
+          const earlier = previous?.byCategory[category];
+          if (earlier !== undefined) changeByCategory[category] = (amount - BigInt(earlier)).toString();
+        }
+        return { ...row, totalMinor: complete ? (invested + BigInt(row.cashMinor)).toString() : null,
+          sharesInTenthsOfPercent, previousOn: previous?.referenceOn ?? null, changeByCategory };
+      }).reverse();
     });
   }
 

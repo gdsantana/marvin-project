@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lte, notExists, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { DomainError, type ExpenseForecast, type FinanceRepository, type TransactionContext, type TransactionRevision } from "@finance/domain";
 import type { Database } from "./client.js";
 import {
@@ -14,6 +15,7 @@ import {
   idempotencyClaims,
   installmentPlans,
   institutions,
+  investmentPositions,
   statementPayments,
   transactions,
   transactionRevisions,
@@ -68,6 +70,25 @@ export function createFinanceRepository(db: Database, maxRetries = 3): FinanceRe
 function createContext(db: Database): TransactionContext {
   let activePayloadHash: string | undefined;
   return {
+    investmentPositions: {
+      async list(accountId) {
+        const replacement = alias(investmentPositions, "replacement");
+        const rows = await db.select().from(investmentPositions).where(and(
+          eq(investmentPositions.accountId, accountId),
+          notExists(db.select({ id: replacement.id }).from(replacement).where(eq(replacement.replacesId, investmentPositions.id))),
+        ));
+        return rows.map(({ accountType: _accountType, cashMinor, recordedAt, replacesId, ...row }) => ({
+          ...row, cashMinor: cashMinor.toString(), recordedAt: recordedAt.toISOString(),
+          ...(replacesId ? { replacesId } : {}),
+        }));
+      },
+      async insert(position) {
+        const [row] = await db.insert(investmentPositions).values({
+          ...position, cashMinor: BigInt(position.cashMinor), recordedAt: new Date(position.recordedAt),
+        }).onConflictDoNothing().returning({ id: investmentPositions.id });
+        if (!row) throw new DomainError("CONFLICT", "A posição nessa data foi alterada. Consulte o histórico e tente novamente.");
+      },
+    },
     institutions: {
       async get(id) {
         const [row] = await db.select({ id: institutions.id, name: institutions.name, isArchived: institutions.isArchived }).from(institutions).where(eq(institutions.id, id)).limit(1);

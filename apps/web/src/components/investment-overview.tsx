@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart } from "./finance-charts";
 import { formatCurrencyMinor, formatDate } from "./finance-format";
+import { InvestmentPositions } from "./investment-positions";
 import { investmentCategoryLabels } from "./investment-categories";
 
 const colors = ["var(--chart-income)", "var(--chart-2)", "var(--chart-3)", "#b9a5f6"];
@@ -66,7 +67,7 @@ export function InvestmentAllocationCard({ opening, linked = false, openingDate 
 export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: InvestmentScope; bankCashMinor?: string; to: string }) {
   const metrics = [
     ...(bankCashMinor === undefined ? [] : [{ label: "Saldo bancário", amount: bankCashMinor }]),
-    { label: "Caixa na corretora", amount: scope.cashMinor },
+    { label: "Caixa pelos lançamentos", amount: scope.cashMinor },
     { label: "Aportes no período", amount: scope.contributionMinor, count: scope.contributionCount },
     { label: "Devoluções de caixa", amount: scope.cashReturnMinor, count: scope.cashReturnCount },
   ];
@@ -86,13 +87,15 @@ export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: Inv
   </Card>;
 }
 
-export function InvestmentOverview({ investment, to, loading, createDisabled, onCreate, onTransfer }: {
-  investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; onCreate: () => void; onTransfer: () => void;
+export function InvestmentOverview({ investment, to, loading, createDisabled, onCreate, onTransfer, csrf, reloadToken }: {
+  investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; onCreate: () => void; onTransfer: () => void; csrf: string; reloadToken: number;
 }) {
   const [accountId, setAccountId] = useState("");
   if (loading && !investment) return <Skeleton className="h-40 w-full" aria-label="Carregando investimentos" />;
   const selected = investment?.accounts.find(account => account.accountId === accountId);
   const scope = selected ?? investment?.consolidated;
+
+  const historyAccount = selected ?? (investment?.accounts.length === 1 ? investment.accounts[0] : undefined);
 
   return <div className="grid gap-4 pb-6">
     <div className="flex flex-wrap items-end gap-2">
@@ -106,6 +109,9 @@ export function InvestmentOverview({ investment, to, loading, createDisabled, on
       <Button type="button" disabled={createDisabled} onClick={onCreate}>Cadastrar conta</Button>
       {investment && <Button type="button" variant="outline" disabled={createDisabled} onClick={onTransfer}>Transferir entre contas</Button>}
     </div>
+    {historyAccount
+      ? <InvestmentPositions key={historyAccount.accountId} account={historyAccount} csrf={csrf} reloadToken={reloadToken} />
+      : investment && <p className="text-sm text-muted-foreground">Selecione uma corretora para registrar ou consultar posições da carteira.</p>}
     {scope && <InvestmentCashSummary scope={scope} bankCashMinor={selected ? undefined : investment?.bankCashMinor} to={to} />}
     <InvestmentAllocationCard key={selected?.accountId ?? "all"} opening={scope?.openingByCategory} openingDate={selected?.openingDate} />
   </div>;

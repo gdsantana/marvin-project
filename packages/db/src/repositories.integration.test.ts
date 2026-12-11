@@ -270,6 +270,24 @@ test("PostgreSQL constraints and domain ports persist financial operations, fore
     assert.equal(investment?.consolidated.contributionCount, 1);
     assert.equal(investment?.consolidated.contributionMinor, "575");
     assert.deepEqual(investment?.consolidated.openingByCategory, investmentAccount.openingInvestments);
+    const portfolioId = await service.createAccount({ ...investmentAccount, openingDate: "2026-01-01" }, "portfolio-account");
+    const position = { accountId: portfolioId, referenceOn: "2026-01-31", cashMinor: "5", byCategory: { stocks: "0" } };
+    const inserts = await Promise.allSettled(["position-a", "position-b"].map(key => service.recordInvestmentPosition(position, key, "manual")));
+    assert.equal(inserts.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(inserts.find(result => result.status === "rejected")?.reason.code, "CONFLICT");
+    const [original, opening] = await service.investmentPositionHistory(portfolioId);
+    assert.equal(original.byCategory.stocks, "0");
+    assert.equal(opening.source, "opening");
+    const replacement = { ...position, replacesId: original.id!, byCategory: { stocks: "500" } };
+    const positionCorrections = await Promise.allSettled(["correction-a", "correction-b"].map(key => service.recordInvestmentPosition(replacement, key, "hermes")));
+    assert.equal(positionCorrections.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(positionCorrections.find(result => result.status === "rejected")?.reason.code, "CONFLICT");
+    const [latest] = await service.investmentPositionHistory(portfolioId);
+    assert.equal(latest.replacesId, original.id);
+    assert.equal(latest.changeByCategory.stocks, "-734");
+    assert.equal((await pool.query("SELECT id FROM investment_positions WHERE account_id = $1", [portfolioId])).rowCount, 2);
+    await assert.rejects(pool.query("INSERT INTO investment_positions (account_id, reference_on, cash_minor, by_category, source) VALUES ($1, '2026-02-28', 0, '{}'::jsonb, 'manual')", [cashAccount]), { code: "23503" });
+    await assert.rejects(pool.query("INSERT INTO investment_positions (account_id, reference_on, cash_minor, by_category, source) VALUES ($1, '2026-02-28', 0, $2::jsonb, 'manual')", [portfolioId, JSON.stringify({ stocks: "-1" })]), { code: "23514" });
 
   } finally {
     await pool.end();

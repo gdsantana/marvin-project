@@ -158,7 +158,7 @@ A modelagem detalhada e os casos de aceite permanecem em [docs/data-model.md](do
 
 ## 10. Investimentos
 
-A Web e o MCP usam os contratos de contas, transferências e resumo mensal da API. O domínio deriva o caixa e classifica aportes e devoluções pela direção das entradas. A migration 0009 adiciona a conta de investimento e os valores de abertura por classe. Home, Investimentos e Relatórios usam os dados persistidos. Os fluxos por ativo e as políticas de custo e avaliação estão descritos como evolução no [modelo de dados, §17](docs/data-model.md#17-investimentos) e no [ADR 0001](docs/adr/0001-investment-accounting.md).
+A Web e o MCP usam os contratos de contas, transferências e resumo mensal da API. O domínio deriva o caixa e classifica aportes e devoluções pela direção das entradas. A migration 0009 adiciona a conta de investimento e os valores de abertura por classe. Home, Investimentos e Relatórios usam os dados persistidos. A migration 0011 adiciona posições manuais por conta e data. A Web e o MCP compartilham o histórico e a gravação idempotente pela API. O domínio compara referências consecutivas e mantém o caixa declarado no extrato independente do caixa calculado pelos lançamentos. Os fluxos por ativo e as políticas de custo e avaliação estão descritos como evolução no [modelo de dados, §17](docs/data-model.md#17-investimentos) e no [ADR 0001](docs/adr/0001-investment-accounting.md).
 
 ## Ajuste manual de fatura
 

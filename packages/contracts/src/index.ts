@@ -32,6 +32,29 @@ export const investmentCategorySchema = z.enum(["fixed_income", "stocks", "real_
 export const openingInvestmentsSchema = z.partialRecord(investmentCategorySchema, positiveMinorAmountSchema).refine(
   values => Object.keys(values).length > 0, "Informe ao menos um valor aplicado.",
 );
+const investmentPositionAmountsSchema = z.partialRecord(investmentCategorySchema,
+  z.union([z.literal("0"), positiveMinorAmountSchema]));
+export const investmentPositionInputSchema = z.object({
+  accountId: idSchema,
+  referenceOn: dateSchema,
+  cashMinor: minorAmountSchema,
+  byCategory: investmentPositionAmountsSchema,
+  replacesId: idSchema.optional(),
+}).strict();
+export const investmentPositionQuerySchema = z.object({ accountId: idSchema });
+export const investmentPositionSchema = investmentPositionInputSchema.extend({
+  id: idSchema.nullable(),
+  source: z.enum(["opening", "manual", "hermes"]),
+  recordedAt: z.iso.datetime().nullable(),
+  totalMinor: derivedMinorAmountSchema.nullable(),
+  sharesInTenthsOfPercent: z.partialRecord(investmentCategorySchema, z.number().int().min(0).max(1000)),
+  previousOn: dateSchema.nullable(),
+  changeByCategory: z.partialRecord(investmentCategorySchema, derivedMinorAmountSchema),
+});
+export const investmentPositionHistorySchema = z.array(investmentPositionSchema);
+export type InvestmentPositionInput = z.infer<typeof investmentPositionInputSchema>;
+export type InvestmentPosition = z.infer<typeof investmentPositionSchema>;
+
 export const investmentFlowSchema = z.enum(["contribution", "cash_return"]);
 export type InvestmentFlow = z.infer<typeof investmentFlowSchema>;
 export const categoryTypeSchema = z.enum(["income", "expense"]);
@@ -213,6 +236,7 @@ export const persistedResultSchema = <T extends z.ZodType>(value: T) => z.object
 export const successResponseSchema = <T extends z.ZodType>(data: T) => z.object({ ok: z.literal(true), data });
 export const errorResponseSchema = z.object({ ok: z.literal(false), error: z.object({ code: z.string(), message: z.string(), details: z.record(z.string(), z.unknown()).optional() }) });
 export const responseSchema = <T extends z.ZodType>(data: T) => z.discriminatedUnion("ok", [successResponseSchema(data), errorResponseSchema]);
+export const investmentPositionHistoryResponseSchema = responseSchema(investmentPositionHistorySchema);
 export const createdIdResponseSchemaEnvelope = responseSchema(createdIdResponseSchema);
 export const institutionsResponseSchema = responseSchema(z.array(institutionSchema));
 export const accountsResponseSchema = responseSchema(z.array(accountWithBalanceSchema));
