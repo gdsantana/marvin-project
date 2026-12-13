@@ -23,6 +23,8 @@ Um cron Hermes dispara a conferência às **04:00 em America/Sao_Paulo**. O pré
 
 A credencial da aplicação fica cifrada no PostgreSQL com chave do runtime Web fora do banco. Somente a Web cadastra, rotaciona e usa a credencial. O plano pessoal usa `itemId` explícito de cada conexão do conector MeuPluggy. Deploy privado e polling diário seguem a topologia atual.
 
+O adaptador Web também aceita itens marcados como Sandbox somente em desenvolvimento com ativação explícita. Esses itens usam o fluxo de leitura e conferência existente. Consulte a [configuração local](../deployment.md#pluggy-bank-sandbox-em-desenvolvimento).
+
 ## Consequências e revisão
 
 O ledger continua sendo a fonte contábil da visão Marvin. Se o Hermes ficar offline, o disparo manual ou a próxima rodada retoma do checkpoint. A visão externa depende da disponibilidade, cobertura e semântica da origem. A ficha de decisão dá autoria e idempotência ao commit. O cache efêmero começa sujeito à validação de cobertura, latência e taxa de requisições. Rever a política de leitura se o piloto com extratos revelar lacunas materiais no mês completo ou se a carga/latência tornarem a recarga sem cópia persistente inviável. Reavaliar webhooks se o polling de entradas novas e a releitura de IDs conhecidos forem insuficientes para lidar com mudanças históricas.

@@ -388,9 +388,13 @@ Rotas Web autenticadas em `/api/integrations/pluggy`. Escritas validam sessão, 
 | Método e caminho relativo | Operação |
 | --- | --- |
 | `GET /settings` e `PATCH /settings` | Consultar a configuração, cadastrar ou substituir a credencial, selecionar a data inicial e ativar ou pausar a conferência. A leitura retorna o Client ID e se há uma chave cadastrada. |
-| `GET /connections`, `POST /connections`, `PATCH /connections` | Consultar estado da autorização e contas, cadastrar o item do Meu Pluggy e associar ou desassociar contas. |
-| `GET /dashboard?from=…&to=…` | Consultar o extrato da fonte Pluggy, com cobertura e data da fonte. O servidor usa cache efêmero. |
+| `GET /connections`, `POST /connections`, `PATCH /connections` | Consultar estado da autorização e contas, cadastrar o item do Meu Pluggy e salvar vínculos em uma transação. |
+| `GET /dashboard?from=…&to=…` | Consultar o extrato da fonte Pluggy, com cobertura, data da fonte e resumo identificado. O servidor usa cache efêmero. |
 | `POST /sync` | Disparar a conferência manual, com `requestId` UUID. |
 | `GET /review`, `POST /review/preview`, `POST /review` | Consultar pendências, criar preview e confirmar o preview por ID. A confirmação requer `Idempotency-Key`. |
+
+O `PATCH /connections` aceita uma lista de alterações com `connectionId`, `externalAccountId` e `accountId`, ou um único objeto com os mesmos campos. Use `accountId: null` para desassociar. Se houver conflito de vínculo, nenhuma alteração do lote é aplicada.
+
+O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
 
 As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.

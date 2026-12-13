@@ -489,6 +489,12 @@ A interface usa `GET /api/events` para receber avisos SSE. O proxy privado deve 
 
 A integração é opcional. Faça o consentimento no Meu Pluggy e autorize o conector MeuPluggy para cada banco no Dashboard Pluggy. Cadastre no Marvin o Client ID, o Client Secret e os IDs de conexão da aplicação. Para a conferência, associe cada conta bancária ou cartão à conta correspondente no Marvin e selecione a data inicial. Na Visão geral, escolha **Marvin** ou **Pluggy** para comparar o mesmo período.
 
+### Pluggy Bank Sandbox em desenvolvimento
+
+Use um PostgreSQL de desenvolvimento e inicie a Web na raiz do repositório com `PLUGGY_ALLOW_SANDBOX=true pnpm dev:web`. Para manter a opção entre reinícios locais, defina `PLUGGY_ALLOW_SANDBOX=true` em `apps/web/.env.development.local`. A Web só aceita itens marcados como Sandbox pela Pluggy com essa opção ativa e `NODE_ENV=development`.
+
+Na mesma aplicação do Dashboard Pluggy, abra **Demo → Conectar conta**, escolha **Sandbox** e use `user-ok` e `password-ok`. Copie o Item ID do **Pluggy Bank** em **Itens Conectados**. Com a chave de cifragem local configurada, salve as credenciais da aplicação em **Configurações → Pluggy** e adicione o item. No **Início**, selecione **Pluggy** e compare os dados com a conexão fictícia. Use contas locais de teste caso queira validar a conciliação. [Guia do Sandbox](https://docs.pluggy.ai/en/docs/guides/sandbox)
+
 | Variável opcional | Destino | Finalidade |
 | --- | --- | --- |
 | `PLUGGY_ENCRYPTION_KEY` | Web | Chave de 32 bytes em base64url sem padding, para cifrar o Client Secret no banco. |

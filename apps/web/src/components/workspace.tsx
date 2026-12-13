@@ -519,7 +519,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           settings={pluggy.settings} connections={pluggy.connections} accounts={references.accounts}
           loading={pluggy.settingsLoading} error={pluggy.settingsError} onRetry={pluggy.refreshSettings}
           onSaveSettings={pluggy.saveSettings} onAddConnection={pluggy.addConnection}
-          onLinkAccount={pluggy.linkAccount} onRun={pluggy.run}
+          onSaveLinks={pluggy.saveLinks} onRun={pluggy.run}
         />}
         {section === "settings" && authenticated && pluggy.settings?.reconciliationEnabled && <PluggyReview
           csrf={csrf} authenticated={authenticated} accounts={references.accounts} categories={references.categories}

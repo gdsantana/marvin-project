@@ -62,3 +62,32 @@ test("Pluggy dashboard reports failed account coverage and preserves selected pe
   assert.equal(result.coverage, "unavailable");
   assert.equal(result.accounts[0]?.balanceMinor, null);
 });
+
+test("Pluggy overview uses provider categories and handles sandbox card signs without counting transfers", async () => {
+  const now = new Date("2026-12-05T07:00:00Z");
+  const card: PluggyAccount = { ...account, type: "credit_card", balanceMinor: "-1000" };
+  const income = { ...transaction, kind: "unknown", categoryId: "01010000", category: "Salary", amountMinor: "12000" } as const;
+  const spending = { ...transaction, kind: "unknown", categoryId: "17000000", category: "Housing", amountMinor: "-2500" } as const;
+  const transfer = { ...spending, categoryId: "05010000", amountMinor: "-7000" } as const;
+  const cardPurchase = { ...spending, categoryId: "09020000", category: "Streaming", amountMinor: "500" } as const;
+  const refund = { ...cardPurchase, kind: "refund", amountMinor: "100" } as const;
+  const cardPayment = { ...cardPurchase, kind: "statement_payment", amountMinor: "2500" } as const;
+  const read = createPluggyDashboardReader({
+    getItem: async (_, itemId) => ({ ...active, isSandbox: itemId === connection.itemId }),
+    listAccounts: async () => [account, card],
+    listTransactions: async (_, selected) => selected.type === "bank"
+      ? [income, spending, transfer, { ...spending, status: "pending" }]
+      : [cardPurchase, refund, cardPayment],
+  }, () => now);
+  const result = await read("test", 1, credentials, [connection], range);
+  assert.deepEqual(result.overview?.categories, [
+    { name: "Housing", expenseMinor: "2500" }, { name: "Streaming", expenseMinor: "400" },
+  ]);
+  assert.equal(result.overview?.balanceMinor, "4250");
+  assert.equal(result.overview?.incomeMinor, "12000");
+  assert.equal(result.overview?.resultMinor, "9100");
+  assert.deepEqual(result.overview?.daily.at(-1), { day: range.to, incomeMinor: "12000", expenseMinor: "2900" });
+  const live = await read("test", 2, credentials, [{ ...connection, itemId: "live-item" }], range);
+  assert.equal(live.accounts[1]?.transactions[0]?.kind, "unknown");
+  assert.equal(result.accounts[1]?.transactions[0]?.amountMinor, "-500");
+});

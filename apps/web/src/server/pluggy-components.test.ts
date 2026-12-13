@@ -3,6 +3,7 @@ import test from "node:test";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { pluggySettingsSchema, pluggySnapshotSchema } from "@finance/contracts";
+import { summarizePluggyOverview } from "@finance/domain";
 import { PluggyDashboard } from "../components/pluggy-dashboard";
 import { PluggySettingsPanel } from "../components/pluggy-settings";
 
@@ -30,17 +31,22 @@ const snapshot = pluggySnapshotSchema.parse({
   from, to, source: "pluggy", generatedAt: collectedAt, coverage: "partial", accounts: [account], connections: [connection],
 });
 
-test("Pluggy settings leaves the password blank and requires a baseline to activate", () => {
+test("Pluggy settings leaves the password blank, shows one save button for all links and requires a baseline", () => {
   Object.assign(globalThis, { React });
   const html = renderToStaticMarkup(createElement(PluggySettingsPanel, {
     settings: pluggySettingsSchema.parse({
       clientId: id, configured: true, reconciliationEnabled: false, lastRunAt: null, fromOn: null,
     }),
-    connections: [],
+    connections: [{
+      ...connection, itemId: id, accounts: [
+        { externalAccountId: accountId, name: "Conta corrente", type: "bank", linkedAccountId: null },
+        { externalAccountId: id, name: "Cartão", type: "credit_card", linkedAccountId: null },
+      ],
+    }],
     accounts: [],
     onSaveSettings: async () => {},
     onAddConnection: async () => {},
-    onLinkAccount: async () => {},
+    onSaveLinks: async () => {},
     onRun: async () => ({ status: "succeeded" as const, lastRunAt: null, retrieved: 0, pending: 0 }),
   }));
   const secret = html.match(/<input\b[^>]*name="clientSecret"[^>]*>/)?.[0];
@@ -51,6 +57,8 @@ test("Pluggy settings leaves the password blank and requires a baseline to activ
   assert.match(html, /Data de início/);
   assert.match(html, /Ativar conciliação/);
   assert.doesNotMatch(html, /Conferir agora/);
+  assert.equal(html.match(/>Salvar vínculos<\/button>/g)?.length, 1);
+  assert.doesNotMatch(html, />Salvar vínculo<\/button>/);
 });
 
 test("Pluggy dashboard renders exact amounts and missing balances without local links", () => {
@@ -76,19 +84,25 @@ test("Pluggy dashboard excludes financial details from expired or mismatched sna
   assert.doesNotMatch(previous, /Pagamento sintético|Cartão sintético/);
 });
 
-test("Pluggy totals include only posted classified income and expenses", () => {
+test("Pluggy home shows the shared summary and charts for classified transactions", () => {
   Object.assign(globalThis, { React });
   const movement = snapshot.accounts[0]!.transactions[0]!;
-  const classified = pluggySnapshotSchema.parse({ ...snapshot, accounts: [{
+  const data = pluggySnapshotSchema.parse({ ...snapshot, accounts: [{
     ...account,
     transactions: [
       { ...movement, kind: "statement_payment", status: "posted", amountMinor: "-100000000" },
-      { ...movement, id: accountId, kind: "credit_purchase", status: "posted", amountMinor: "-1850" },
+      { ...movement, id: accountId, kind: "credit_purchase", status: "posted", category: "Streaming", amountMinor: "-1850" },
       { ...movement, id: "cde7653c-323c-4381-ab5b-dedc2d8472e7", kind: "income", status: "posted", amountMinor: "240000" },
+      { ...movement, id: "cde7653c-323c-4381-ab5b-dedc2d8472e8", kind: "installment", status: "posted", amountMinor: "-1000" },
     ],
   }] });
-  const html = renderToStaticMarkup(createElement(PluggyDashboard, { from, to, snapshot: classified }));
-  assert.match(html, /Receitas identificadas[\s\S]*R\$\s2\.400,00/);
-  assert.match(html, /Despesas identificadas[\s\S]*R\$\s18,50/);
-  assert.doesNotMatch(html, /Despesas identificadas[^<]*<\/dt><dd[^>]*>R\$\s1\.000/);
+  const overview = summarizePluggyOverview(data);
+  const html = renderToStaticMarkup(createElement(PluggyDashboard, { from, to, snapshot: { ...data, overview } }));
+  assert.match(html, /Resumo do período[\s\S]*Evolução diária/);
+  assert.match(html, /Receitas[\s\S]*R\$\s2\.400,00/);
+  assert.match(html, /Despesas líquidas[\s\S]*R\$\s28,50/);
+  assert.match(html, /Gastos por categoria[\s\S]*Streaming[\s\S]*Sem categoria/);
+  assert.deepEqual(overview.categories, [
+    { name: "Streaming", expenseMinor: "1850" }, { name: null, expenseMinor: "1000" },
+  ]);
 });

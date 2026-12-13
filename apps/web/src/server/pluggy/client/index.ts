@@ -135,7 +135,11 @@ type TokenEntry = { promise: Promise<string>; expiresAt: number };
 export class PluggyClient {
   private readonly tokens = new Map<string, TokenEntry>();
 
-  constructor(private readonly fetcher: typeof fetch = fetch, private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly fetcher: typeof fetch = fetch,
+    private readonly now: () => number = Date.now,
+    private readonly env: Readonly<Record<string, string | undefined>> = process.env,
+  ) {}
 
   async validateCredentials(credentials: PluggyCredentials, signal?: AbortSignal): Promise<void> {
     const key = this.credentialsKey(credentials);
@@ -151,7 +155,10 @@ export class PluggyClient {
     const id = validate(idSchema, itemId, "invalid_request");
     const result = validate(itemSchema, await this.get(credentials, `/items/${id}`, signal));
     if (result.id !== id) throw new PluggyClientError("invalid_response");
-    if (result.connector.id !== 200) throw new PluggyClientError("unsupported_connector");
+    const sandboxAllowed = this.env.NODE_ENV === "development" && this.env.PLUGGY_ALLOW_SANDBOX === "true";
+    if (result.connector.id !== 200 && !(sandboxAllowed && result.connector.isSandbox === true)) {
+      throw new PluggyClientError("unsupported_connector");
+    }
     return normalizeItem(result, this.now());
   }
 

@@ -108,8 +108,12 @@ test("database roles isolate runtime from migrations and keep login and finance 
     assert.equal(await pluggy.getSettings(randomUUID()), null);
     const pluggyConnection = (await pluggy.addConnection(ownerId, 1, { itemId: randomUUID(), name: "Synthetic institution" }))!;
     const link = { connectionId: pluggyConnection.id, externalAccountId: randomUUID(), accountId: checking };
-    assert.ok(await pluggy.saveAccountLink(ownerId, 2, link));
-    assert.equal(await pluggy.saveAccountLink(ownerId, 2, link), null);
+    const secondLink = { ...link, externalAccountId: randomUUID(), accountId: savings };
+    assert.equal(await pluggy.saveAccountLinks(ownerId, 2, [link, secondLink]), true);
+    assert.equal((await pluggy.listAccountLinks(ownerId)).length, 2);
+    assert.equal(await pluggy.saveAccountLinks(ownerId, 2, [link]), false);
+    assert.equal(await pluggy.saveAccountLinks(ownerId, 3, [link, secondLink]), true);
+    assert.equal((await pluggy.getSettings(ownerId))?.revision, 3);
     const run = await pluggy.startRun(ownerId, 3, randomUUID(), "2026-01-05");
     assert.equal(run.status, "claimed");
     if (run.status !== "claimed") throw new Error("Pluggy run not claimed");
@@ -124,14 +128,14 @@ test("database roles isolate runtime from migrations and keep login and finance 
       state: "missing_local", candidates: [], fingerprint: "a".repeat(64),
     } as const;
     assert.equal(await pluggy.saveAccountSync(ownerId, 3, randomUUID(), link, [{ ...observation, candidates: [] }], observedAt), false);
-    assert.equal((await pluggy.listAccountLinks(ownerId))[0]?.checkpointAt, null);
+    assert.equal((await pluggy.listAccountLinks(ownerId)).find(row => row.externalAccountId === link.externalAccountId)?.checkpointAt, null);
     for (let i = 0; i < 2; i++) {
       assert.equal(await pluggy.saveAccountSync(ownerId, 3, lease, link, [{ ...observation, candidates: [] }], observedAt), true);
     }
     const [candidate] = await pluggy.listObservations(ownerId);
     assert.equal(candidate?.version, 1);
     assert.equal(await pluggy.countPendingObservations(ownerId), 1);
-    assert.equal((await pluggy.listAccountLinks(ownerId))[0]?.checkpointAt?.toISOString(), observedAt.toISOString());
+    assert.equal((await pluggy.listAccountLinks(ownerId)).find(row => row.externalAccountId === link.externalAccountId)?.checkpointAt?.toISOString(), observedAt.toISOString());
     const proposal = await pluggy.saveProposal(ownerId, candidate!.id, 1, "Synthetic context");
     assert.equal(proposal?.version, 2);
     assert.equal(await pluggy.saveProposal(ownerId, candidate!.id, 1, "Stale context"), null);
@@ -192,6 +196,20 @@ test("database roles isolate runtime from migrations and keep login and finance 
     assert.equal(await pluggy.countPendingObservations(ownerId), 1);
     await pluggy.releaseConnection(ownerId, pluggyConnection.id, lease);
     assert.equal((await pluggy.finishRun(ownerId, run.run.requestId, run.run.leaseToken, { status: "succeeded", retrieved: 1, pending: 1 }))?.status, "succeeded");
+    const beforeLinks = await pluggy.listAccountLinks(ownerId);
+    assert.equal(await pluggy.saveAccountLinks(ownerId, 3, [
+      { ...link, accountId: savings }, { ...secondLink, accountId: savings },
+    ]), false);
+    assert.deepEqual(await pluggy.listAccountLinks(ownerId), beforeLinks);
+    assert.equal(await pluggy.saveAccountLinks(ownerId, 3, [
+      { ...link, accountId: savings }, { ...secondLink, accountId: checking },
+    ]), true);
+    const afterLinks = await pluggy.listAccountLinks(ownerId);
+    assert.equal(afterLinks.find(row => row.externalAccountId === link.externalAccountId)?.accountId, savings);
+    assert.equal(afterLinks.find(row => row.externalAccountId === secondLink.externalAccountId)?.accountId, checking);
+    assert.ok(afterLinks.every(row => row.checkpointAt === null));
+    assert.equal(await pluggy.saveAccountLinks(ownerId, 4, [{ ...secondLink, accountId: null }]), true);
+    assert.equal((await pluggy.listAccountLinks(ownerId)).length, 1);
 
     await service.createCategory({ name: "Child", type: "expense", parentId: category }, "role-category-child");
     const activeLogin = await auth.login("owner", "a long test password");
@@ -222,7 +240,7 @@ test("database roles isolate runtime from migrations and keep login and finance 
     }
   } finally {
     await app?.pool.end(); await migrator.end(); await operator.end();
-    await admin.query(`DROP DATABASE ${escapeIdentifier(database)} WITH (FORCE)`);
+    await admin.query(`DROP DATABASE ${escapeIdentifier(database)}`);
     // Roles are cluster-global. This test uses only the disposable test cluster.
     await admin.query("DROP ROLE IF EXISTS marvin_app, marvin_migrator");
     await admin.end();

@@ -8,8 +8,8 @@ export class PluggyHttpError extends Error {
   }
 }
 
-export async function pluggyBody<T>(request: Request, schema: z.ZodType<T>) {
-  const body = await readJsonBody(request, 16_384);
+export async function pluggyBody<T>(request: Request, schema: z.ZodType<T>, maxBytes = 16_384) {
+  const body = await readJsonBody(request, maxBytes);
   if (!body.ok) throw new PluggyHttpError("VALIDATION_ERROR", "Confira os campos informados.", body.status);
   const parsed = schema.safeParse(body.data);
   if (!parsed.success) throw new PluggyHttpError("VALIDATION_ERROR", "Confira os campos informados.", 400);

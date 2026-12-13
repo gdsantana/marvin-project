@@ -1,6 +1,8 @@
-import { pluggySnapshotSchema, type PluggySnapshot } from "@finance/contracts";
+import { pluggySnapshotSchema, type PluggySnapshot, type PluggySnapshotTransaction } from "@finance/contracts";
+import { summarizePluggyOverview } from "@finance/domain";
 import { todayCivil } from "@/components/finance-format";
-import { pluggyClient, type PluggyClient, type PluggyCredentials, type PluggyItem } from "../client";
+import { pluggyClient, type PluggyAccount, type PluggyClient, type PluggyCredentials, type PluggyItem } from "../client";
+import type { PluggyTransaction } from "../client/normalize";
 
 type Connection = { id: string; itemId: string; name: string };
 type Range = { from: string; to: string };
@@ -29,6 +31,26 @@ function unavailable(connection: Connection, item?: PluggyItem): ConnectionViews
     }],
     accounts: [],
   };
+}
+
+function dashboardMovement(transaction: PluggyTransaction, account: PluggyAccount, sandbox: boolean): PluggySnapshotTransaction {
+  const { id, bookedOn, occurredOn, occurredAt, description, status, category } = transaction;
+  let { kind, amountMinor } = transaction;
+  const categoryId = transaction.categoryId ?? "";
+  const root = /^\d{8}$/.test(categoryId) ? Number(categoryId.slice(0, 2)) : 0;
+  if (kind === "unknown" && status === "posted") {
+    const amount = BigInt(amountMinor);
+    const spendingCategory = root >= 7 && root <= 21;
+    if (account.type === "bank" && root === 1 && amount > 0n) kind = "income";
+    if (root === 4 || root === 5) kind = "transfer";
+    if (spendingCategory && account.type === "bank" && amount < 0n) kind = "expense";
+    // Pluggy Bank can label synthetic card purchases as credits.
+    if (spendingCategory && sandbox && account.type === "credit_card" && amount > 0n && category?.toLowerCase() !== "cashback") {
+      kind = "credit_purchase";
+      amountMinor = String(-amount);
+    }
+  }
+  return { id, bookedOn, occurredOn, occurredAt, description, amountMinor, kind, status, category };
 }
 
 export function createPluggyDashboardReader(client: Client, now: () => Date = () => new Date()) {
@@ -77,8 +99,7 @@ export function createPluggyDashboardReader(client: Client, now: () => Date = ()
         transactions = (await client.listTransactions(credentials, account, range, signal)).flatMap(transaction => {
           const day = transaction.bookedOn ?? transaction.occurredOn;
           if (!day || day < range.from || day > range.to) return [];
-          const { id, bookedOn, occurredOn, occurredAt, description, amountMinor, kind, status } = transaction;
-          return [{ id, bookedOn, occurredOn, occurredAt, description, amountMinor, kind, status }];
+          return [dashboardMovement(transaction, account, item.isSandbox === true)];
         });
       } catch {
         coverage = "unavailable";
@@ -109,9 +130,10 @@ export function createPluggyDashboardReader(client: Client, now: () => Date = ()
       ? "unavailable"
       : currentConnections.some(connection => connection.status !== "active")
         || accounts.some(account => account.coverage === "partial" || account.coverage === "unavailable") ? "partial" : "unknown";
+    const data = { ...range, connections: currentConnections, accounts };
     return pluggySnapshotSchema.parse({
-      source: "pluggy", ...range, generatedAt: now().toISOString(), coverage,
-      connections: currentConnections, accounts,
+      source: "pluggy", ...data, generatedAt: now().toISOString(), coverage,
+      overview: coverage === "unavailable" ? undefined : summarizePluggyOverview(data),
     });
   };
 }

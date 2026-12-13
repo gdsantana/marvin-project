@@ -196,3 +196,5 @@ A distribuição é em memória, limitada ao processo Web: múltiplos processos 
 ## Integração com Meu Pluggy
 
 O [ADR 0019](docs/adr/0019-meu-pluggy-open-finance.md) documenta o disparo de conferência pelo cron do Hermes e a confirmação Web para movimentações. O piloto autenticado e a ativação do cron no homelab estão pendentes. A Visão geral permite alternar entre dados locais e leitura direta da Pluggy no mesmo período. O [desenho](specs/pluggy/design.md) registra limites do Meu Pluggy, fronteiras de segurança e semântica financeira. O [plano](specs/pluggy/tasks.md) organiza a implementação em fases paralelas.
+
+As duas fontes compartilham os componentes de resumo e gráficos da Home. A visão Pluggy recebe da API o resumo calculado pelo domínio a partir do extrato externo, incluindo evolução diária e despesas por categoria do provedor.

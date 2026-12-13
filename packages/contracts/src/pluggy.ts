@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { currencySchema, dateSchema, idSchema, minorAmountSchema } from "./primitives.js";
+import { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema } from "./primitives.js";
 
 const labelSchema = z.string().trim().min(1).max(200);
 const descriptionSchema = z.string().trim().min(1).max(500);
@@ -33,6 +33,9 @@ export const pluggyAccountLinkSchema = z.object({
   externalAccountId: idSchema,
   accountId: idSchema.nullable(),
 }).strict();
+export const pluggyAccountLinksSchema = z.array(pluggyAccountLinkSchema).min(1).refine(links =>
+  new Set(links.map(link => `${link.connectionId}/${link.externalAccountId}`)).size === links.length,
+);
 
 export const pluggyAccountTypeSchema = z.enum(["bank", "credit_card"]);
 export const pluggyConnectionAccountSchema = z.object({
@@ -69,6 +72,7 @@ export const pluggySnapshotTransactionSchema = z.object({
   amountMinor: minorAmountSchema,
   kind: pluggyMovementKindSchema,
   status: pluggyMovementStatusSchema,
+  category: z.string().trim().min(1).max(500).nullish(),
 }).strict();
 
 export const pluggySnapshotAccountSchema = z.object({
@@ -89,6 +93,14 @@ export const pluggySnapshotSchema = pluggyRangeSchema.safeExtend({
   coverage: pluggyCoverageSchema,
   connections: z.array(pluggyConnectionSchema.pick({ id: true, name: true, status: true, lastCollectedAt: true })),
   accounts: z.array(pluggySnapshotAccountSchema),
+  overview: z.object({
+    balanceMinor: derivedMinorAmountSchema.nullable(),
+    incomeMinor: derivedMinorAmountSchema,
+    expenseMinor: derivedMinorAmountSchema,
+    resultMinor: derivedMinorAmountSchema,
+    daily: z.array(z.object({ day: dateSchema, incomeMinor: derivedMinorAmountSchema, expenseMinor: derivedMinorAmountSchema })),
+    categories: z.array(z.object({ name: z.string().nullable(), expenseMinor: derivedMinorAmountSchema })),
+  }).optional(),
 }).strict();
 
 export const pluggyReconciliationCandidateSchema = z.object({

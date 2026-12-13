@@ -21,7 +21,7 @@ const bank: PluggyAccount = {
 const card: PluggyAccount = { ...bank, externalAccountId: accountsFixture.results[1].id, type: "credit_card" };
 type MockResponse = (url: URL, init?: RequestInit) => Response;
 
-function mockClient(respond: MockResponse, clock = now) {
+function mockClient(respond: MockResponse, clock = now, env?: Readonly<Record<string, string | undefined>>) {
   const calls: URL[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     assert.equal(typeof input, "string");
@@ -32,7 +32,7 @@ function mockClient(respond: MockResponse, clock = now) {
     calls.push(url);
     return respond(url, init);
   };
-  return { client: new PluggyClient(fetcher, clock), calls };
+  return { client: new PluggyClient(fetcher, clock, env), calls };
 }
 
 test("authenticates, shares token and separates current, partial and expired item statuses", async () => {
@@ -65,6 +65,21 @@ test("checks connector identity, versions cached credentials and refreshes a rej
   assert.equal((await client.getItem(credentials, items[0].id)).status, "active");
   await assert.rejects(client.getItem(rotated, items[0].id), { code: "unsupported_connector" });
   assert.equal(auth, 3);
+});
+
+test("accepts a Pluggy sandbox item only when explicitly enabled in development", async () => {
+  const enabled = { NODE_ENV: "development", PLUGGY_ALLOW_SANDBOX: "true" };
+  const sandbox = { id: 2, isSandbox: true };
+  const load = (connector: { id: number; isSandbox?: boolean }, env: Readonly<Record<string, string | undefined>>) => {
+    const { client } = mockClient(url => url.pathname === "/auth"
+      ? Response.json({ apiKey: "test" })
+      : Response.json({ ...items[0], connector }), now, env);
+    return client.getItem(credentials, items[0].id);
+  };
+  assert.equal((await load(sandbox, enabled)).status, "active");
+  await assert.rejects(load(sandbox, { NODE_ENV: "development" }), { code: "unsupported_connector" });
+  await assert.rejects(load(sandbox, { ...enabled, NODE_ENV: "production" }), { code: "unsupported_connector" });
+  await assert.rejects(load({ id: 10 }, enabled), { code: "unsupported_connector" });
 });
 
 test("paginates accounts and represents open card debt as negative balance", async () => {

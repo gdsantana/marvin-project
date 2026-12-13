@@ -9,7 +9,7 @@ const timezone = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo
 
 export const itemSchema = z.object({
   id: idSchema,
-  connector: z.object({ id: z.number().int() }),
+  connector: z.object({ id: z.number().int(), isSandbox: z.boolean().nullish() }),
   status: z.string(),
   executionStatus: z.string().nullish(),
   lastUpdatedAt: timestamp.nullish(),
@@ -44,6 +44,7 @@ const transactionSchema = z.object({
   status: z.string(),
   description: z.string().trim().min(1).max(500),
   category: nullableText,
+  categoryId: z.string().max(64).nullish(),
   operationType: nullableText,
   providerId: nullableText,
   merchant: z.object({ name: nullableText }).nullish(),
@@ -70,6 +71,7 @@ export type PluggyItem = {
   lastCollectedAt: string | null;
   consentExpiresAt: string | null;
   partial: boolean;
+  isSandbox?: boolean;
 };
 
 export type PluggyAccount = {
@@ -87,6 +89,7 @@ export type PluggyTransaction = PluggySnapshotTransaction & {
   createdAt: string;
   updatedAt: string;
   category: string | null;
+  categoryId?: string | null;
   merchantName: string | null;
   paymentMethod: string | null;
   billId: string | null;
@@ -135,6 +138,7 @@ export function normalizeItem(item: z.infer<typeof itemSchema>, now: number): Pl
     id: item.id,
     status,
     partial,
+    isSandbox: item.connector.isSandbox === true,
     consentExpiresAt,
     lastCollectedAt: item.lastUpdatedAt ? iso(item.lastUpdatedAt) : null,
   };
@@ -186,6 +190,7 @@ export function normalizeTransaction(tx: RawTransaction, account: PluggyAccount)
     updatedAt: iso(tx.updatedAt),
     providerId: tx.providerId || null,
     category: tx.category || null,
+    categoryId: tx.categoryId || null,
     merchantName: tx.merchant?.name || null,
     paymentMethod: tx.paymentData?.paymentMethod || null,
     billId: card?.billId || null,

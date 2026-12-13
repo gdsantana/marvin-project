@@ -1,4 +1,5 @@
-import { pluggyAccountLinkSchema, pluggyConnectionInputSchema, pluggyConnectionSchema } from "@finance/contracts";
+import { pluggyAccountLinkSchema, pluggyAccountLinksSchema, pluggyConnectionInputSchema, pluggyConnectionSchema } from "@finance/contracts";
+import { z } from "zod";
 import { credentialsFor, pluggyApplication } from "@/server/pluggy/application";
 import { pluggyClient, type PluggyAccount } from "@/server/pluggy/client";
 import { PluggyHttpError, pluggyBody, pluggyResponse, withPluggyWeb } from "@/server/pluggy/http";
@@ -55,25 +56,36 @@ function matchesAccount(account: PluggyAccount, type: string) {
 
 export async function PATCH(request: Request) {
   return withPluggyWeb(request, true, async userId => {
-    const input = await pluggyBody(request, pluggyAccountLinkSchema);
+    const input = await pluggyBody(request, z.union([pluggyAccountLinksSchema, pluggyAccountLinkSchema]), 512_000);
+    const links = Array.isArray(input) ? input : [input];
     const { repository, service } = pluggyApplication();
-    const settings = await repository.getSettings(userId);
-    const connection = (await repository.listConnections(userId)).find(connection => connection.id === input.connectionId);
-    if (!settings || !connection) throw new PluggyHttpError("NOT_FOUND", "Conexão Pluggy não encontrada.", 404);
-    if (input.accountId === null) {
-      if (!await repository.removeAccountLink(userId, settings.revision, input.connectionId, input.externalAccountId)) {
-        throw new PluggyHttpError("CONFLICT", "O vínculo mudou. Recarregue e tente novamente.", 409);
+    const [settings, connections] = await Promise.all([repository.getSettings(userId), repository.listConnections(userId)]);
+    const byId = new Map(connections.map(connection => [connection.id, connection]));
+    if (!settings || links.some(link => !byId.has(link.connectionId))) {
+      throw new PluggyHttpError("NOT_FOUND", "Conexão Pluggy não encontrada.", 404);
+    }
+    const assignments = links.filter(link => link.accountId !== null);
+    if (assignments.length > 0) {
+      const credentials = credentialsFor(settings);
+      const connectionIds = [...new Set(assignments.map(link => link.connectionId))];
+      const [localAccounts, externalAccounts] = await Promise.all([
+        service.listAccounts(),
+        Promise.all(connectionIds.map(async id => [
+          id, await pluggyClient.listAccounts(credentials, byId.get(id)!.itemId, request.signal),
+        ] as const)),
+      ]);
+      const externalByConnection = new Map(externalAccounts);
+      for (const link of assignments) {
+        const local = localAccounts.find(account => account.id === link.accountId && !account.isArchived);
+        const external = externalByConnection.get(link.connectionId)?.find(account => account.externalAccountId === link.externalAccountId);
+        if (!local || !external || !matchesAccount(external, local.type) || local.currency !== external.currency) {
+          throw new PluggyHttpError("VALIDATION_ERROR", "Selecione contas compatíveis para os vínculos.", 422);
+        }
       }
-      return pluggyResponse(null);
     }
-    const localAccount = (await service.listAccounts()).find(account => account.id === input.accountId && !account.isArchived);
-    const externalAccount = (await pluggyClient.listAccounts(credentialsFor(settings), connection.itemId, request.signal))
-      .find(account => account.externalAccountId === input.externalAccountId);
-    if (!localAccount || !externalAccount || !matchesAccount(externalAccount, localAccount.type) || localAccount.currency !== externalAccount.currency) {
-      throw new PluggyHttpError("VALIDATION_ERROR", "Selecione contas compatíveis para o vínculo.", 422);
+    if (!await repository.saveAccountLinks(userId, settings.revision, links)) {
+      throw new PluggyHttpError("CONFLICT", "Os vínculos mudaram ou uma conta já está vinculada.", 409);
     }
-    const linked = await repository.saveAccountLink(userId, settings.revision, { ...input, accountId: input.accountId });
-    if (!linked) throw new PluggyHttpError("CONFLICT", "O vínculo mudou. Recarregue e tente novamente.", 409);
     return pluggyResponse(null);
   });
 }

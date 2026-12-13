@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  pluggyAccountLinkSchema, pluggyConnectionInputSchema, pluggyConnectionSchema, pluggySettingsPatchSchema,
+  pluggyAccountLinksSchema, pluggyConnectionInputSchema, pluggyConnectionSchema, pluggySettingsPatchSchema,
   pluggySettingsSchema, pluggySnapshotSchema, pluggySyncSummarySchema,
   type PluggyConnection, type PluggySettings, type PluggySnapshot,
 } from "@finance/contracts";
@@ -110,8 +110,8 @@ export function useWorkspacePluggy({
       setSnapshot({ data: null, loading: true, error: false });
       refreshSettings();
     },
-    async linkAccount(connectionId: string, externalAccountId: string, accountId: string | null) {
-      await write("/connections", "PATCH", pluggyAccountLinkSchema.parse({ connectionId, externalAccountId, accountId }));
+    async saveLinks(links: z.input<typeof pluggyAccountLinksSchema>) {
+      await write("/connections", "PATCH", pluggyAccountLinksSchema.parse(links));
       refreshSettings();
     },
     async run() {

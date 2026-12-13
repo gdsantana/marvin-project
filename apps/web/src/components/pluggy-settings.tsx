@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from "react";
 import {
+  pluggyAccountLinksSchema,
   pluggyConnectionInputSchema,
   pluggySettingsPatchSchema,
   type PluggyConnection,
@@ -27,7 +28,7 @@ export type PluggySettingsPanelProps = {
   onRetry?: () => void;
   onSaveSettings: (input: ReturnType<typeof pluggySettingsPatchSchema.parse>) => Promise<void>;
   onAddConnection: (input: ReturnType<typeof pluggyConnectionInputSchema.parse>) => Promise<void>;
-  onLinkAccount: (connectionId: string, externalAccountId: string, accountId: string | null) => Promise<void>;
+  onSaveLinks: (links: ReturnType<typeof pluggyAccountLinksSchema.parse>) => Promise<void>;
   onRun: () => Promise<PluggySyncSummary>;
 };
 
@@ -61,14 +62,22 @@ function syncNotice(result: PluggySyncSummary) {
 
 export function PluggySettingsPanel({
   settings, connections, accounts, loading = false, error = false, onRetry,
-  onSaveSettings, onAddConnection, onLinkAccount, onRun,
+  onSaveSettings, onAddConnection, onSaveLinks, onRun,
 }: PluggySettingsPanelProps) {
   const id = useId();
   const inflight = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [linkDrafts, setLinkDrafts] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const today = todayCivil();
   const earliestStart = new Date(Date.parse(today) - 90 * 86_400_000).toISOString().slice(0, 10);
+  const linkChanges = connections.filter(connection => connection.status === "active").flatMap(connection =>
+    connection.accounts.flatMap(external => {
+      const accountId = linkDrafts[`${id}-${connection.id}-${external.externalAccountId}`];
+      if (accountId === undefined || accountId === (external.linkedAccountId ?? "")) return [];
+      return [{ connectionId: connection.id, externalAccountId: external.externalAccountId, accountId: accountId || null }];
+    }),
+  );
 
   async function perform(action: string, work: () => Promise<{ text: string; error: boolean }>, failure: string) {
     if (inflight.current) return;
@@ -136,6 +145,16 @@ export function PluggySettingsPanel({
       form.reset();
       return { text: "Conexão adicionada.", error: false };
     }, "Não foi possível adicionar a conexão. Confira o Item ID e a autorização na Pluggy.");
+  }
+
+  function saveLinks(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (linkChanges.length === 0) return;
+    void perform("links", async () => {
+      await onSaveLinks(linkChanges);
+      setLinkDrafts({});
+      return { text: "Vínculos salvos.", error: false };
+    }, "Não foi possível salvar os vínculos. Confira se cada conta do Marvin está vinculada uma única vez e tente novamente.");
   }
 
   function updateReconciliation(event: FormEvent<HTMLFormElement>) {
@@ -215,47 +234,44 @@ export function PluggySettingsPanel({
                 {busy === "connection" ? "Adicionando…" : "Adicionar conexão"}
               </Button>
             </form>
-            {connections.length > 0 && <ul className="divide-y divide-border">
-              {connections.map(connection => <li key={connection.id} className="grid gap-2 py-3">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <p className="min-w-0 break-words font-medium">{connection.name}</p>
-                  <p className="text-sm text-muted-foreground">{connectionLabels[connection.status]}</p>
-                </div>
-                {connection.lastCollectedAt && <p className="text-sm text-muted-foreground">
-                  Última coleta em <time dateTime={connection.lastCollectedAt}>{dateAndTime.format(new Date(connection.lastCollectedAt))}</time>
-                </p>}
-                {connection.accounts.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma conta disponível nesta conexão.</p>}
-                {connection.accounts.map(external => {
-                  const rowId = `${id}-${connection.id}-${external.externalAccountId}`;
-                  const compatible = accounts.filter(account => !account.isArchived && (external.type === "credit_card"
-                    ? account.type === "credit_card"
-                    : account.type === "checking" || account.type === "savings"));
-                  const canEdit = busy === null && connection.status === "active" && (compatible.length > 0 || Boolean(external.linkedAccountId));
-                  return <form key={`${rowId}-${external.linkedAccountId}`} className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={event => {
-                    event.preventDefault();
-                    const accountId = String(new FormData(event.currentTarget).get("accountId") ?? "");
-                    if (!canEdit || accountId === (external.linkedAccountId ?? "")) return;
-                    void perform(rowId, async () => {
-                      await onLinkAccount(connection.id, external.externalAccountId, accountId || null);
-                      return { text: "Vínculo atualizado.", error: false };
-                    }, "Não foi possível atualizar o vínculo. Tente novamente.");
-                  }}>
-                    <div className="grid min-w-0 gap-2">
+            {connections.length > 0 && <form onSubmit={saveLinks} className="grid gap-3">
+              <ul className="divide-y divide-border">
+                {connections.map(connection => <li key={connection.id} className="grid gap-2 py-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <p className="min-w-0 break-words font-medium">{connection.name}</p>
+                    <p className="text-sm text-muted-foreground">{connectionLabels[connection.status]}</p>
+                  </div>
+                  {connection.lastCollectedAt && <p className="text-sm text-muted-foreground">
+                    Última coleta em <time dateTime={connection.lastCollectedAt}>{dateAndTime.format(new Date(connection.lastCollectedAt))}</time>
+                  </p>}
+                  {connection.accounts.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma conta disponível nesta conexão.</p>}
+                  {connection.accounts.map(external => {
+                    const rowId = `${id}-${connection.id}-${external.externalAccountId}`;
+                    const compatible = accounts.filter(account => !account.isArchived && (external.type === "credit_card"
+                      ? account.type === "credit_card"
+                      : account.type === "checking" || account.type === "savings"));
+                    const canEdit = busy === null && connection.status === "active" && (compatible.length > 0 || Boolean(external.linkedAccountId));
+                    return <div key={rowId} className="grid min-w-0 gap-2">
                       <Label htmlFor={rowId} className="break-words">{external.name}<span className="sr-only"> no Marvin</span></Label>
-                      <NativeSelect id={rowId} className="w-full" name="accountId" defaultValue={external.linkedAccountId ?? ""} disabled={!canEdit}>
+                      <NativeSelect id={rowId} className="w-full" value={linkDrafts[rowId] ?? external.linkedAccountId ?? ""} disabled={!canEdit}
+                        onChange={event => {
+                          const accountId = event.currentTarget.value;
+                          setLinkDrafts(previous => ({ ...previous, [rowId]: accountId }));
+                        }}>
                         <NativeSelectOption value="">{compatible.length ? "Sem vínculo" : "Nenhuma conta compatível"}</NativeSelectOption>
                         {external.linkedAccountId && !compatible.some(account => account.id === external.linkedAccountId)
                           && <NativeSelectOption value={external.linkedAccountId}>Conta vinculada indisponível</NativeSelectOption>}
                         {compatible.map(account => <NativeSelectOption key={account.id} value={account.id}>{account.name}</NativeSelectOption>)}
                       </NativeSelect>
-                    </div>
-                    <Button variant="outline" type="submit" className="justify-self-start" disabled={!canEdit}>
-                      {busy === rowId ? "Salvando…" : "Salvar vínculo"}
-                    </Button>
-                  </form>;
-                })}
-              </li>)}
-            </ul>}
+                    </div>;
+                  })}
+                </li>)}
+              </ul>
+              {connections.some(connection => connection.accounts.length > 0) &&
+                <Button variant="outline" type="submit" className="justify-self-end" disabled={busy !== null || linkChanges.length === 0}>
+                  {busy === "links" ? "Salvando…" : "Salvar vínculos"}
+                </Button>}
+            </form>}
           </section>
           <section className="grid gap-3 border-t pt-4" aria-labelledby={`${id}-reconciliation`}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

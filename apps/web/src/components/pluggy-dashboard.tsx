@@ -1,10 +1,11 @@
+import { ChevronDownIcon } from "lucide-react";
 import type { PluggySnapshot, PluggySnapshotAccount, PluggySnapshotTransaction } from "@finance/contracts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { DashboardCharts, DashboardSummary } from "./dashboard-overview";
 import { formatCurrencyMinor, formatDate } from "./finance-format";
-import { ListSkeleton } from "./workspace-skeleton";
 
 export type PluggyDashboardProps = {
   from: string;
@@ -45,64 +46,89 @@ export function PluggyDashboard({ from, to, snapshot, loading = false, error = f
     ? []
     : current?.accounts.filter(account => !expired.some(connection => connection.id === account.connectionId)) ?? [];
 
-  let income = 0n;
-  let expenses = 0n;
-  for (const account of accounts) {
-    if (account.coverage === "unavailable") continue;
-    for (const movement of account.transactions) {
-      if (movement.status !== "posted") continue;
-      const amount = BigInt(movement.amountMinor);
-      if (movement.kind === "income" && amount > 0n) income += amount;
-      if ((movement.kind === "expense" || movement.kind === "credit_purchase") && amount < 0n) expenses -= amount;
-    }
-  }
+  const loadingOverview = loading && !current;
+  const values = (amount: string | null | undefined): [string, string][] => amount == null ? [] : [["BRL", amount]];
+  const available = accounts.filter(account => account.coverage !== "unavailable");
+  const overview = available.length > 0 ? current?.overview : undefined;
+  const recent = available.flatMap(account => account.transactions.map(transaction => ({ account, transaction })))
+    .sort((a, b) => movementDay(b.transaction).localeCompare(movementDay(a.transaction))).slice(0, 5);
+  const unavailable = Boolean(error && !current || current?.coverage === "unavailable");
 
-  return <div className="grid min-w-0 gap-3 sm:gap-4" aria-busy={loading}>
-    <Card>
-      <CardHeader>
-        <CardTitle><h2>Extrato Pluggy</h2></CardTitle>
-        <CardDescription>
-          <time dateTime={from}>{formatDate(from)}</time> a <time dateTime={to}>{formatDate(to)}</time>
-          {current && <> · {coverageLabels[current.coverage]}</>}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-3">
-        {expired.length > 0 && <Alert variant="destructive">
-          <AlertDescription className="break-words">
-            {expired.map(connection => connection.name).join(", ")} · Autorização expirada. Renove a autorização no Meu Pluggy.
-          </AlertDescription>
-        </Alert>}
-        {(current?.coverage === "partial" || current?.coverage === "unknown") && <Alert>
-          <AlertDescription>O extrato pode estar incompleto neste período.</AlertDescription>
-        </Alert>}
-        {(error || stale) && <Alert variant={error ? "destructive" : "default"}>
-          <AlertDescription>{current && accounts.length > 0
-            ? <>Dados desatualizados. Consulta de <time dateTime={current.generatedAt}>{dateAndTime.format(new Date(current.generatedAt))}</time>.</>
-            : "Não foi possível carregar o extrato da Pluggy. Tente novamente."}</AlertDescription>
-        </Alert>}
-        {(income > 0n || expenses > 0n) && <dl className="grid gap-3 sm:grid-cols-2">
-          {income > 0n && <div className="min-w-0">
-            <dt className="text-sm text-muted-foreground">Receitas identificadas</dt>
-            <dd className="break-words font-mono text-lg tabular-nums text-primary">{formatCurrencyMinor(income.toString(), "BRL")}</dd>
-          </div>}
-          {expenses > 0n && <div className="min-w-0">
-            <dt className="text-sm text-muted-foreground">Despesas identificadas</dt>
-            <dd className="break-words font-mono text-lg tabular-nums text-destructive">{formatCurrencyMinor(expenses.toString(), "BRL")}</dd>
-          </div>}
-        </dl>}
-        {loading && !current ? <ListSkeleton rows={3} rowClassName="min-h-12" /> : !error && accounts.length === 0 && <Empty>
-          <EmptyDescription>{!current || current.coverage === "unavailable" || expired.length
-            ? "Dados da Pluggy indisponíveis para o período selecionado."
-            : current.coverage !== "complete"
-              ? "Não há contas com dados disponíveis neste período."
-              : "Nenhuma conta disponível na Pluggy."}</EmptyDescription>
-        </Empty>}
-        {(error || stale || current?.coverage === "unavailable") && onRetry && <Button type="button" variant="outline"
-          className="justify-self-start" disabled={loading} onClick={onRetry}>Tentar novamente</Button>}
-      </CardContent>
-    </Card>
+  return <div className="grid min-w-0 gap-3 pb-6 sm:gap-4" aria-busy={loading}>
+    <DashboardSummary balances={values(overview?.balanceMinor)} incomes={values(overview?.incomeMinor)}
+      expenses={values(overview?.expenseMinor)} results={values(overview?.resultMinor)}
+      loading={loadingOverview} reportError={unavailable} balanceLabel="Saldo informado"
+      balanceCaption="Na última coleta"
+      periodStatus={current ? coverageLabels[current.coverage] : undefined}
+      description={<><time dateTime={from}>{formatDate(from)}</time> a <time dateTime={to}>{formatDate(to)}</time></>} />
 
-    {accounts.map(account => <PluggyAccountCard key={`${account.connectionId}:${account.externalAccountId}`} account={account} />)}
+    <div className="empty:hidden grid gap-3">
+      {expired.length > 0 && <Alert variant="destructive">
+        <AlertDescription className="break-words">
+          {expired.map(connection => connection.name).join(", ")} · Autorização expirada. Renove a autorização no Meu Pluggy.
+        </AlertDescription>
+      </Alert>}
+      {(current?.coverage === "partial" || current?.coverage === "unknown") && <Alert>
+        <AlertDescription>O extrato pode estar incompleto neste período.</AlertDescription>
+      </Alert>}
+      {(error || stale) && <Alert variant={error ? "destructive" : "default"}>
+        <AlertDescription>{current && accounts.length > 0
+          ? <>Dados desatualizados. Consulta de <time dateTime={current.generatedAt}>{dateAndTime.format(new Date(current.generatedAt))}</time>.</>
+          : "Não foi possível carregar o extrato da Pluggy. Tente novamente."}</AlertDescription>
+      </Alert>}
+      {!loading && !error && accounts.length === 0 && <Empty>
+        <EmptyDescription>{!current || current.coverage === "unavailable" || expired.length
+          ? "Dados da Pluggy indisponíveis para o período selecionado."
+          : current.coverage !== "complete"
+            ? "Não há contas com dados disponíveis neste período."
+            : "Nenhuma conta disponível na Pluggy."}</EmptyDescription>
+      </Empty>}
+      {(error || stale || current?.coverage === "unavailable") && onRetry && <Button type="button" variant="outline"
+        className="justify-self-start" disabled={loading} onClick={onRetry}>Tentar novamente</Button>}
+    </div>
+
+    <DashboardCharts seriesTitle="Evolução diária" daily
+      series={overview?.daily.map(point => ({
+        from: point.day, to: point.day, incomeMinorByCurrency: { BRL: point.incomeMinor },
+        expenseMinorByCurrency: { BRL: point.expenseMinor },
+      })) ?? []}
+      categories={overview?.categories.map(category => ({
+        currency: "BRL", categoryId: null, categoryName: category.name, expenseMinor: category.expenseMinor,
+      })) ?? []}
+      analyticsLoading={loadingOverview} analyticsUnavailable={unavailable} />
+
+    {available.length > 0 && <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+      <Card>
+        <CardHeader><CardTitle><h2>Últimas movimentações</h2></CardTitle></CardHeader>
+        <CardContent>
+          {recent.length > 0 ? <ul className="divide-y divide-border">
+            {recent.map(({ account, transaction }) => <PluggyMovementRow key={`${account.connectionId}:${account.externalAccountId}:${transaction.id}`}
+              transaction={transaction} currency={account.currency} accountName={account.name} />)}
+          </ul> : <p className="text-sm text-muted-foreground">Nenhuma movimentação disponível neste período.</p>}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader><CardTitle><h2>Saldos informados</h2></CardTitle></CardHeader>
+        <CardContent>
+          <ul className="divide-y divide-border">{available.map(account =>
+            <li key={`${account.connectionId}:${account.externalAccountId}`} className="flex min-w-0 items-baseline justify-between gap-3 py-3">
+              <span className="min-w-0 break-words text-sm font-medium">{account.name}</span>
+              <span className="max-w-[48%] break-words text-right font-mono text-xs tabular-nums">{account.balanceMinor === null
+                ? "Saldo indisponível" : formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
+            </li>)}</ul>
+        </CardContent>
+      </Card>
+    </div>}
+
+    {accounts.length > 0 && <details className="group min-w-0 rounded-xl border border-border">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        Extrato Pluggy
+        <ChevronDownIcon aria-hidden="true" className="size-4 group-open:rotate-180" />
+      </summary>
+      <div className="grid gap-3 border-t border-border p-3 sm:gap-4 sm:p-4">
+        {accounts.map(account => <PluggyAccountCard key={`${account.connectionId}:${account.externalAccountId}`} account={account} />)}
+      </div>
+    </details>}
   </div>;
 }
 
@@ -136,7 +162,11 @@ function PluggyAccountCard({ account }: { account: PluggySnapshotAccount }) {
   </Card>;
 }
 
-function PluggyMovementRow({ transaction, currency }: { transaction: PluggySnapshotTransaction; currency: "BRL" }) {
+function movementDay(transaction: PluggySnapshotTransaction) {
+  return transaction.bookedOn ?? transaction.occurredOn ?? "";
+}
+
+function PluggyMovementRow({ transaction, currency, accountName }: { transaction: PluggySnapshotTransaction; currency: "BRL"; accountName?: string }) {
   const date = transaction.bookedOn ?? transaction.occurredOn;
 
   return <li className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5">
@@ -144,7 +174,8 @@ function PluggyMovementRow({ transaction, currency }: { transaction: PluggySnaps
       <p className="break-words text-sm font-medium">{transaction.description}</p>
       <p className="mt-0.5 text-sm text-muted-foreground">
         {date ? <time dateTime={date}>{formatDate(date)}</time> : "Sem data"}
-        {" · "}{movementLabels[transaction.kind]}
+        {accountName && ` · ${accountName}`}
+        {" · "}{transaction.category ?? movementLabels[transaction.kind]}
         {transaction.status === "pending" && " · Pendente"}
         {transaction.status === "unknown" && " · Situação não informada"}
       </p>

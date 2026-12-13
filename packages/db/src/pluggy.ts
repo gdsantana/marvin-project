@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, exists, gt, gte, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { createFinanceTransactionContext, serializableFinanceTransaction } from "./repositories.js";
 import { authUsers, pluggyAccountLinks, pluggyConnections, pluggyObservations, pluggyReviewPreviews, pluggyRuns, pluggySettings } from "./schema/index.js";
@@ -7,6 +7,7 @@ import { authUsers, pluggyAccountLinks, pluggyConnections, pluggyObservations, p
 type SettingsInput = Pick<typeof pluggySettings.$inferInsert, "clientId" | "encryptedSecret" | "reconciliationEnabled" | "fromOn">;
 type ConnectionInput = Pick<typeof pluggyConnections.$inferInsert, "itemId" | "name">;
 type LinkInput = Pick<typeof pluggyAccountLinks.$inferInsert, "connectionId" | "externalAccountId" | "accountId">;
+type LinkChange = Omit<LinkInput, "accountId"> & { accountId: string | null };
 type ObservationInput = Omit<typeof pluggyObservations.$inferInsert, "id" | "userId" | "connectionId" | "externalAccountId" | "accountId" | "version" | "linkedTransactionId" | "proposalContext">;
 type Run = typeof pluggyRuns.$inferSelect;
 type RunResult = Pick<Run, "retrieved" | "pending"> & { status: Exclude<Run["status"], "in_progress"> };
@@ -87,34 +88,33 @@ function createPluggyContext(db: Database) {
       return listAccountLinks(db, userId);
     },
 
-    async saveAccountLink(userId: string, revision: number, input: LinkInput) {
-      return db.transaction(async tx => {
-        if ((await lockSettings(tx, userId))?.revision !== revision) return null;
-        const [connection] = await tx.select({ id: pluggyConnections.id }).from(pluggyConnections).where(connectionScope(userId, input.connectionId));
-        if (!connection) return null;
-        const [row] = await tx.insert(pluggyAccountLinks).values({ userId, ...input }).onConflictDoUpdate({
-          target: [pluggyAccountLinks.connectionId, pluggyAccountLinks.externalAccountId],
-          set: {
-            accountId: input.accountId,
-            checkpointAt: sql`CASE WHEN ${pluggyAccountLinks.accountId} = ${input.accountId} THEN ${pluggyAccountLinks.checkpointAt} END`,
-          },
-        }).returning();
-        await tx.update(pluggySettings).set({ revision: nextRevision }).where(settingsRevision(userId, revision));
-        await tx.update(pluggyConnections).set({ leaseToken: null, leaseExpiresAt: null }).where(connectionScope(userId, input.connectionId));
-        return row!;
-      });
-    },
-
-    async removeAccountLink(userId: string, revision: number, connectionId: string, externalAccountId: string) {
+    async saveAccountLinks(userId: string, revision: number, input: readonly LinkChange[]) {
       return db.transaction(async tx => {
         if ((await lockSettings(tx, userId))?.revision !== revision) return false;
-        const [deleted] = await tx.delete(pluggyAccountLinks).where(and(
-          eq(pluggyAccountLinks.userId, userId), eq(pluggyAccountLinks.connectionId, connectionId),
-          eq(pluggyAccountLinks.externalAccountId, externalAccountId),
-        )).returning({ id: pluggyAccountLinks.id });
-        if (!deleted) return false;
+        const key = (link: Pick<LinkInput, "connectionId" | "externalAccountId">) => `${link.connectionId}/${link.externalAccountId}`;
+        const current = await listAccountLinks(tx, userId);
+        const byKey = new Map(current.map(link => [key(link), link]));
+        const changes = input.filter(link => (byKey.get(key(link))?.accountId ?? null) !== link.accountId);
+        if (changes.length === 0) return true;
+
+        const changedKeys = new Set(changes.map(key));
+        const replaced = current.filter(link => changedKeys.has(key(link)));
+        const inserts = changes.flatMap(link => link.accountId === null ? [] : [{ ...link, userId, accountId: link.accountId }]);
+        const finalAccountIds = [
+          ...current.filter(link => !changedKeys.has(key(link))).map(link => link.accountId),
+          ...inserts.map(link => link.accountId),
+        ];
+        if (new Set(finalAccountIds).size !== finalAccountIds.length) return false;
+
+        // Remove all replaced links first so accounts can be swapped under the unique constraint.
+        if (replaced.length > 0) {
+          await tx.delete(pluggyAccountLinks).where(inArray(pluggyAccountLinks.id, replaced.map(link => link.id)));
+        }
+        if (inserts.length > 0) await tx.insert(pluggyAccountLinks).values(inserts);
         await tx.update(pluggySettings).set({ revision: nextRevision }).where(settingsRevision(userId, revision));
-        await tx.update(pluggyConnections).set({ leaseToken: null, leaseExpiresAt: null }).where(connectionScope(userId, connectionId));
+        await tx.update(pluggyConnections).set({ leaseToken: null, leaseExpiresAt: null }).where(and(
+          eq(pluggyConnections.userId, userId), inArray(pluggyConnections.id, [...new Set(changes.map(link => link.connectionId))]),
+        ));
         return true;
       });
     },
