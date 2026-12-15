@@ -8,6 +8,7 @@
     "lint": "eslint apps packages --max-warnings=0",
     "test": "pnpm -r --if-present test",
     "build": "pnpm -r build",
+    "build:demo": "pnpm --filter @finance/web build:demo",
     "dev:web": "pnpm --filter @finance/web dev",
     "dev:mcp": "pnpm --filter @finance/mcp dev",
     "db:migrate": "pnpm --filter @finance/db db:migrate",

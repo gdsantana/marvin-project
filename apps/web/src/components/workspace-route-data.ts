@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Section } from "./workspace-types";
 
-const sections = new Set(["settings", "accounts", "investments", "cards", "entries", "statements", "reports"]);
+export const sections = new Set(["settings", "accounts", "investments", "cards", "entries", "statements", "reports"]);
 
 export function workspaceRoute(pathname: string): { section: Section; accountId?: string; openNew?: boolean } | null {
   if (pathname === "/") return { section: "overview" };

@@ -70,6 +70,8 @@ As escritas financeiras são encaminhadas sem acesso direto ao banco. `close_sta
 
 ## 6. UI
 
+O [site público](docs/adr/0019-static-demo.md) inclui uma exportação estática de `apps/web/demo` em `/demo/`. A demonstração compartilha os componentes da Web, os contratos e o serviço de domínio. Seu cliente substitui HTTP e SSE por chamadas locais e notificações na aba. Na aplicação privada, o cliente padrão continua usando HTTP e SSE. Autorização, CSRF, limites de corpo e conexão ao banco permanecem no servidor privado.
+
 A Home alterna entre mês calendário e mês financeiro. O perfil web guarda o modo e o dia de início. Resumo, categorias e série usam os mesmos limites de ciclo e a projeção econômica existente. A série é calculada em lote. Ver [ADR 0018](docs/adr/0018-financial-cycle.md).
 
 `apps/web` implementa a identidade visual escura nas áreas de resumo, contas, cartões, lançamentos, faturas, relatórios e configurações, no login e nos diálogos. A decisão aceita está no [ADR 0008](docs/adr/0008-web-visual-system.md), apoiada nos [requisitos](specs/refatoracao-visual/requirements.md) e no [design](specs/refatoracao-visual/design.md) da refatoração visual.

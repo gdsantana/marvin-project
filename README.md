@@ -6,6 +6,10 @@
 
 Aplicação pessoal de controle financeiro em reais brasileiros, com interface web em pt-BR e integração com Hermes por MCP. O projeto roda em um monorepo pnpm e foi pensado para self-hosting.
 
+[Explorar a demonstração](https://marvin-project.gdsantana.dev/demo/) · [Rodar a demo localmente](apps/landing/README.md)
+
+A demo usa dados fictícios e permite testar o painel e cinco ações do Hermes sem cadastro. Cada aba começa com uma cópia independente. Recarregar a página, usar **Restaurar** ou completar 30 minutos reinicia os dados. O endereço público depende da publicação do site com a demo.
+
 ## Funcionalidades
 
 - Contas, cartões, receitas, despesas e transferências.
