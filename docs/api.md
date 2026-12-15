@@ -386,3 +386,21 @@ de fatura. Dívida de cartão usa valor negativo. Ver ADR 0015.
 - `GET /api/v1/investments/positions?accountId=<uuid>` retorna as posições vigentes de uma conta de investimento da mais recente para a mais antiga, incluindo a referência de abertura quando disponível. O histórico informa `previousOn`, `changeByCategory`, `sharesInTenthsOfPercent` (200 corresponde a 20%) e `totalMinor` (patrimônio em centavos ou `null` quando incompleto).
 - `POST /api/v1/investments/positions` recebe `accountId`, `referenceOn` (AAAA-MM-DD), `cashMinor` (caixa do extrato em centavos como texto) e `byCategory` (mapa de centavos como texto por categoria). As chaves aceitas são `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. Use `"0"` para valores zerados e omita os desconhecidos. Retorna `201` e `{ id }` no envelope padrão.
 - A escrita exige `Idempotency-Key`. Para corrigir uma posição existente, envie `replacesId` com o ID vigente na mesma conta e data e informe todos os valores da nova versão. Duplicatas de data e correções sobre versões ultrapassadas retornam `409`. A origem é preenchida pela API a partir da autenticação.
+
+## Meu Pluggy
+
+Rotas Web autenticadas em `/api/integrations/pluggy`. Escritas validam sessão, origem e CSRF. As respostas desativam cache HTTP.
+
+| Método e caminho relativo | Operação |
+| --- | --- |
+| `GET /settings` e `PATCH /settings` | Consultar a configuração, cadastrar ou substituir a credencial, selecionar a data inicial e ativar ou pausar a conferência. A leitura retorna o Client ID e se há uma chave cadastrada. |
+| `GET /connections`, `POST /connections`, `PATCH /connections` | Consultar estado da autorização e contas, cadastrar o item do Meu Pluggy e salvar vínculos em uma transação. |
+| `GET /dashboard?from=…&to=…` | Consultar o extrato da fonte Pluggy, com cobertura, data da fonte e resumo identificado. O servidor usa cache efêmero. |
+| `POST /sync` | Disparar a conferência manual, com `requestId` UUID. |
+| `GET /review`, `POST /review/preview`, `POST /review` | Consultar pendências, criar preview e confirmar o preview por ID. A confirmação requer `Idempotency-Key`. |
+
+O `PATCH /connections` aceita uma lista de alterações com `connectionId`, `externalAccountId` e `accountId`, ou um único objeto com os mesmos campos. Use `accountId: null` para desassociar. Se houver conflito de vínculo, nenhuma alteração do lote é aplicada.
+
+O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
+
+As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.

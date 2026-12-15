@@ -87,3 +87,9 @@ Adiciona duas colunas ao perfil. Perfis existentes começam com dia 1 e mês cal
 ### Migration 0011 — Histórico manual da carteira
 
 Cria `investment_positions` com vínculo a contas de investimento, valores em centavos por categoria, caixa de extrato e cadeia de correções por conta e data. Os dados existentes permanecem na origem. O job de migrations concede leitura e inclusão a `marvin_app`.
+
+### Migration 0012 — Meu Pluggy
+
+`0012_meu_pluggy` cria seis tabelas para configuração, conexões, vínculos de contas, rodadas de conferência, observações e previews. A migration vem após `0011_investment_positions` no journal. O job de migrations aplica as permissões de runtime definidas em `packages/db/src/database-roles.ts`.
+
+**Bases de desenvolvimento que já receberam `0011_meu_pluggy`** exigem revisão do histórico de migrations antes de executar `db:migrate`. A versão anterior da branch já criou as tabelas que a migration 0012 tentará criar novamente. Confira o schema e o histórico em uma cópia isolada antes de atualizar uma base com dados a preservar.

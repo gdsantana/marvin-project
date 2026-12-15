@@ -20,6 +20,7 @@ export async function wipeFinancialData(db: Database, confirm: (target: WipeTarg
 
     await transaction.execute(sql`SET LOCAL lock_timeout = '5s'`);
     await transaction.execute(sql`TRUNCATE TABLE ${financialResetTables} RESTRICT`);
+    await transaction.execute(sql`UPDATE pluggy_connections SET lease_token = NULL, lease_expires_at = NULL`);
     return true;
   });
 }
@@ -33,7 +34,8 @@ async function main() {
     const wiped = await wipeFinancialData(db, async ({ database, server, port }) => {
       const target = server ? `${server} (porta ${port})` : "socket local";
       console.log(`Base ${JSON.stringify(database)} em ${target}.`);
-      console.log("A limpeza apaga contas, cartões, instituições, lançamentos, faturas, parcelas, previsões, histórico do Hermes e todas as versões das posições de investimento. Login e categorias serão preservados.");
+      console.log("A limpeza apaga contas, cartões, instituições, lançamentos, faturas, parcelas, previsões, histórico do Hermes e todas as versões das posições de investimento. Também remove os vínculos e as conferências da Pluggy.");
+      console.log("A limpeza preserva login, categorias, configuração e conexões da Pluggy.");
       console.log("Prossiga após pausar as gravações e verificar o backup.");
       const prompt = createInterface({ input: process.stdin, output: process.stdout });
       try {

@@ -34,17 +34,17 @@ function monthlyTickLabel(coordinate: number, maximum: bigint, currency: string)
   return `${amount < 0n ? "−" : ""}${symbol} ${compactMoney.format(magnitude(amount) / 100n)}`;
 }
 
-export function MonthlyFinanceChart({ series, currency, variant = "bar", showLegend = true, compactEmpty = false, financial = false }: { series: FinanceSeriesPoint[]; currency: string; variant?: "bar" | "line"; showLegend?: boolean; compactEmpty?: boolean; financial?: boolean }) {
+export function MonthlyFinanceChart({ series, currency, variant = "bar", showLegend = true, compactEmpty = false, financial = false, daily = false }: { series: FinanceSeriesPoint[]; currency: string; variant?: "bar" | "line"; showLegend?: boolean; compactEmpty?: boolean; financial?: boolean; daily?: boolean }) {
   const animate = useChartAnimation();
   const { isDimmed, setActive } = useChartHighlight();
-  const { rows: data, maximum } = useMemo(() => monthlyChartData(series, currency, financial), [series, currency, financial]);
-  const intervalLabel = (row: (typeof data)[number]) => `${formatDate(row.from)} a ${formatDate(row.to)}`;
+  const { rows: data, maximum } = useMemo(() => monthlyChartData(series, currency, financial, daily), [series, currency, financial, daily]);
+  const intervalLabel = (row: (typeof data)[number]) => daily ? formatDate(row.from) : `${formatDate(row.from)} a ${formatDate(row.to)}`;
   const isLine = variant === "line";
   const Chart = isLine ? LineChart : BarChart;
   const formatAmount = isLine ? formatCurrencyMinor : formatMinor;
   if (!data.some(row => BigInt(row.incomeMinor) !== 0n || BigInt(row.expenseMinor) !== 0n)) return <div className={compactEmpty ? "h-40" : "h-64 lg:h-72"}><ChartEmpty /></div>;
   return <>
-    <div className="relative"><ChartContainer config={monthlyConfig} className="h-64 min-h-64 w-full min-w-0 aspect-auto lg:h-72" aria-label={`Receitas e despesas líquidas por ${financial ? "ciclo" : "mês"} em ${currency}`}
+    <div className="relative"><ChartContainer config={monthlyConfig} className="h-64 min-h-64 w-full min-w-0 aspect-auto lg:h-72" aria-label={`Receitas e despesas líquidas por ${daily ? "dia" : financial ? "ciclo" : "mês"} em ${currency}`}
       {...chartPointerOnly}
       onPointerLeave={() => setActive(null)}
       onPointerMove={event => {
@@ -62,7 +62,7 @@ export function MonthlyFinanceChart({ series, currency, variant = "bar", showLeg
           domain={[(min: number) => Math.min(0, min), (max: number) => Math.max(0, max)]}
           tickFormatter={coordinate => monthlyTickLabel(coordinate, maximum, currency)} /> : <YAxis hide domain={["auto", "auto"]} />}
         <ReferenceLine y={0} stroke="var(--border)" />
-        <ChartTooltip content={<ChartTooltipContent labelFormatter={financial ? (label, payload) => {
+        <ChartTooltip content={<ChartTooltipContent labelFormatter={financial || daily ? (label, payload) => {
           const row = payload[0]?.payload as (typeof data)[number] | undefined;
           return row ? intervalLabel(row) : label;
         } : undefined} formatter={(_value, name, item) => {

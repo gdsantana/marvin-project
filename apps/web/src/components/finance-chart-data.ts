@@ -12,9 +12,12 @@ export function chartCoordinate(value: bigint, maximum: bigint) {
   return maximum === 0n ? 0 : Number((value * 1_000_000n) / maximum) / 10_000;
 }
 
-export function monthlyChartData(series: FinanceSeriesPoint[], currency: string, financial = false) {
+export function monthlyChartData(series: FinanceSeriesPoint[], currency: string, financial = false, daily = false) {
+  const dateFormat = new Intl.DateTimeFormat("pt-BR", daily
+    ? { day: "2-digit", month: "2-digit", timeZone: "UTC" }
+    : { month: "short", year: "2-digit", timeZone: "UTC" });
   const rows = series.map(point => ({
-    label: new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(`${financial ? point.to : point.from}T00:00:00Z`)),
+    label: dateFormat.format(new Date(`${financial ? point.to : point.from}T00:00:00Z`)),
     from: point.from,
     to: point.to,
     incomeMinor: point.incomeMinorByCurrency[currency] ?? "0",
