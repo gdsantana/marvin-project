@@ -15,7 +15,7 @@ export function notifyFinanceChanges() {
 }
 
 const mutations = new Set([
-  "createInstitution", "correctOpeningBalance", "createAccount", "createCategory", "configureCard",
+  "recordInvestmentPosition", "createInstitution", "correctOpeningBalance", "createAccount", "createCategory", "configureCard",
   "createIncome", "createExpense", "createTransfer", "createCreditPurchase", "createCashback", "createRefund",
   "createStatementAdjustment", "allocateOpeningDebt", "payStatement", "closeStatement", "createExpenseForecast", "cancelExpenseForecast",
   "realizeExpenseForecast", "correctTransaction", "reverseTransaction",

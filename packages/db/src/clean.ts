@@ -48,7 +48,7 @@ export function developmentDatabaseErrorMessage(error: unknown): string {
 export const financialResetTables = sql`
     statement_payments, card_statement_items, installment_plans, card_statements,
     transaction_revisions, expense_forecasts, category_allocations, account_entries,
-    transactions, credit_card_settings, accounts, institutions,
+    transactions, credit_card_settings, investment_positions, accounts, institutions,
     agent_requests, idempotency_claims`;
 
 export async function cleanDevelopment(db: Database, env: NodeJS.ProcessEnv = process.env) {

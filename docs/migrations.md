@@ -83,3 +83,7 @@ Inclui o tipo `investment`, exige instituição para corretoras e adiciona o map
 ### Migration 0010 — Preferências do dashboard
 
 Adiciona duas colunas ao perfil. Perfis existentes começam com dia 1 e mês calendário. O runner concede à aplicação permissão de edição nas colunas de preferência.
+
+### Migration 0011 — Histórico manual da carteira
+
+Cria `investment_positions` com vínculo a contas de investimento, valores em centavos por categoria, caixa de extrato e cadeia de correções por conta e data. Os dados existentes permanecem na origem. O job de migrations concede leitura e inclusão a `marvin_app`.

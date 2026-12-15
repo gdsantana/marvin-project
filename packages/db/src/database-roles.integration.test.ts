@@ -94,6 +94,13 @@ test("database roles isolate runtime from migrations and keep login and finance 
     const permissions = await app.pool.query("SELECT has_table_privilege(current_user, 'account_entries', 'UPDATE') AS mutable, has_schema_privilege(current_user, 'public', 'CREATE') AS ddl");
     assert.deepEqual(permissions.rows[0], { mutable: false, ddl: false });
 
+    const institutionId = await service.createInstitution({ name: "Broker" }, "role-broker");
+    const broker = await service.createAccount({ name: "Brokerage", type: "investment", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId }, "role-investment-account");
+    const positionId = await service.recordInvestmentPosition({ accountId: broker, referenceOn: "2026-01-05", cashMinor: "0", byCategory: { stocks: "50" } }, "role-position", "hermes");
+    assert.equal((await service.investmentPositionHistory(broker))[0]?.id, positionId);
+    await assert.rejects(app.pool.query("UPDATE investment_positions SET cash_minor = 1"), { code: "42501" });
+    await assert.rejects(app.pool.query("DELETE FROM investment_positions"), { code: "42501" });
+
     await service.createCategory({ name: "Child", type: "expense", parentId: category }, "role-category-child");
     const activeLogin = await auth.login("owner", "a long test password");
     assert.equal(activeLogin.status, "authenticated");
@@ -109,6 +116,7 @@ test("database roles isolate runtime from migrations and keep login and finance 
       await assert.rejects(wipeFinancialData(app.db, async () => true), /marvin_migrator/);
       assert.equal(await wipeFinancialData(reset.db, async target => target.database === database), true);
       assert.deepEqual(await service.listAccounts(), []);
+      assert.equal((await reset.pool.query("SELECT id FROM investment_positions")).rowCount, 0);
       assert.deepEqual(await service.transactionHistory("2026-01-01", "2026-01-31"), []);
       assert.equal((await auth.readSession(activeLogin.token))?.username, "owner");
       assert.deepEqual(await readPreserved(), before);

@@ -117,6 +117,7 @@ snapshot() {
         SELECT 'categories', count(*) FROM categories UNION ALL
         SELECT 'credit_card_settings', count(*) FROM credit_card_settings UNION ALL
         SELECT 'expense_forecasts', count(*) FROM expense_forecasts UNION ALL
+        SELECT 'investment_positions', count(*) FROM investment_positions UNION ALL
         SELECT 'idempotency_claims', count(*) FROM idempotency_claims UNION ALL
         SELECT 'installment_plans', count(*) FROM installment_plans UNION ALL
         SELECT 'institutions', count(*) FROM institutions UNION ALL

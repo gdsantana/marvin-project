@@ -2,6 +2,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
+  investmentPositionHistorySchema, investmentPositionInputSchema, investmentPositionQuerySchema,
   correctOpeningBalanceSchema, accountWithBalanceSchema, categorySchema, cardStatementSchema, createCashbackSchema, createCreditPurchaseSchema,
   allocateOpeningDebtSchema, createStatementAdjustmentSchema, creditCardSettingsSchema,
   createExpenseSchema, createIncomeSchema, createRefundSchema, createTransferSchema, idSchema,
@@ -54,6 +55,12 @@ export function createFinanceMcpServer(api: WebApiClient) {
   server.registerTool("get_accounts", {
     description: "Lista contas e saldos assinados. Em contas de investimento, balanceMinor representa caixa e openingInvestments traz os valores aplicados por classe na data de abertura. Em cartões, saldo negativo é dívida. hasUnallocatedOpeningDebt indica saldo inicial negativo sem vínculo a fatura; confirme quanto segue pendente antes de usar allocate_opening_debt.", inputSchema: {},
   }, () => apiToolResult(() => api.request("v1/accounts", accountOutputSchema)));
+  server.registerTool("get_investment_positions", {
+    description: "Consulta o histórico da carteira por conta de investimento, com caixa de extrato, valores por categoria e diferenças para a referência anterior. Campos ausentes são desconhecidos. A diferença de valor não é rentabilidade.",
+    inputSchema: investmentPositionQuerySchema.shape,
+  }, ({ accountId }) => apiToolResult(() => api.request(
+    `v1/investments/positions?accountId=${encodeURIComponent(accountId)}`, investmentPositionHistorySchema,
+  )));
   server.registerTool("get_card_settings", {
     description: "Consulta limite, fechamento, vencimento, fuso e modo de faturamento de um cartão.",
     inputSchema: z.object({ accountId: idSchema }).shape,
@@ -140,6 +147,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
   }
 
   const setupWrites = [
+    ["record_investment_position", "Registra posição manual da carteira na conta e data confirmadas pelo usuário. Informe caixa do extrato e valores em centavos por categoria, sem duplicar o caixa. Omita valores desconhecidos e use 0 só quando confirmado. Para corrigir, consulte o histórico, confirme a substituição e envie replacesId com o ID atual. Reutilize a chave de idempotência ao repetir a requisição.", "investments/positions", investmentPositionInputSchema],
     ["correct_opening_balance", "Corrige o saldo inicial da conta existente. Informe o saldo anterior exato, o novo saldo assinado e o motivo confirmado pelo usuário. Dívida de cartão é negativa. Altera saldos históricos desde a abertura, sem criar despesa nem itens de fatura.", "accounts/opening-balance", correctOpeningBalanceSchema],
     ["create_institution", "Cria uma instituição financeira.", "institutions", createInstitutionSchema],
     ["create_account", "Cria uma conta financeira. Para type investment, informe a instituição, a data de abertura e apenas o caixa em openingBalanceMinor. openingInvestments aceita valores positivos em centavos por classe de abertura confirmada. Para cartões, informe no saldo inicial negativo somente a dívida da fatura do ciclo de abertura, sem parcelas futuras.", "accounts", createAccountSchema],

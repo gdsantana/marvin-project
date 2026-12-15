@@ -380,3 +380,9 @@ de fatura. Dívida de cartão usa valor negativo. Ver ADR 0015.
 ### Atualização da interface por SSE
 
 `GET /api/events` abre um fluxo `text/event-stream` para uma sessão Web válida. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Comentários periódicos mantêm a conexão ativa e a sessão é revalidada. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
+
+## Histórico manual da carteira
+
+- `GET /api/v1/investments/positions?accountId=<uuid>` retorna as posições vigentes de uma conta de investimento da mais recente para a mais antiga, incluindo a referência de abertura quando disponível. O histórico informa `previousOn`, `changeByCategory`, `sharesInTenthsOfPercent` (200 corresponde a 20%) e `totalMinor` (patrimônio em centavos ou `null` quando incompleto).
+- `POST /api/v1/investments/positions` recebe `accountId`, `referenceOn` (AAAA-MM-DD), `cashMinor` (caixa do extrato em centavos como texto) e `byCategory` (mapa de centavos como texto por categoria). As chaves aceitas são `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. Use `"0"` para valores zerados e omita os desconhecidos. Retorna `201` e `{ id }` no envelope padrão.
+- A escrita exige `Idempotency-Key`. Para corrigir uma posição existente, envie `replacesId` com o ID vigente na mesma conta e data e informe todos os valores da nova versão. Duplicatas de data e correções sobre versões ultrapassadas retornam `409`. A origem é preenchida pela API a partir da autenticação.

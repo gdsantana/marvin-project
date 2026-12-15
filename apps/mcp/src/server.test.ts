@@ -16,6 +16,9 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const headers = new Headers(init?.headers);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     requests.push({ url: url.href, headers, body });
+    if (url.pathname === "/api/v1/investments/positions") return Response.json({
+      ok: true, data: init?.method === "POST" ? { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } : [],
+    });
     if (url.pathname === "/api/v1/accounts" && init?.method === "POST") return Response.json({ ok: true, data: { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } }, { status: 201 });
     if (url.pathname === "/api/v1/accounts") return Response.json({ ok: true, data: [{
       id: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", institutionId: null, name: "Corrente", type: "checking",
@@ -97,6 +100,16 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     assert.doesNotMatch(await unauthorized.text(), /api-secret|hermes-secret/);
     await client.connect(transport);
     const { tools } = await client.listTools();
+    const accountId = "fc67c6e4-714a-4cc6-9a44-577b50a98456";
+    const position = { accountId, referenceOn: "2026-01-31", cashMinor: "0", byCategory: { stocks: "0" } };
+    const history = await client.callTool({ name: "get_investment_positions", arguments: { accountId } });
+    assert.ok(!history.isError);
+    assert.equal(requests.at(-1)?.url, `http://web.test/api/v1/investments/positions?accountId=${accountId}`);
+    const recorded = await client.callTool({ name: "record_investment_position", arguments: { ...position, idempotencyKey: "portfolio-test" } });
+    assert.ok(!recorded.isError);
+    assert.deepEqual(requests.at(-1)?.body, position);
+    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "portfolio-test");
+    assert.equal(requests.at(-1)?.headers.get("authorization"), `Bearer ${apiToken}`);
     assert.ok(tools.some(tool => tool.name === "get_accounts"));
     assert.ok(tools.some(tool => tool.name === "get_card_settings"));
     assert.ok(tools.some(tool => tool.name === "configure_card"));
