@@ -474,7 +474,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         {(section === "overview" || section === "reports" || section === "investments") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
         {(section === "overview" || section === "reports" || section === "investments") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
         {section === "investments" && authenticated && (!reportError || currentReport) && <InvestmentOverview
-          investment={currentReport?.investments} csrf={csrf} reloadToken={reloadToken} to={currentReport?.to ?? reportPeriod(range).to}
+          investment={currentReport?.investments} references={references} csrf={csrf} reloadToken={reloadToken} to={currentReport?.to ?? reportPeriod(range).to}
           loading={!currentReport} createDisabled={!hasData || dataLoading || Boolean(dataError)}
           onCreate={() => { setMessage(""); setForm("account"); }}
           onTransfer={() => { setMessage(""); setForm("transfer"); }}

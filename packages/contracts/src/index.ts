@@ -34,14 +34,15 @@ export const openingInvestmentsSchema = z.partialRecord(investmentCategorySchema
 );
 const investmentPositionAmountsSchema = z.partialRecord(investmentCategorySchema,
   z.union([z.literal("0"), positiveMinorAmountSchema]));
+const positionUuidSchema = idSchema.toLowerCase();
 export const investmentPositionInputSchema = z.object({
-  accountId: idSchema,
+  accountId: positionUuidSchema,
   referenceOn: dateSchema,
   cashMinor: minorAmountSchema,
   byCategory: investmentPositionAmountsSchema,
-  replacesId: idSchema.optional(),
+  replacesId: positionUuidSchema.optional(),
 }).strict();
-export const investmentPositionQuerySchema = z.object({ accountId: idSchema });
+export const investmentPositionQuerySchema = z.object({ accountId: positionUuidSchema });
 export const investmentPositionSchema = investmentPositionInputSchema.extend({
   id: idSchema.nullable(),
   source: z.enum(["opening", "manual", "hermes"]),

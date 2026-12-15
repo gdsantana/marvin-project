@@ -683,9 +683,13 @@ test("posições comparam valores conhecidos, preservam revisões e não movimen
   assert.deepEqual(partial.sharesInTenthsOfPercent, {});
 
   const correction = { ...input, replacesId: positionId, byCategory: { stocks: "200", crypto: "800", fixed_income: "0", real_estate_funds: "0" } };
-  await service.recordInvestmentPosition(correction, "position-correction", "hermes");
+  const correctionId = await service.recordInvestmentPosition({
+    ...correction, accountId: accountId.toUpperCase(), replacesId: positionId.toUpperCase(),
+  }, "position-correction", "hermes");
+  assert.equal(await service.recordInvestmentPosition(correction, "position-correction", "hermes"), correctionId);
   await assert.rejects(service.recordInvestmentPosition(correction, "position-stale", "manual"), { code: "CONFLICT" });
   const [complete] = await service.investmentPositionHistory(accountId);
+  assert.equal(complete.replacesId, positionId);
   assert.equal(complete.source, "hermes");
   assert.equal(complete.totalMinor, "1200");
   assert.deepEqual(complete.sharesInTenthsOfPercent, { stocks: 200, crypto: 800, fixed_income: 0, real_estate_funds: 0 });

@@ -135,10 +135,11 @@ export class FinanceService {
     });
   }
 
-  async recordInvestmentPosition(input: InvestmentPositionInput, key: string, source: StoredInvestmentPosition["source"]): Promise<UUID> {
-    const parsed = investmentPositionInputSchema.safeParse(input);
+  async recordInvestmentPosition(raw: InvestmentPositionInput, key: string, source: StoredInvestmentPosition["source"]): Promise<UUID> {
+    const parsed = investmentPositionInputSchema.safeParse(raw);
     if (!parsed.success) return fail("VALIDATION_ERROR", "Confira os valores e a data da posição.");
-    return (await this.idempotent("recordInvestmentPosition", key, { input: parsed.data, source }, async tx => {
+    const input = parsed.data;
+    return (await this.idempotent("recordInvestmentPosition", key, { input, source }, async tx => {
       const account = await this.requireAccount(tx, input.accountId);
       if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
       if (input.referenceOn < account.openingDate) fail("VALIDATION_ERROR", "A data da posição deve ser igual ou posterior à abertura da conta.");
@@ -147,7 +148,7 @@ export class FinanceService {
       const current = (await tx.investmentPositions.list(account.id)).find(row => row.referenceOn === input.referenceOn);
       if (current?.id !== input.replacesId) fail("CONFLICT", "Já existe uma posição nessa data ou a posição foi alterada. Consulte o histórico antes de corrigir.");
       const positionId = id();
-      await tx.investmentPositions.insert({ ...parsed.data, id: positionId, source, recordedAt: new Date().toISOString() });
+      await tx.investmentPositions.insert({ ...input, id: positionId, source, recordedAt: new Date().toISOString() });
       return positionId;
     })).value;
   }

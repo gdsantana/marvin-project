@@ -56,13 +56,13 @@ export function InvestmentPositions({ account, csrf, reloadToken }: {
     return () => controller.abort();
   }, [account.accountId, refresh, reloadToken]);
 
-  const position = history.find(row => row.referenceOn === referenceOn) ?? history[0];
+  const position = referenceOn ? history.find(row => row.referenceOn === referenceOn) : history[0];
   const previous = history.find(row => row.referenceOn === position?.previousOn);
   return <Card>
     <CardHeader className="flex flex-wrap items-start justify-between gap-3">
       <div className="grid gap-1">
         <CardTitle><h2>Histórico da carteira</h2></CardTitle>
-        <CardDescription>{account.name}</CardDescription>
+        <CardDescription className="[overflow-wrap:anywhere]">{account.name}</CardDescription>
       </div>
       <Button ref={trigger} type="button" disabled={!csrf} onClick={() => setDraft({})}>Registrar posição</Button>
     </CardHeader>
@@ -81,7 +81,7 @@ export function InvestmentPositions({ account, csrf, reloadToken }: {
               </option>)}
             </NativeSelect>
           </Field>
-          {position.id && <Button type="button" variant="outline" disabled={!csrf || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>Corrigir posição</Button>}
+          {position.id && <Button type="button" variant="outline" disabled={!csrf || loading || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>Corrigir posição</Button>}
         </div>
         <dl className="grid gap-3 sm:grid-cols-2">
           <div><dt className="text-sm text-muted-foreground">{position.source === "opening" ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
@@ -110,6 +110,8 @@ export function InvestmentPositions({ account, csrf, reloadToken }: {
     {draft && <PositionDialog account={account} csrf={csrf} correction={draft.correction} returnFocus={trigger}
       close={() => setDraft(null)} onSaved={date => {
         setDraft(null);
+        setLoading(true);
+        setHistory([]);
         setReferenceOn(date);
         setStatus(`Posição de ${formatDate(date)} salva.`);
         setRefresh(value => value + 1);
@@ -169,7 +171,7 @@ function PositionDialog({ account, csrf, correction, returnFocus, close, onSaved
     <DialogContent className="sm:max-w-lg" finalFocus={returnFocus} showCloseButton={!busy}>
       <DialogHeader>
         <DialogTitle>{correction ? "Corrigir posição" : "Registrar posição"}</DialogTitle>
-        <DialogDescription>{account.name}. Use o extrato da data escolhida. Informe zero para saldo zerado e deixe em branco valores desconhecidos.</DialogDescription>
+        <DialogDescription className="[overflow-wrap:anywhere]">{account.name}. Use o extrato da data escolhida. Informe zero para saldo zerado e deixe em branco valores desconhecidos.</DialogDescription>
       </DialogHeader>
       <form className="grid gap-4" onSubmit={submit}>
         <fieldset disabled={busy} className="grid min-w-0 grid-cols-2 gap-3">

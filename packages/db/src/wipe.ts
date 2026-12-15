@@ -33,7 +33,7 @@ async function main() {
     const wiped = await wipeFinancialData(db, async ({ database, server, port }) => {
       const target = server ? `${server} (porta ${port})` : "socket local";
       console.log(`Base ${JSON.stringify(database)} em ${target}.`);
-      console.log("A limpeza apaga contas, cartões, instituições, lançamentos, faturas, parcelas, previsões e histórico do Hermes. Login e categorias serão preservados.");
+      console.log("A limpeza apaga contas, cartões, instituições, lançamentos, faturas, parcelas, previsões, histórico do Hermes e todas as versões das posições de investimento. Login e categorias serão preservados.");
       console.log("Prossiga após pausar as gravações e verificar o backup.");
       const prompt = createInterface({ input: process.stdin, output: process.stdout });
       try {

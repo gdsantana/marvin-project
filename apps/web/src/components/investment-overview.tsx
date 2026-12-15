@@ -14,6 +14,7 @@ import { ExpenseDonutChart } from "./finance-charts";
 import { formatCurrencyMinor, formatDate } from "./finance-format";
 import { InvestmentPositions } from "./investment-positions";
 import { investmentCategoryLabels } from "./investment-categories";
+import type { References } from "./workspace-types";
 
 const colors = ["var(--chart-income)", "var(--chart-2)", "var(--chart-3)", "#b9a5f6"];
 const percentFormat = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
@@ -87,23 +88,33 @@ export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: Inv
   </Card>;
 }
 
-export function InvestmentOverview({ investment, to, loading, createDisabled, onCreate, onTransfer, csrf, reloadToken }: {
+export function InvestmentOverview({ investment, references, to, loading, createDisabled, onCreate, onTransfer, csrf, reloadToken }: {
+  references: Pick<References, "accounts" | "institutions">;
   investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; onCreate: () => void; onTransfer: () => void; csrf: string; reloadToken: number;
 }) {
   const [accountId, setAccountId] = useState("");
   if (loading && !investment) return <Skeleton className="h-40 w-full" aria-label="Carregando investimentos" />;
-  const selected = investment?.accounts.find(account => account.accountId === accountId);
+  const institutions = new Map(references.institutions.map(item => [item.id, item.name]));
+  const brokers = new Map(references.accounts.map(item => [item.id, institutions.get(item.institutionId ?? "")]));
+  const accounts = investment?.accounts.map(account => {
+    const broker = brokers.get(account.accountId);
+    const label = broker ? `${broker} · ${account.name}` : account.name;
+    const ambiguous = !broker || investment.accounts.some(other => other.accountId !== account.accountId
+      && other.name === account.name && brokers.get(other.accountId) === broker);
+    return { ...account, name: ambiguous ? `${label} · ${account.accountId.slice(0, 8)}` : label };
+  }) ?? [];
+  const selected = accounts.find(account => account.accountId === accountId);
   const scope = selected ?? investment?.consolidated;
 
-  const historyAccount = selected ?? (investment?.accounts.length === 1 ? investment.accounts[0] : undefined);
+  const historyAccount = selected ?? (accounts.length === 1 ? accounts[0] : undefined);
 
   return <div className="grid gap-4 pb-6">
     <div className="flex flex-wrap items-end gap-2">
-      {investment && <Field className="w-full sm:w-64">
+      {investment && <Field className="min-w-0 w-full sm:w-80">
         <FieldLabel htmlFor="investment-account">Conta de investimento</FieldLabel>
         <NativeSelect id="investment-account" className="w-full" value={selected?.accountId ?? ""} onChange={event => setAccountId(event.target.value)}>
           <option value="">Todas as contas</option>
-          {investment.accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}
+          {accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}
         </NativeSelect>
       </Field>}
       <Button type="button" disabled={createDisabled} onClick={onCreate}>Cadastrar conta</Button>
