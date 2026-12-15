@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema } from "./primitives.js";
+import { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema } from "./primitives.ts";
 
 const labelSchema = z.string().trim().min(1).max(200);
 const descriptionSchema = z.string().trim().min(1).max(500);

@@ -1,13 +1,13 @@
 import { z } from "zod";
 
-import { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema, openingDebtAmountSchema, positiveMinorAmountSchema } from "./primitives.js";
+import { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema, openingDebtAmountSchema, positiveMinorAmountSchema } from "./primitives.ts";
 
-export { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema, positiveMinorAmountSchema } from "./primitives.js";
+export { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema, positiveMinorAmountSchema } from "./primitives.ts";
 
 // Records remain sparse, including empty periods; literal record keys are exhaustive in Zod.
 const currencyMapKeySchema = z.string().refine(value => currencySchema.safeParse(value).success, "Somente BRL é suportado");
 function isIanaTimeZone(value: string): boolean { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }
-export { financialCycleAt } from "./financial-cycle.js";
+export { financialCycleAt } from "./financial-cycle.ts";
 export const financialCycleStartDaySchema = z.number().int().min(1).max(31);
 export const dashboardPreferencesSchema = z.object({
   cycleStartDay: financialCycleStartDaySchema,
@@ -320,7 +320,7 @@ export const usernameSchema = z.string().trim().toLowerCase().regex(/^[a-z0-9][a
 export const loginSchema = z.object({ username: usernameSchema, password: z.string().min(1).max(1024) });
 export const authSessionSchema = z.object({ authenticated: z.boolean(), csrfToken: z.string().nullable(), user: z.object({ id: idSchema, username: usernameSchema }).nullable() });
 
-export * from "./pluggy.js";
+export * from "./pluggy.ts";
 
 export const pluggyReviewActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("link"), transactionId: idSchema }).strict(),
