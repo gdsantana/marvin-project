@@ -310,7 +310,9 @@ Não use atualização automática irrestrita. Voltar a uma imagem antiga não d
 
 ## Limpeza financeira preservando login e categorias
 
-`db:wipe` é uma operação destrutiva executada pela role `marvin_migrator`. Apaga instituições, contas, cartões, lançamentos, faturas, parcelas, previsões, solicitações do Hermes e chaves de idempotência. Preserva o usuário, as sessões, as categorias (incluindo subcategorias e arquivadas), o schema e as migrations. Após a limpeza, cadastre as contas e os cartões com os saldos iniciais desejados.
+`db:wipe` é uma operação destrutiva executada pela role `marvin_migrator`. Apaga instituições, contas, cartões, lançamentos, faturas, parcelas, previsões, todas as versões das posições de investimento, solicitações do Hermes e chaves de idempotência. Preserva o usuário, as sessões, as categorias (incluindo subcategorias e arquivadas), o schema e as migrations.
+
+Na Pluggy, a limpeza remove os vínculos com contas locais, as rodadas de conferência, as observações e os previews. Libera os bloqueios de sincronização e preserva a configuração, a credencial cifrada e as conexões cadastradas. Após a limpeza, cadastre as contas e os cartões com os saldos iniciais desejados e refaça os vínculos antes de retomar a conferência.
 
 Pause o proxy e o Hermes, pare Web e MCP e teste a restauração do [backup](#backup-postgresql) em uma base isolada antes da limpeza. Confira o servidor e o nome da base exibidos pelo comando. Digite `APAGAR <nome-da-base>` no terminal só quando estiver pronto para apagar os dados dessa base.
 

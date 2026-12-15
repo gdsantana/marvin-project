@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  investmentPositionHistoryResponseSchema, investmentPositionInputSchema, investmentPositionQuerySchema,
   correctOpeningBalanceSchema, accountsResponseSchema, categoriesResponseSchema, creditCardSettingsSchema, createAccountSchema, createCashbackSchema, domainErrorCodeSchema,
   createCategorySchema, createCreditPurchaseSchema, createExpenseForecastSchema, createExpenseSchema, createIncomeSchema,
   createInstitutionSchema, createRefundSchema, createTransferSchema, createdIdResponseSchemaEnvelope,
@@ -39,6 +40,11 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
     const route = path.join("/");
     const { service } = financeApplication();
     const url = new URL(request.url);
+    if (route === "investments/positions") {
+      const parsed = investmentPositionQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!parsed.success) return validationError(parsed.error);
+      return json(await service.investmentPositionHistory(parsed.data.accountId), 200, investmentPositionHistoryResponseSchema);
+    }
     if (route === "institutions") return json(await service.listInstitutions(), 200, institutionsResponseSchema);
     if (route === "accounts") {
       return json(await service.listAccounts(), 200, accountsResponseSchema);
@@ -133,6 +139,12 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       return result;
     };
 
+    if (route === "investments/positions") {
+      const parsed = investmentPositionInputSchema.safeParse(raw);
+      if (!parsed.success) return validationError(parsed.error);
+      const source = access.client === "mcp" ? "hermes" : "manual";
+      return json({ id: await service.recordInvestmentPosition(parsed.data, key, source) }, 201, createdIdResponseSchemaEnvelope);
+    }
     if (route === "institutions") {
       const parsed = createInstitutionSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);

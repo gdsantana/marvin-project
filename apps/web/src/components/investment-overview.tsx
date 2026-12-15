@@ -12,7 +12,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart } from "./finance-charts";
 import { formatCurrencyMinor, formatDate } from "./finance-format";
+import { InvestmentPositions } from "./investment-positions";
 import { investmentCategoryLabels } from "./investment-categories";
+import type { References } from "./workspace-types";
 
 const colors = ["var(--chart-income)", "var(--chart-2)", "var(--chart-3)", "#b9a5f6"];
 const percentFormat = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
@@ -66,7 +68,7 @@ export function InvestmentAllocationCard({ opening, linked = false, openingDate 
 export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: InvestmentScope; bankCashMinor?: string; to: string }) {
   const metrics = [
     ...(bankCashMinor === undefined ? [] : [{ label: "Saldo bancário", amount: bankCashMinor }]),
-    { label: "Caixa na corretora", amount: scope.cashMinor },
+    { label: "Caixa pelos lançamentos", amount: scope.cashMinor },
     { label: "Aportes no período", amount: scope.contributionMinor, count: scope.contributionCount },
     { label: "Devoluções de caixa", amount: scope.cashReturnMinor, count: scope.cashReturnCount },
   ];
@@ -86,26 +88,41 @@ export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: Inv
   </Card>;
 }
 
-export function InvestmentOverview({ investment, to, loading, createDisabled, onCreate, onTransfer }: {
-  investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; onCreate: () => void; onTransfer: () => void;
+export function InvestmentOverview({ investment, references, to, loading, createDisabled, onCreate, onTransfer, csrf, reloadToken }: {
+  references: Pick<References, "accounts" | "institutions">;
+  investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; onCreate: () => void; onTransfer: () => void; csrf: string; reloadToken: number;
 }) {
   const [accountId, setAccountId] = useState("");
   if (loading && !investment) return <Skeleton className="h-40 w-full" aria-label="Carregando investimentos" />;
-  const selected = investment?.accounts.find(account => account.accountId === accountId);
+  const institutions = new Map(references.institutions.map(item => [item.id, item.name]));
+  const brokers = new Map(references.accounts.map(item => [item.id, institutions.get(item.institutionId ?? "")]));
+  const accounts = investment?.accounts.map(account => {
+    const broker = brokers.get(account.accountId);
+    const label = broker ? `${broker} · ${account.name}` : account.name;
+    const ambiguous = !broker || investment.accounts.some(other => other.accountId !== account.accountId
+      && other.name === account.name && brokers.get(other.accountId) === broker);
+    return { ...account, name: ambiguous ? `${label} · ${account.accountId.slice(0, 8)}` : label };
+  }) ?? [];
+  const selected = accounts.find(account => account.accountId === accountId);
   const scope = selected ?? investment?.consolidated;
+
+  const historyAccount = selected ?? (accounts.length === 1 ? accounts[0] : undefined);
 
   return <div className="grid gap-4 pb-6">
     <div className="flex flex-wrap items-end gap-2">
-      {investment && <Field className="w-full sm:w-64">
+      {investment && <Field className="min-w-0 w-full sm:w-80">
         <FieldLabel htmlFor="investment-account">Conta de investimento</FieldLabel>
         <NativeSelect id="investment-account" className="w-full" value={selected?.accountId ?? ""} onChange={event => setAccountId(event.target.value)}>
           <option value="">Todas as contas</option>
-          {investment.accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}
+          {accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}
         </NativeSelect>
       </Field>}
       <Button type="button" disabled={createDisabled} onClick={onCreate}>Cadastrar conta</Button>
       {investment && <Button type="button" variant="outline" disabled={createDisabled} onClick={onTransfer}>Transferir entre contas</Button>}
     </div>
+    {historyAccount
+      ? <InvestmentPositions key={historyAccount.accountId} account={historyAccount} csrf={csrf} reloadToken={reloadToken} />
+      : investment && <p className="text-sm text-muted-foreground">Selecione uma corretora para registrar ou consultar posições da carteira.</p>}
     {scope && <InvestmentCashSummary scope={scope} bankCashMinor={selected ? undefined : investment?.bankCashMinor} to={to} />}
     <InvestmentAllocationCard key={selected?.accountId ?? "all"} opening={scope?.openingByCategory} openingDate={selected?.openingDate} />
   </div>;

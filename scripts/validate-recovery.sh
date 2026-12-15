@@ -117,9 +117,16 @@ snapshot() {
         SELECT 'categories', count(*) FROM categories UNION ALL
         SELECT 'credit_card_settings', count(*) FROM credit_card_settings UNION ALL
         SELECT 'expense_forecasts', count(*) FROM expense_forecasts UNION ALL
+        SELECT 'investment_positions', count(*) FROM investment_positions UNION ALL
         SELECT 'idempotency_claims', count(*) FROM idempotency_claims UNION ALL
         SELECT 'installment_plans', count(*) FROM installment_plans UNION ALL
         SELECT 'institutions', count(*) FROM institutions UNION ALL
+        SELECT 'pluggy_account_links', count(*) FROM pluggy_account_links UNION ALL
+        SELECT 'pluggy_connections', count(*) FROM pluggy_connections UNION ALL
+        SELECT 'pluggy_observations', count(*) FROM pluggy_observations UNION ALL
+        SELECT 'pluggy_review_previews', count(*) FROM pluggy_review_previews UNION ALL
+        SELECT 'pluggy_runs', count(*) FROM pluggy_runs UNION ALL
+        SELECT 'pluggy_settings', count(*) FROM pluggy_settings UNION ALL
         SELECT 'statement_payments', count(*) FROM statement_payments UNION ALL
         SELECT 'transaction_revisions', count(*) FROM transaction_revisions UNION ALL
         SELECT 'transactions', count(*) FROM transactions
