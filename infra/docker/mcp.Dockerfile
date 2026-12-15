@@ -12,5 +12,7 @@ COPY apps/mcp apps/mcp
 COPY packages/contracts packages/contracts
 RUN pnpm --filter @finance/mcp build
 ENV NODE_ENV=production MCP_PORT=3001
+# Exercise the compiled server with the same Node module resolution as CMD.
+RUN node --test apps/mcp/dist/*.test.js
 EXPOSE 3001
 CMD ["node", "apps/mcp/dist/index.js"]

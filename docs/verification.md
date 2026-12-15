@@ -1,5 +1,18 @@
 # Auditoria dos requisitos do MVP
 
+## Inicialização do MCP compilado — 15/12/2026
+
+Com Node 24.22.0, os quatro testes compilados da `v0.8.0` passaram. Na `v0.9.0`, o Node não encontrou `financial-cycle.js` e, na `v0.10.0`, não encontrou `primitives.js`. O pacote `@finance/contracts` exporta diretamente `src/index.ts`, então suas referências internas precisam apontar para os arquivos `.ts` presentes na imagem. O carregador `tsx` dos testes de desenvolvimento resolvia as referências `.js` e ocultava o erro.
+
+O Dockerfile do MCP executa a mesma verificação de módulos que pode ser repetida na raiz do repositório após instalar as dependências:
+
+```bash
+pnpm --filter @finance/mcp build
+NODE_ENV=production node --test apps/mcp/dist/*.test.js
+```
+
+Após a correção, os cinco testes passaram em uma instalação limpa com o lockfile congelado. O comando da imagem, `node apps/mcp/dist/index.js`, respondeu HTTP 200 em `/healthz`, recusou acessos sem token e completou o `initialize` autenticado com e sem Pluggy. Os testes usaram credenciais fictícias. `pnpm typecheck`, `pnpm lint` e `pnpm build` passaram. O daemon Docker local estava indisponível, portanto esta verificação não cobre a execução do container no homelab.
+
 ## Separação PostgreSQL de runtime e migrations — 07/11/2026
 
 Implementação do [ADR 0012](adr/0012-database-runtime-and-migration-roles.md), com provisionamento técnico separado do login da plataforma. Nenhuma role, grant, senha ou migration foi aplicada em banco real do homelab.
