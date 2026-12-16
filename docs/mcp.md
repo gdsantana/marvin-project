@@ -2,7 +2,7 @@
 
 `apps/mcp` usa o SDK oficial `@modelcontextprotocol/sdk` com HTTP Streamable em `/mcp`. Hermes envia `Authorization: Bearer <MCP_HERMES_BEARER_TOKEN>`. Cada requisição MCP cria servidor/transporte stateless e libera ambos quando a resposta HTTP fecha.
 
-O endpoint público `GET /healthz` retorna somente `{ "ok": true, "data": { "status": "ok" } }`. Requisições MCP têm limite de 64 KiB; JSON inválido retorna 400 e corpo acima do limite retorna 413. O servidor não registra tokens, cabeçalhos de autorização, mensagens nem payloads financeiros.
+O endpoint público `GET /healthz` retorna `data.status` e `data.version`. A versão também consta em `initialize` como `serverInfo.version`. Após atualizar o servidor, reconecte o cliente e confira `tools/list`. Requisições MCP têm limite de 64 KiB; JSON inválido retorna 400 e corpo acima do limite retorna 413. O servidor não registra tokens, cabeçalhos de autorização, mensagens nem payloads financeiros.
 
 ## Credenciais e URL
 
@@ -122,6 +122,10 @@ O endpoint opcional `/mcp/pluggy` usa um bearer exclusivo e contém duas ferrame
 A configuração e a aprovação pertencem à sessão Web. O cron chama o disparo privado com uma credencial distinta. A credencial do MCP de revisão acessa somente a fila e as propostas. Consulte [configuração no Hermes](deployment.md#agendar-a-conferência).
 
 ## Reserva de emergência
+
+Ao criar uma conta, envie os totais em `openingInvestments` e a parcela destinada à reserva em `openingReserveByCategory`. Para classificar uma aplicação existente, consulte `get_investment_positions` e `get_investment_lots`. Confirme conta, classe, valor, direção e data. Use `reclassify_investment_position` para mover parte ou todo o saldo da classe. Copie `referenceOn` e `expectedPositionId` da posição mais recente. Use null como ID só na abertura sem registro. Informe `accountId`, `category`, `amountMinor`, `fromPurpose`, `toPurpose`, `idempotencyKey` e, quando confirmada, `liquidity` ao reservar. Confira o resumo após a escrita. Para lotes use a operação `reclassify` por quantidade. Nunca infira o principal líquido. Se o saldo anterior da reserva tiver liquidez desconhecida, omita o prazo ou confirme a classe inteira em `record_investment_position`. Ao corrigir uma abertura com `usesOpeningCash: true`, mantenha o campo verdadeiro. Use `false` apenas ao substituí-la por um extrato confirmado. Após conflito de versão, consulte novamente e confirme o saldo antes de reenviar.
+
+Para meta em meses, envie `goalMonths` inteiro positivo e `goalMinor` nulo. Se ambos estiverem ausentes na configuração pretendida, envie apenas `goalMinor` nulo além das categorias e versão. A meta não classifica dinheiro. Se `financialWealthMinor` for nulo, informe `knownFinancialWealthMinor` como parcial.
 
 Consulte `get_monthly_summary` para ler `investments.portfolio.reserve`, `strategic`, liquidez, patrimônio e `investments.reserve` com meta, progresso e cobertura. Mesmo sem corretora, uma configuração já salva aparece em `investments.reserve.settings`. Use `configure_emergency_reserve` com a versão vigente, meta em centavos e lista completa de IDs de categorias essenciais confirmadas. Reutilize a chave de idempotência em tentativas do mesmo pedido.
 

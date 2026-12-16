@@ -11,7 +11,8 @@ RUN pnpm install --frozen-lockfile
 COPY apps/mcp apps/mcp
 COPY packages/contracts packages/contracts
 RUN pnpm --filter @finance/mcp build
-ENV NODE_ENV=production MCP_PORT=3001
+ARG MARVIN_MCP_VERSION=dev
+ENV NODE_ENV=production MCP_PORT=3001 MARVIN_MCP_VERSION=${MARVIN_MCP_VERSION}
 # Exercise the compiled server with the same Node module resolution as CMD.
 RUN node --test apps/mcp/dist/*.test.js
 EXPOSE 3001

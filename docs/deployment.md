@@ -62,6 +62,8 @@ O serviço `migrate` é uma execução única sob demanda, não é iniciado em `
 
 Após as migrations, `db:bootstrap-categories` cadastra 10 categorias de despesa e 3 de receita, sem contas ou lançamentos fictícios. Pode ser repetido: insere somente categorias raiz ausentes por nome e tipo, comparando nomes sem diferença de maiúsculas/minúsculas e espaços externos. Categorias existentes, inclusive arquivadas, não são alteradas. A carga é atômica e bloqueia escritas na tabela de categorias brevemente para serializar execuções concorrentes. Não execute `db:seed` em produção: ele limpa dados e cria uma carga fictícia.
 
+Antes de atualizar a Web e o MCP, aplique as migrations aditivas 0015 e 0016 pelo procedimento do migrador. O build de release passa a tag em `MARVIN_MCP_VERSION` à imagem MCP. Builds sem tag mostram `dev`. Confira `/healthz` e o catálogo de ferramentas após reconectar o Hermes.
+
 Health checks consultam `pg_isready`, `/api/health` e `/healthz`, sem retornar dados privados. `unhealthy` não reinicia container por si só; `unless-stopped` reinicia processos que saírem. Web depende de DB saudável e MCP depende de web saudável.
 
 ## HTTPS privado com Nginx Proxy Manager

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
 import test from "node:test";
+import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WebApiClient } from "./api-client.js";
-import { createMcpApp } from "./server.js";
+import { createMcpApp, serverVersion } from "./server.js";
 
 const token = "hermes-secret-that-is-at-least-32-bytes-long";
 const apiToken = "api-secret-that-is-distinct-and-long-enough";
@@ -19,7 +20,7 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     if (url.pathname === "/api/v1/investments/lots/preview") return Response.json({ ok: true, data: {
       cashMinor: "0", contributionMinor: "0", releasedMinor: "0", grossResultMinor: "0", realizedMinor: "0", allocations: [],
     } });
-    if (url.pathname === "/api/v1/investments/lots" || url.pathname === "/api/v1/investments/positions" || url.pathname === "/api/v1/investments/reserve") return Response.json({
+    if (url.pathname === "/api/v1/investments/lots" || url.pathname === "/api/v1/investments/positions" || url.pathname === "/api/v1/investments/positions/reclassify" || url.pathname === "/api/v1/investments/reserve") return Response.json({
       ok: true, data: init?.method === "POST" ? { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } : [],
     });
     if (url.pathname === "/api/v1/accounts" && init?.method === "POST") return Response.json({ ok: true, data: { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } }, { status: 201 });
@@ -97,14 +98,25 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
 
   try {
     const health = await fetch(`http://127.0.0.1:${address.port}/healthz`);
-    assert.deepEqual(await health.json(), { ok: true, data: { status: "ok" } });
+    assert.deepEqual(await health.json(), { ok: true, data: { status: "ok", version: serverVersion } });
     const unauthorized = await fetch(`http://127.0.0.1:${address.port}/mcp`, { method: "POST" });
     assert.equal(unauthorized.status, 401);
     assert.doesNotMatch(await unauthorized.text(), /api-secret|hermes-secret/);
     await client.connect(transport);
     const { tools } = await client.listTools();
     const accountId = "fc67c6e4-714a-4cc6-9a44-577b50a98456";
-    const position = { accountId, referenceOn: "2026-01-31", cashMinor: "0", byCategory: { stocks: "0" } };
+    assert.equal(client.getServerVersion()?.version, serverVersion);
+    const properties = (name: string) => tools.find(tool => tool.name === name)!.inputSchema.properties!;
+    const purpose = properties("record_investment_position").purpose;
+    const fields = z.object({ properties: z.record(z.string(), z.unknown()) });
+    const reserveMap = fields.parse(fields.parse(purpose).properties.reserveByCategory);
+    assert.deepEqual(Object.keys(reserveMap.properties).sort(), ["crypto", "fixed_income", "real_estate_funds", "stocks"]);
+    assert.deepEqual(z.object({ type: z.string() }).parse(reserveMap.properties.fixed_income), { type: "string" });
+    assert.ok(properties("create_account").openingReserveByCategory);
+    assert.ok(properties("configure_emergency_reserve").goalMonths);
+    assert.ok(properties("reclassify_investment_position").expectedPositionId);
+    const position = { accountId, referenceOn: "2026-01-31", cashMinor: "0", byCategory: { stocks: "0" },
+      purpose: { reserveByCategory: { fixed_income: "1696187" } } };
     const history = await client.callTool({ name: "get_investment_positions", arguments: { accountId } });
     assert.ok(!history.isError);
     assert.equal(requests.at(-1)?.url, `http://web.test/api/v1/investments/positions?accountId=${accountId}`);
@@ -128,6 +140,13 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     assert.deepEqual(requests.at(-1)?.body, position);
     assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "portfolio-test");
     assert.equal(requests.at(-1)?.headers.get("authorization"), `Bearer ${apiToken}`);
+    const move = { accountId, referenceOn: "2026-01-31", expectedPositionId: null, category: "fixed_income",
+      amountMinor: "1696187", fromPurpose: "strategic", toPurpose: "reserve" };
+    const moved = await client.callTool({ name: "reclassify_investment_position", arguments: { ...move, idempotencyKey: "move-reserve" } });
+    assert.ok(!moved.isError);
+    assert.deepEqual(requests.at(-1)?.body, move);
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/investments/positions/reclassify");
+    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "move-reserve");
     assert.ok(tools.some(tool => tool.name === "get_accounts"));
     assert.ok(tools.some(tool => tool.name === "get_card_settings"));
     assert.ok(tools.some(tool => tool.name === "configure_card"));
