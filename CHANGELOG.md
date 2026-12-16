@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/gdsantana/marvin-project/compare/v0.11.0...v0.11.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **investments:** show allocation for reported asset classes ([8c3ff6e](https://github.com/gdsantana/marvin-project/commit/8c3ff6e9590a243fad2de3bcab54013c0ae7bfe2)), closes [#66](https://github.com/gdsantana/marvin-project/issues/66)
+
 ## [0.11.0](https://github.com/gdsantana/marvin-project/compare/v0.10.1...v0.11.0) (2026-12-16)
 
 
