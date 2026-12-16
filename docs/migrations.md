@@ -93,3 +93,11 @@ Cria `investment_positions` com vínculo a contas de investimento, valores em ce
 `0012_meu_pluggy` cria seis tabelas para configuração, conexões, vínculos de contas, rodadas de conferência, observações e previews. A migration vem após `0011_investment_positions` no journal. O job de migrations aplica as permissões de runtime definidas em `packages/db/src/database-roles.ts`.
 
 **Bases de desenvolvimento que já receberam `0011_meu_pluggy`** exigem revisão do histórico de migrations antes de executar `db:migrate`. A versão anterior da branch já criou as tabelas que a migration 0012 tentará criar novamente. Confira o schema e o histórico em uma cópia isolada antes de atualizar uma base com dados a preservar.
+
+### 0013 — Reserva de emergência
+
+Acrescenta `purpose` opcional a `investment_positions` e cria `reserve_settings` com versões encadeadas. Requer PostgreSQL 15 ou superior para a unicidade de valores nulos. O runtime tem SELECT e INSERT. A limpeza financeira inclui as configurações da reserva.
+
+### 0014 — Ativos e lotes
+
+`0014_investment_lots` adiciona o tipo de transação `investment` e cria `investment_assets` e `investment_events` com SELECT e INSERT para o runtime. A versão da conta é única por evento. A migration preserva os extratos e não gera lotes automaticamente. A limpeza financeira inclui as duas tabelas. Confira o corte por conta no modelo §24.

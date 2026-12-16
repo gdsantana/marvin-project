@@ -92,6 +92,20 @@
       "when": 1796976000000,
       "tag": "0012_meu_pluggy",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797292800000,
+      "tag": "0013_emergency_reserve",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797379200000,
+      "tag": "0014_investment_lots",
+      "breakpoints": true
     }
   ]
 }

@@ -120,3 +120,19 @@ registra somente a operação de compra. Custos, lotes, resgates, rendimentos,
 valorização e precisão de quantidades continuam sujeitos às decisões de §17.7.
 
 Issue: [#25](https://github.com/gdsantana/marvin-project/issues/25).
+
+### Finalidade das posições agregadas (#63)
+
+O extrato continua agregado por conta, data e classe. Os valores da carteira estratégica e da reserva são informados separadamente, mesmo quando ambos pertencem à mesma classe. A reserva tem liquidez declarada. Essa granularidade permite reclassificar parte da renda fixa sem criar ativos fictícios. A posição é uma fotografia completa da classificação naquela data. A finalidade anterior não determina automaticamente o valor da reserva no próximo extrato.
+
+Para a visão patrimonial, o caixa do extrato substitui o caixa da corretora até aquela data. Somam-se os lançamentos posteriores e as posições vigentes uma única vez. O saldo contábil continua independente. O rendimento acumulado em reais pode vir do extrato ou da diferença entre saldo e principal líquido confirmado por finalidade. A variação entre extratos inclui fluxos e não determina o ganho. Essa decisão não estabelece política de custo por lote nem taxa de retorno anualizada.
+
+## Decisão para contas com lotes
+
+O [desenho por ativo e compra](../../specs/investimentos/design.md) resolve parte do §17.7. Cada compra constitui um lote. A pessoa seleciona explicitamente os lotes do mesmo ativo e as quantidades na saída. O custo inclui despesas de aquisição. A baixa proporcional usa divisão inteira e deixa centavos residuais no saldo até a última saída. O rateio do líquido segue os brutos acumulados na ordem enviada. Quantidade e preço unitário aceitam oito casas decimais. O produto arredonda ao centavo mais próximo, com meio centavo para cima.
+
+O valor informado vale até novo reajuste. A compra sem avaliação começa pelo bruto aplicado. Curva e mercado são referências independentes e só alteram o patrimônio com confirmação. A taxa de mercado preserva a contratação. Corrigir condições exige motivo e novo evento. Juros entram no recebimento, amortizações reduzem principal e custo, e o saldo pós-pagamento substitui a avaliação. Taxas e impostos informados reduzem o bruto uma vez. A classificação do resultado fica em investimentos.
+
+O resultado realizado permanece na finalidade vigente no recebimento ou saída. A divisão de quantidades rateia rendimento fixo e projeção em reais com o resíduo na parcela original. A liquidação integral exige saída, inclusive quando o extrato a descreve como última amortização.
+
+A primeira operação congela a base agregada conciliada da conta. A abertura pode debitar a diferença integral de caixa atribuída pelo usuário a aplicações antigas, com confirmação explícita da versão do extrato e do valor. A partir do corte, usamos caixa contábil, saldo ainda sem identificação e lotes, conforme §24. Só aceitamos operações liquidadas em ordem cronológica. Não calculamos índices, tributos ou cotações automaticamente.

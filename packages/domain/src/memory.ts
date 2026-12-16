@@ -1,3 +1,4 @@
+import type { InvestmentAsset, LotEvent, ReserveSettings } from "@finance/contracts";
 import {
   DomainError,
   type Account, type Allocation, type Entry, type FinanceRepository, type Statement,
@@ -5,10 +6,14 @@ import {
   type ExpenseForecast, type StoredInvestmentPosition, type TransactionRevision, type CardSettings,
 } from "./index.js";
 
+
 export class MemoryRepository implements FinanceRepository {
   institutions = new Map<string, { id: string; name: string; isArchived: boolean }>();
   accounts = new Map<string, Account>(); categories = new Map<string, { id: string; type: "income" | "expense"; isArchived: boolean; name: string; parentId: string | null }>();
   transactions = new Map<string, Transaction>(); entries: Entry[] = []; allocations: Allocation[] = [];
+  reserve: ReserveSettings = { version: null, goalMinor: null, essentialCategoryIds: [] };
+  assets: InvestmentAsset[] = [];
+  events: LotEvent[] = [];
   positions: StoredInvestmentPosition[] = [];
   forecasts = new Map<string, ExpenseForecast>(); revisions: TransactionRevision[] = [];
   settings = new Map<string, CardSettings & { accountId: string }>();
@@ -17,19 +22,29 @@ export class MemoryRepository implements FinanceRepository {
   transactionCount = 0;
   reportingLoadCount = 0;
 
-  private pending: Promise<void> = Promise.resolve();
-
-  transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
-    const result = this.pending.then(() => this.run(work));
-    this.pending = result.then(() => {}, () => {});
-    return result;
-  }
-
-  private async run<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
+  async transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
     this.transactionCount++;
-    const snapshot = { positions: [...this.positions], institutions: new Map(this.institutions), accounts: new Map(this.accounts), categories: new Map(this.categories), transactions: new Map(this.transactions), entries: [...this.entries], allocations: [...this.allocations], forecasts: new Map(this.forecasts), revisions: [...this.revisions], settings: new Map(this.settings), statements: new Map(this.statements), items: [...this.items], plans: new Map(this.plans), payments: [...this.payments], idempotency: new Map([...this.idempotency].map(([key, value]) => [key, { ...value }])) };
+    const snapshot = { assets: [...this.assets], events: [...this.events], reserve: this.reserve, positions: [...this.positions], institutions: new Map(this.institutions), accounts: new Map(this.accounts), categories: new Map(this.categories), transactions: new Map(this.transactions), entries: [...this.entries], allocations: [...this.allocations], forecasts: new Map(this.forecasts), revisions: [...this.revisions], settings: new Map(this.settings), statements: new Map(this.statements), items: [...this.items], plans: new Map(this.plans), payments: [...this.payments], idempotency: new Map([...this.idempotency].map(([key, value]) => [key, { ...value }])) };
     const tx: TransactionContext = {
-      investmentPositions: { list: async accountId => this.positions.filter(row => row.accountId === accountId && !this.positions.some(other => other.replacesId === row.id)), insert: async position => { this.positions.push(position); } },
+      investments: {
+        assets: async () => this.assets,
+        addAsset: async asset => { this.assets.push(asset); },
+        events: async (accountId, through) => this.events.filter(row => (!accountId || row.accountId === accountId) && (!through || row.on <= through)),
+        append: async event => { this.events.push(event); },
+      },
+      reserveSettings: {
+        get: async () => this.reserve,
+        insert: async (input, version) => {
+          if (this.reserve.version !== input.version) throw new DomainError("CONFLICT", "Versão desatualizada");
+          this.reserve = { ...input, version };
+        },
+      },
+      investmentPositions: {
+        latest: async to => this.positions.filter(row => row.referenceOn <= to && !this.positions.some(other => other.replacesId === row.id))
+          .sort((a, b) => a.referenceOn.localeCompare(b.referenceOn)),
+        list: async accountId => this.positions.filter(row => row.accountId === accountId && !this.positions.some(other => other.replacesId === row.id)),
+        insert: async position => { this.positions.push(position); },
+      },
       institutions: { get: async id => this.institutions.get(id) ?? null, save: async value => { this.institutions.set(value.id, value); }, list: async () => [...this.institutions.values()] },
       accounts: {
         correctOpeningBalance: async (id, openingBalanceMinor) => { const account = this.accounts.get(id)!; this.accounts.set(id, { ...account, openingBalanceMinor }); },
@@ -39,7 +54,7 @@ export class MemoryRepository implements FinanceRepository {
       categories: { get: async id => this.categories.get(id) ?? null, save: async category => { this.categories.set(category.id, category); }, list: async () => [...this.categories.values()] },
       transactions: {
         save: async transaction => { this.transactions.set(transaction.id, transaction); }, get: async id => this.transactions.get(id) ?? null,
-        list: async (from, to) => [...this.transactions.values()].reverse().filter(transaction => transaction.occurredOn >= from && transaction.occurredOn <= to).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)),
+        list: async (from, to) => [...this.transactions.values()].filter(transaction => transaction.occurredOn >= from && transaction.occurredOn <= to),
         findByIdempotency: async key => { const item = [...this.transactions.values()].find(transaction => transaction.idempotencyKey === key); return item ? { transaction: item, payload: null } : null; },
       },
       entries: {
@@ -73,7 +88,7 @@ export class MemoryRepository implements FinanceRepository {
         findByClosingDate: async (card, closing) => [...this.statements.values()].find(statement => statement.cardAccountId === card && statement.closingOn === closing) ?? null,
         list: async card => [...this.statements.values()].filter(statement => statement.cardAccountId === card),
         save: async statement => { this.statements.set(statement.id, statement); },
-        setOpeningDebt: async (id, openingDebtMinor, status) => { this.statements.set(id, { ...this.statements.get(id)!, openingDebtMinor, ...(status && { status }) }); },
+        setOpeningDebt: async (id, openingDebtMinor) => { this.statements.set(id, { ...this.statements.get(id)!, openingDebtMinor }); },
         addItems: async values => { const result = values.map(value => ({ ...value, id: crypto.randomUUID() })); this.items.push(...result); return result; },
         items: async id => this.items.filter(item => item.statementId === id),
       },

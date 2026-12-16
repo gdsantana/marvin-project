@@ -1,6 +1,12 @@
-import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, financialCycleAt, investmentCategorySchema, investmentPositionInputSchema, openingInvestmentsSchema } from "@finance/contracts";
+import { DomainError } from "./domain-error.ts";
+export { DomainError } from "./domain-error.ts";
+import { applyLot, initialBook, projectLots } from "./investment-lots.ts";
+
+import { assetInputSchema, lotCommandSchema, type InvestmentAsset, type LotCommand, type LotEvent } from "@finance/contracts";
+export type { InvestmentAsset, LotEvent } from "@finance/contracts";
+import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, financialCycleAt, investmentCategorySchema, investmentPositionInputSchema, openingInvestmentsSchema, reserveSettingsSchema, type ReserveSettings } from "@finance/contracts";
 import type {
-  AccountType, InvestmentFlow, InvestmentPosition, InvestmentPositionInput, InvestmentSummary, CreateAccountInput,
+  AccountType, InvestmentFlow, InvestmentPosition, InvestmentPositionInput, Portfolio, InvestmentSummary, CreateAccountInput,
   CreateStatementAdjustmentInput, CreateCashbackInput, CreateCreditPurchaseInput, CreateExpenseInput, CreateIncomeInput, CreateRefundInput,
   AllocateOpeningDebtInput, CreateStatementInput, CreateTransferInput, DomainErrorCode, PayStatementInput,
   PreviewTransactionInput, PreviewTransactionOutput, CreateExpenseForecastInput, CategoryReport, SpendingReport,
@@ -36,8 +42,19 @@ export type StoredInvestmentPosition = InvestmentPositionInput & {
 export type ReportingData = { transactions: Transaction[]; entries: Entry[]; allocations: Allocation[]; revisions: TransactionRevision[]; accounts: Account[]; categories: Category[] };
 
 export interface TransactionContext {
+  readonly investments: {
+    assets(): Promise<InvestmentAsset[]>;
+    addAsset(asset: InvestmentAsset, source: LotEvent["source"]): Promise<void>;
+    events(accountId?: UUID, through?: string): Promise<LotEvent[]>;
+    append(event: LotEvent): Promise<void>;
+  };
+  readonly reserveSettings: {
+    get(): Promise<ReserveSettings>;
+    insert(settings: ReserveSettings, id: UUID, source: StoredInvestmentPosition["source"]): Promise<void>;
+  };
   readonly investmentPositions: {
     list(accountId: UUID): Promise<StoredInvestmentPosition[]>;
+    latest(to: string): Promise<Pick<StoredInvestmentPosition, "accountId" | "referenceOn" | "cashMinor" | "byCategory" | "purpose">[]>;
     insert(position: StoredInvestmentPosition): Promise<void>;
   };
   readonly reporting: { load(): Promise<ReportingData> };
@@ -70,11 +87,8 @@ export interface FinanceRepository {
   transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T>;
 }
 
-export class DomainError extends Error {
-  constructor(readonly code: DomainErrorCode, message: string, readonly details?: Record<string, unknown>) { super(message); this.name = "DomainError"; }
-}
-
 const fail = (code: DomainErrorCode, message: string, details?: Record<string, unknown>): never => { throw new DomainError(code, message, details); };
+const todayInBrazil = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
 const isBank = (type: AccountType | undefined) => type === "checking" || type === "savings";
 
 function investmentTransfer<T extends { amountMinor: bigint }>(kind: string, entries: T[], accountType: (entry: T) => AccountType | undefined) {
@@ -121,6 +135,59 @@ function splitByCurrency<T extends { currency: string }>(rows: T[]): Map<string,
   return result;
 }
 
+function completePosition(account: Account, position: Pick<InvestmentPositionInput, "referenceOn" | "byCategory" | "purpose">) {
+  const classes = investmentCategorySchema.options;
+  if (classes.every(category => position.byCategory[category] !== undefined)) return true;
+  // Opening balances list only positive holdings. A pure reclassification preserves each class total.
+  const opening = account.openingInvestments;
+  return !!opening && position.referenceOn === account.openingDate && classes.every(category =>
+    BigInt(position.byCategory[category] ?? 0) + BigInt(position.purpose?.reserveByCategory[category] ?? 0) === BigInt(opening[category] ?? 0));
+}
+
+function emptyPortfolio(): Portfolio {
+  const empty = () => ({ byCategory: {}, amountMinor: "0", gainMinor: "0" });
+  return { strategic: empty(), reserve: empty(), liquidity: [], incomplete: false };
+}
+
+function portfolioFor({ accountId, byCategory, purpose }: Pick<InvestmentPositionInput, "accountId" | "byCategory" | "purpose">): Portfolio {
+  const portfolio = emptyPortfolio();
+  let strategic = 0n, reserve = 0n;
+  for (const category of investmentCategorySchema.options) {
+    const reserved = BigInt(purpose?.reserveByCategory[category] ?? 0);
+    const invested = BigInt(byCategory[category] ?? 0);
+    if (invested) portfolio.strategic.byCategory[category] = invested.toString();
+    if (reserved) {
+      portfolio.reserve.byCategory[category] = reserved.toString();
+      portfolio.liquidity.push({ accountId, category, amountMinor: reserved.toString(), terms: purpose?.liquidity?.[category] ?? null });
+    }
+    strategic += invested;
+    reserve += reserved;
+  }
+  portfolio.strategic.amountMinor = strategic.toString();
+  portfolio.reserve.amountMinor = reserve.toString();
+  portfolio.strategic.gainMinor = purpose?.strategicNetPrincipalMinor !== undefined
+    ? (strategic - BigInt(purpose.strategicNetPrincipalMinor)).toString() : purpose?.strategicGainMinor ?? (strategic ? null : "0");
+  portfolio.reserve.gainMinor = purpose?.reserveNetPrincipalMinor !== undefined
+    ? (reserve - BigInt(purpose.reserveNetPrincipalMinor)).toString() : purpose?.reserveGainMinor ?? (reserve ? null : "0");
+  return portfolio;
+}
+
+function mergePortfolio(total: Portfolio, current: Portfolio) {
+  total.incomplete ||= current.incomplete;
+  if (current.immediateMinor !== undefined) total.immediateMinor = (BigInt(total.immediateMinor ?? 0) + BigInt(current.immediateMinor)).toString();
+  total.liquidity.push(...current.liquidity);
+  for (const key of ["strategic", "reserve"] as const) {
+    const target = total[key], source = current[key];
+    target.amountMinor = (BigInt(target.amountMinor) + BigInt(source.amountMinor)).toString();
+    target.gainMinor = target.gainMinor === null || source.gainMinor === null ? null
+      : (BigInt(target.gainMinor) + BigInt(source.gainMinor)).toString();
+    for (const category of investmentCategorySchema.options) {
+      const amount = source.byCategory[category];
+      if (amount) target.byCategory[category] = (BigInt(target.byCategory[category] ?? 0) + BigInt(amount)).toString();
+    }
+  }
+}
+
 export class FinanceService {
   constructor(private readonly repository: FinanceRepository) {}
 
@@ -135,18 +202,175 @@ export class FinanceService {
     });
   }
 
+  investmentAssets() {
+    return this.repository.transaction(tx => tx.investments.assets());
+  }
+
+  async createInvestmentAsset(raw: Omit<InvestmentAsset, "id">, key: string, source: LotEvent["source"]) {
+    const parsed = assetInputSchema.safeParse(raw);
+    if (!parsed.success) return fail("VALIDATION_ERROR", "Confira os dados do ativo.");
+    const input = parsed.data;
+    return (await this.idempotent("createInvestmentAsset", key, { input, source }, async tx => {
+      if (["CDB", "LCI", "LCA", "TESOURO", "DEBÊNTURE"].includes(input.type.toUpperCase()) && input.category !== "fixed_income")
+        fail("VALIDATION_ERROR", "O tipo informado exige a classe renda fixa.");
+      if (input.category === "fixed_income" && !input.issuerId) fail("VALIDATION_ERROR", "Selecione o emissor do título.");
+      if (input.issuerId) {
+        const issuer = await tx.institutions.get(input.issuerId);
+        if (!issuer || issuer.isArchived) fail("NOT_FOUND", "Emissor não encontrado.");
+      }
+      const asset = { ...input, id: id() };
+      await tx.investments.addAsset(asset, source);
+      return asset.id;
+    })).value;
+  }
+
+  private async readLots(tx: TransactionContext, accountId: UUID, through: string) {
+    const account = await this.requireAccount(tx, accountId);
+    if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
+    const events = await tx.investments.events(accountId);
+    const assets = await tx.investments.assets();
+    const positions = await tx.investmentPositions.list(accountId);
+    const base = positions.filter(row => row.referenceOn <= (events[0]?.on ?? through))
+      .sort((a, b) => b.referenceOn.localeCompare(a.referenceOn))[0];
+    const portfolio = portfolioFor(base ?? { accountId, byCategory: account.openingInvestments ?? {} });
+    const cash = account.openingBalanceMinor + await tx.accounts.balance(accountId, through);
+    const book = initialBook(portfolio, cash.toString());
+    if (!events.length && base) {
+      book.basePositionId = base.id;
+      const debit = account.openingBalanceMinor + await tx.accounts.balance(accountId, base.referenceOn) - BigInt(base.cashMinor);
+      if (debit) book.reconciliation = { on: base.referenceOn, debitMinor: debit.toString() };
+    }
+    projectLots(book, assets, events, through, portfolio);
+    const data = await tx.reporting.load();
+    const reversed = new Set(data.transactions.filter(row => row.kind === "adjustment").map(row => row.relatedTransactionId));
+    const accounts = new Map(data.accounts.map(row => [row.id, row.type]));
+    const transfers = new Map(data.transactions.filter(row => row.kind === "transfer" && row.occurredOn <= through &&
+      !reversed.has(row.id)).map(row => [row.id, row]));
+    const incoming = new Set(data.entries.filter(row => row.amountMinor < 0n && isBank(accounts.get(row.accountId))).map(row => row.transactionId));
+    const used = new Map<UUID, bigint>();
+    for (const event of events) if (event.transferId) {
+      used.set(event.transferId, (used.get(event.transferId) ?? 0n) - BigInt(event.effect.cashMinor));
+    }
+    for (const entry of data.entries) {
+      if (entry.accountId !== accountId || entry.amountMinor <= 0n || !incoming.has(entry.transactionId)) continue;
+      const transfer = transfers.get(entry.transactionId);
+      if (!transfer) continue;
+      const available = entry.amountMinor - (used.get(transfer.id) ?? 0n);
+      if (available > 0n) book.transfers.push({ id: transfer.id, on: transfer.occurredOn, availableMinor: available.toString() });
+    }
+    return { book, assets, base, account, positions };
+  }
+
+  investmentLots(accountId: UUID) {
+    return this.repository.transaction(async tx => (await this.readLots(tx, accountId, todayInBrazil())).book);
+  }
+
+  private async prepareLot(tx: TransactionContext, raw: LotCommand) {
+    const parsed = lotCommandSchema.safeParse(raw);
+    if (!parsed.success) return fail("VALIDATION_ERROR", "Confira a operação de investimento.");
+    const input = parsed.data;
+    const { accountId, on, action } = input;
+    if (on > todayInBrazil()) fail("VALIDATION_ERROR", "Registre somente operações liquidadas até hoje.");
+    const { book, assets, base, account, positions } = await this.readLots(tx, accountId, on);
+    if (action.kind === "valuation" && action.observedAt && (Date.parse(action.observedAt) > Date.now() ||
+      action.observedAt.slice(0, 10) !== on)) fail("VALIDATION_ERROR", "Confira a data e a hora da avaliação.");
+    this.assertAfterOpening(account, on);
+    if (!book.version) {
+      if (positions.some(row => row.referenceOn > on)) fail("CONFLICT", "Inicie os lotes a partir do último extrato.");
+      if (base && !completePosition(account, base)) fail("CONFLICT", "Antes do corte, complete as classes do extrato.");
+    }
+    if ((action.kind === "buy" || action.kind === "opening") && action.basePositionId !== book.basePositionId)
+      fail("CONFLICT", "O extrato de abertura mudou. Atualize os lotes e simule novamente.");
+    const debit = action.kind === "opening" ? action.reconcileDebitMinor : undefined;
+    if (book.reconciliation && BigInt(book.reconciliation.debitMinor) < 0n)
+      fail("CONFLICT", "Caixa contábil abaixo do extrato. Confira os lançamentos antes do corte.");
+    if (book.reconciliation?.debitMinor !== debit)
+      fail("CONFLICT", "Confira o caixa do extrato. Para conciliar aportes já aplicados, confirme a diferença em Detalhar saldo anterior.");
+    if (action.kind === "buy" && action.bankId) {
+      const bank = await this.requireAccount(tx, action.bankId);
+      if (!isBank(bank.type)) fail("INVALID_ACCOUNT_TYPE", "A origem do aporte deve ser conta corrente ou poupança.");
+      this.assertAfterOpening(bank, on);
+    }
+    const eventId = id();
+    const effect = applyLot(book, assets, input, eventId);
+    if (action.kind === "buy" && action.transferId && !book.transfers.some(row =>
+      row.id === action.transferId && BigInt(row.availableMinor) >= -BigInt(effect.cashMinor))) {
+      fail("CONFLICT", "Aporte indisponível ou já utilizado.");
+    }
+    return { input, effect, eventId };
+  }
+
+  previewLot(input: LotCommand) {
+    return this.repository.transaction(async tx => (await this.prepareLot(tx, input)).effect);
+  }
+
+  async recordLot(raw: LotCommand, key: string, source: LotEvent["source"]) {
+    return (await this.idempotent("recordLot", key, { raw, source }, async tx => {
+      const { input, effect, eventId } = await this.prepareLot(tx, raw);
+      const { accountId, on: occurredOn, action } = input;
+      let transferId = action.kind === "buy" ? action.transferId ?? null : null;
+      if (action.kind === "buy" && action.bankId) {
+        const transfer = await this.persistTransfer(tx, { occurredOn, source, description: "Aporte para compra",
+          fromAccountId: action.bankId, toAccountId: accountId, amountMinor: effect.contributionMinor, reviewStatus: "confirmed" }, key);
+        transferId = transfer.id;
+      }
+      let transactionId = null;
+      if (effect.cashMinor !== "0") {
+        const description = action.kind === "opening" ? "Conciliação de caixa na abertura de lotes" : action.kind === "buy" ? "Compra de ativo" : action.kind === "payment" ? "Pagamento do ativo" : "Saída de investimento";
+        const transaction = this.transactionFrom({ occurredOn, source, description }, "investment", transferId, transferId ? null : key, null);
+        await tx.transactions.save(transaction);
+        await tx.entries.add({ transactionId: transaction.id, accountId, amountMinor: BigInt(effect.cashMinor) });
+        transactionId = transaction.id;
+      }
+      await tx.investments.append({ ...input, id: eventId, effect, transactionId, transferId, source, recordedAt: new Date().toISOString() });
+      return eventId;
+    })).value;
+  }
+
+  async configureReserve(raw: ReserveSettings, key: string, source: StoredInvestmentPosition["source"]): Promise<UUID> {
+    const parsed = reserveSettingsSchema.safeParse(raw);
+    if (!parsed.success) return fail("VALIDATION_ERROR", "Confira a meta e as categorias essenciais.");
+    const input = parsed.data;
+    return (await this.idempotent("configureReserve", key, { input, source }, async tx => {
+      if ((await tx.reserveSettings.get()).version !== input.version) fail("CONFLICT", "Consulte a configuração atual da reserva.");
+      const categories = new Set((await tx.categories.list()).filter(row => row.type === "expense" && !row.isArchived).map(row => row.id));
+      if (input.essentialCategoryIds.some(category => !categories.has(category))) fail("VALIDATION_ERROR", "Selecione categorias de despesa ativas.");
+      const version = id();
+      await tx.reserveSettings.insert(input, version, source);
+      return version;
+    })).value;
+  }
+
   async recordInvestmentPosition(raw: InvestmentPositionInput, key: string, source: StoredInvestmentPosition["source"]): Promise<UUID> {
     const parsed = investmentPositionInputSchema.safeParse(raw);
     if (!parsed.success) return fail("VALIDATION_ERROR", "Confira os valores e a data da posição.");
     const input = parsed.data;
+    const purpose = input.purpose;
+    for (const category of investmentCategorySchema.options) {
+      const reserved = input.purpose?.reserveByCategory[category];
+      if (!reserved && input.purpose?.liquidity?.[category]) {
+        fail("VALIDATION_ERROR", "Informe liquidez apenas para valores reservados.");
+      }
+    }
     return (await this.idempotent("recordInvestmentPosition", key, { input, source }, async tx => {
       const account = await this.requireAccount(tx, input.accountId);
       if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
+      if ((purpose?.strategicNetPrincipalMinor !== undefined || purpose?.reserveNetPrincipalMinor !== undefined)
+        && (purpose.strategicGainMinor !== undefined || purpose.reserveGainMinor !== undefined || !completePosition(account, input))) {
+        fail("VALIDATION_ERROR", "Para calcular o rendimento, preencha todas as classes e informe somente o principal líquido.");
+      }
       if (input.referenceOn < account.openingDate) fail("VALIDATION_ERROR", "A data da posição deve ser igual ou posterior à abertura da conta.");
-      const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
+      const today = todayInBrazil();
       if (input.referenceOn > today) fail("VALIDATION_ERROR", "Use uma data de referência até hoje.");
-      const current = (await tx.investmentPositions.list(account.id)).find(row => row.referenceOn === input.referenceOn);
+      const [cutover] = await tx.investments.events(account.id);
+      if (cutover && input.referenceOn <= cutover.on) fail("CONFLICT", "A base de abertura dos lotes está fechada para alterações.");
+      const history = await tx.investmentPositions.list(account.id);
+      const current = history.find(row => row.referenceOn === input.referenceOn);
       if (current?.id !== input.replacesId) fail("CONFLICT", "Já existe uma posição nessa data ou a posição foi alterada. Consulte o histórico antes de corrigir.");
+      if (!input.purpose && (current ?? history
+        .filter(row => row.referenceOn < input.referenceOn).sort((a, b) => b.referenceOn.localeCompare(a.referenceOn))[0])?.purpose) {
+        fail("VALIDATION_ERROR", "Confirme a finalidade da posição. Use reserveByCategory vazio para zerar a reserva.");
+      }
       const positionId = id();
       await tx.investmentPositions.insert({ ...input, id: positionId, source, recordedAt: new Date().toISOString() });
       return positionId;
@@ -159,6 +383,7 @@ export class FinanceService {
       if (!account) return fail("NOT_FOUND", "Conta não encontrada.");
       if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
       const stored = await tx.investmentPositions.list(accountId);
+      const [cutover] = await tx.investments.events(accountId);
       const rows: Array<Omit<InvestmentPosition, "totalMinor" | "sharesInTenthsOfPercent" | "previousOn" | "changeByCategory">> = [...stored];
       if (account.openingInvestments && !stored.some(row => row.referenceOn === account.openingDate)) {
         rows.push({
@@ -169,8 +394,9 @@ export class FinanceService {
       rows.sort((a, b) => a.referenceOn.localeCompare(b.referenceOn));
       return rows.map((row, index) => {
         const previous = rows[index - 1];
-        const complete = investmentCategorySchema.options.every(category => row.byCategory[category] !== undefined);
-        const invested = Object.values(row.byCategory).reduce((sum, value) => sum + BigInt(value), 0n);
+        const complete = completePosition(account, row);
+        const portfolio = portfolioFor(row);
+        const invested = BigInt(portfolio.strategic.amountMinor);
         const sharesInTenthsOfPercent: InvestmentPosition["sharesInTenthsOfPercent"] = {};
         const changeByCategory: InvestmentPosition["changeByCategory"] = {};
         for (const category of investmentCategorySchema.options) {
@@ -181,7 +407,7 @@ export class FinanceService {
           const earlier = previous?.byCategory[category];
           if (earlier !== undefined) changeByCategory[category] = (amount - BigInt(earlier)).toString();
         }
-        return { ...row, totalMinor: complete ? (invested + BigInt(row.cashMinor)).toString() : null,
+        return { ...row, ...(cutover && row.referenceOn <= cutover.on && { locked: true }), totalMinor: complete ? (invested + BigInt(portfolio.reserve.amountMinor) + BigInt(row.cashMinor)).toString() : null,
           sharesInTenthsOfPercent, previousOn: previous?.referenceOn ?? null, changeByCategory };
       }).reverse();
     });
@@ -395,6 +621,8 @@ export class FinanceService {
       if (original.kind === "expense" && original.paymentMethod === "credit") return fail("CONFLICT", "Compra no crédito exige correção via estorno vinculado; parcelas permanecem inalteradas");
       if ((await tx.payments.findByTransfer(original.id)).length) return fail("CONFLICT", "Pagamento de fatura não pode ser revertido por esta operação");
       const allTransactions = await tx.transactions.list("0001-01-01", "9999-12-31");
+      if (original.kind === "transfer" && (await tx.investments.events()).some(row => row.transferId === original.id))
+        fail("CONFLICT", "Aporte vinculado a uma compra.");
       const existingReverse = allTransactions.find(item => item.kind === "adjustment" && item.relatedTransactionId === original.id);
       if (existingReverse) return fail("CONFLICT", "Transação já possui reversão");
       const originalEntries = await tx.entries.listByTransaction(original.id);
@@ -578,6 +806,7 @@ export class FinanceService {
   }>> {
     return this.repository.transaction(async tx => {
       const result = [];
+      const linked = new Set((await tx.investments.events()).map(row => row.transferId));
       const allTransactions = await tx.transactions.list("0001-01-01", "9999-12-31");
       for (const transaction of allTransactions.filter(item => item.occurredOn >= from && item.occurredOn <= to)) {
         const revisions = await tx.revisions.listByTransaction(transaction.id);
@@ -598,7 +827,7 @@ export class FinanceService {
         const reversedByTransactionIds = allTransactions.filter(item => item.kind === "adjustment" && item.relatedTransactionId === transaction.id).map(item => item.id);
         const hasRefund = allTransactions.some(item => item.kind === "refund" && item.relatedTransactionId === transaction.id);
         const hasStatementPayment = transaction.kind === "transfer" && (await tx.payments.findByTransfer(transaction.id)).length > 0;
-        const canReverse = transaction.paymentMethod !== "credit" && !entries.some(entry => entry.accountType === "credit_card") && ["income", "expense", "transfer"].includes(transaction.kind) && reversedByTransactionIds.length === 0 && !hasRefund && !hasStatementPayment;
+        const canReverse = !linked.has(transaction.id) && transaction.paymentMethod !== "credit" && !entries.some(entry => entry.accountType === "credit_card") && ["income", "expense", "transfer"].includes(transaction.kind) && reversedByTransactionIds.length === 0 && !hasRefund && !hasStatementPayment;
         const investmentFlow = investmentTransfer(transaction.kind, entries, entry => entry.accountType)?.flow;
         result.push({ ...publicTransaction, ...(investmentFlow ? { investmentFlow } : {}), revisions: revisions.map(({ id, revisionNumber, reason, actor, source, createdAt }) => ({ id, revisionNumber, reason, actor, source, createdAt })), reversalOfTransactionId: transaction.kind === "adjustment" ? transaction.relatedTransactionId : null, reversedByTransactionIds, canReverse, entries, allocations });
       }
@@ -717,8 +946,9 @@ export class FinanceService {
   async monthlySummary(from: string, to: string) {
     return this.repository.transaction(async tx => {
       const data = await tx.reporting.load();
-      const summary = this.summaryFromData(data, this.economicProjection(data), from, to);
-      const investments = this.investmentSummary(data, from, to);
+      const projection = this.economicProjection(data);
+      const summary = this.summaryFromData(data, projection, from, to);
+      const investments = await this.investmentSummary(tx, data, from, to, projection, BigInt(summary.balancesByCurrency.BRL ?? 0));
       return { ...summary, ...(investments ? { investments } : {}) };
     });
   }
@@ -740,9 +970,11 @@ export class FinanceService {
     });
   }
 
-  private investmentSummary(data: ReportingData, from: string, to: string): InvestmentSummary | undefined {
+  private async investmentSummary(tx: TransactionContext, data: ReportingData, from: string, to: string,
+    projection: ReturnType<FinanceService["economicProjection"]>, wealth: bigint): Promise<InvestmentSummary | undefined> {
     const brokers = data.accounts.filter(account => account.type === "investment");
-    if (!brokers.length) return;
+    const settings = await tx.reserveSettings.get();
+    if (!brokers.length && !settings.version) return;
     const emptyScope = () => ({
       cashMinor: 0n, contributionCount: 0, contributionMinor: 0n, cashReturnCount: 0, cashReturnMinor: 0n,
       openingByCategory: {} as Partial<Record<keyof NonNullable<Account["openingInvestments"]>, bigint>>,
@@ -801,9 +1033,64 @@ export class FinanceService {
       cashReturnMinor: scope.cashReturnMinor.toString(),
       openingByCategory: Object.fromEntries(Object.entries(scope.openingByCategory).map(([category, amount]) => [category, amount.toString()])),
     });
+    const portfolio = emptyPortfolio();
+    const positions = new Map((await tx.investmentPositions.latest(to)).map(row => [row.accountId, row]));
+    const events = await tx.investments.events(undefined, to);
+    const assets = events.length ? await tx.investments.assets() : [];
+    const detailed = new Set(events.map(row => row.accountId));
+    for (const accountId of detailed) {
+      const first = events.find(row => row.accountId === accountId)!;
+      const base = (await tx.investmentPositions.list(accountId)).filter(row => row.referenceOn <= first.on)
+        .sort((a, b) => b.referenceOn.localeCompare(a.referenceOn))[0];
+      if (base) positions.set(accountId, base);
+      else positions.delete(accountId);
+    }
+    // A statement replaces broker cash through its date. Later transfers remain in the ledger.
+    for (const entry of data.entries) {
+      const position = positions.get(entry.accountId);
+      const date = transactions.get(entry.transactionId)?.occurredOn;
+      if (!detailed.has(entry.accountId) && position && date && date >= accounts.get(entry.accountId)!.openingDate && date <= position.referenceOn) wealth -= entry.amountMinor;
+    }
+    const today = todayInBrazil();
+    const asOf = to < today ? to : today;
+    const details: InvestmentSummary["accounts"] = [];
+    for (const account of brokers) {
+      const { id: accountId, name, openingDate } = account;
+      const latest = positions.get(accountId);
+      if (latest && !detailed.has(accountId)) wealth += BigInt(latest.cashMinor) - account.openingBalanceMinor;
+      const history = events.filter(row => row.accountId === accountId);
+      const lastOperationOn = history.at(-1)?.on;
+      let referenceOn = latest?.referenceOn ?? openingDate;
+      const current = portfolioFor(latest ?? { accountId, byCategory: openingDate <= to ? account.openingInvestments ?? {} : {} });
+      current.incomplete = !!latest && !completePosition(account, latest);
+      if (history.length) {
+        const book = initialBook(current, "0");
+        projectLots(book, assets, history, asOf, current);
+        for (const lot of book.lots) if (lot.quantity !== "0" && lot.valueOn > referenceOn) referenceOn = lot.valueOn;
+        for (const item of current.liquidity) item.valueOn ??= latest?.referenceOn ?? openingDate;
+      }
+      mergePortfolio(portfolio, current);
+      details.push({ accountId, name, openingDate, referenceOn, ...(lastOperationOn && { lastOperationOn }), portfolio: current, ...serialize(scopes.get(accountId)!) });
+    }
+    const essential = new Set(settings.essentialCategoryIds);
+    const expensesBefore = addMonths(asOf, 0, 1);
+    const months = 6n;
+    const expensesFrom = addMonths(expensesBefore, -Number(months), 1);
+    let expenses = 0n;
+    for (const row of projection) {
+      if (row.categoryId && essential.has(row.categoryId) && row.date >= expensesFrom && row.date < expensesBefore) expenses += row.expense;
+    }
+    const reserved = BigInt(portfolio.reserve.amountMinor);
+    const goal = BigInt(settings.goalMinor ?? 0);
     return {
-      bankCashMinor: bankCashMinor.toString(), consolidated: serialize(consolidated),
-      accounts: brokers.map(({ id: accountId, name, openingDate }) => ({ accountId, name, openingDate, ...serialize(scopes.get(accountId)!) })),
+      financialWealthMinor: portfolio.incomplete ? null : (wealth + reserved + BigInt(portfolio.strategic.amountMinor)).toString(),
+      reserve: {
+        settings, expensesFrom, expensesBefore,
+        progressBasisPoints: goal ? ((reserved * 10000n + goal / 2n) / goal).toString() : null,
+        monthlyEssentialMinor: expenses > 0n ? ((expenses + months / 2n) / months).toString() : null,
+        coverageHundredths: expenses > 0n ? ((reserved * months * 100n + expenses / 2n) / expenses).toString() : null,
+      },
+      bankCashMinor: bankCashMinor.toString(), consolidated: serialize(consolidated), accounts: details, portfolio,
     };
   }
 
@@ -1036,7 +1323,7 @@ export class FinanceService {
   }
   private assertAllocationSum(allocations: Array<{ amountMinor: Minor }>, total: Minor) { if (allocations.reduce((sum, allocation) => sum + allocation.amountMinor, 0n) !== total) fail("VALIDATION_ERROR", "Alocações devem somar o total da operação"); }
   private validateInputDates(input: { occurredOn: string; postedOn?: string | null }) { if (input.postedOn && input.postedOn < input.occurredOn) fail("VALIDATION_ERROR", "Data de postagem anterior à data econômica"); }
-  private transactionFrom(input: { occurredOn: string; postedOn?: string | null; description: string; counterpartyName?: string | null; notes?: string | null; source?: string; reviewStatus?: string }, kind: string, relatedTransactionId: UUID | null, idempotencyKey: string, paymentMethod: string | null): Transaction {
+  private transactionFrom(input: { occurredOn: string; postedOn?: string | null; description: string; counterpartyName?: string | null; notes?: string | null; source?: string; reviewStatus?: string }, kind: string, relatedTransactionId: UUID | null, idempotencyKey: string | null, paymentMethod: string | null): Transaction {
     this.validateInputDates(input);
     return { id: id(), kind, occurredOn: input.occurredOn, postedOn: input.postedOn ?? null, description: input.description, counterpartyName: input.counterpartyName ?? null, notes: input.notes ?? null, reviewStatus: input.reviewStatus === "needs_review" ? "needs_review" : "confirmed", paymentMethod, relatedTransactionId, idempotencyKey, source: input.source ?? "manual" };
   }

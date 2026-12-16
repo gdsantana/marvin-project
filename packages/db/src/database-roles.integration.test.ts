@@ -98,11 +98,41 @@ test("database roles isolate runtime from migrations and keep login and finance 
 
     const institutionId = await service.createInstitution({ name: "Broker" }, "role-broker");
     const broker = await service.createAccount({ name: "Brokerage", type: "investment", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId }, "role-investment-account");
-    const positionId = await service.recordInvestmentPosition({ accountId: broker, referenceOn: "2026-01-05", cashMinor: "0", byCategory: { stocks: "50" } }, "role-position", "hermes");
+    const positionId = await service.recordInvestmentPosition({ accountId: broker, referenceOn: "2026-01-05", cashMinor: "0", byCategory: { stocks: "50" }, purpose: { reserveByCategory: { fixed_income: "20" } } }, "role-position", "hermes");
+    const version = await service.configureReserve({ goalMinor: "40", essentialCategoryIds: [], version: null }, "role-goal", "manual");
+    const result = await service.monthlySummary("2026-01-01", "2026-01-31");
+    assert.equal(result.investments?.reserve.settings.version, version);
+    assert.equal(result.investments?.reserve.progressBasisPoints, "5000");
+    assert.equal(result.investments?.portfolio.strategic.amountMinor, "50");
+    assert.deepEqual(result.investments?.portfolio.reserve.byCategory, { fixed_income: "20" });
     assert.equal((await service.investmentPositionHistory(broker))[0]?.id, positionId);
     await assert.rejects(app.pool.query("UPDATE investment_positions SET cash_minor = 1"), { code: "42501" });
     await assert.rejects(app.pool.query("DELETE FROM investment_positions"), { code: "42501" });
 
+    const assetId = await service.createInvestmentAsset({ name: "Empresa", type: "ON", category: "stocks" }, "asset", "manual");
+    const accountId = await service.createAccount({ name: "Lotes", type: "investment", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId }, "lots-account");
+    const command = { accountId, version: 0, on: "2026-01-05", reference: "Extrato" };
+    await service.createTransfer({ ...meta, fromAccountId: checking, toAccountId: broker, amountMinor: "50" }, "legacy-transfer");
+    const basePositionId = await service.recordInvestmentPosition({ accountId: broker, referenceOn: command.on, replacesId: positionId,
+      cashMinor: "0", byCategory: { stocks: "50", fixed_income: "0", crypto: "0", real_estate_funds: "0" },
+      purpose: { reserveByCategory: { fixed_income: "20" } } }, "legacy-position", "manual");
+    const opening = { ...command, accountId: broker, action: { kind: "opening" as const, assetId, basePositionId,
+      contractedOn: command.on, amountMinor: "50", valueMinor: "50", reconcileDebitMinor: "50", feeMinor: "0",
+      quantity: "1", purpose: "strategic" as const, liquidity: "D+2", immediate: false } };
+    const openingId = await service.recordLot(opening, "legacy-opening", "manual");
+    assert.equal(await service.recordLot(opening, "legacy-opening", "manual"), openingId);
+    assert.equal(await service.accountBalance(broker), 0n);
+    assert.equal((await service.investmentLots(broker)).history[0].effect.cashMinor, "-50");
+    assert.equal((await service.investmentPositionHistory(broker))[0].locked, true);
+    const lotId = await service.recordLot({ ...command, action: { kind: "buy", bankId: checking, contractedOn: command.on,
+      assetId, amountMinor: "99", feeMinor: "1", quantity: "1", purpose: "strategic", liquidity: "D+2", immediate: false } }, "lots-buy", "hermes");
+    const outcomes = await Promise.allSettled(["first", "second"].map(key => service.recordLot({ ...command, version: 1, action: {
+      kind: "exit", reason: "sale", tradedOn: command.on, grossMinor: "120", feeMinor: "0", taxMinor: "0",
+      lots: [{ lotId, quantity: "1", grossMinor: "120" }],
+    } }, key, "manual")));
+    assert.equal(outcomes.filter(row => row.status === "fulfilled").length, 1);
+    assert.equal((await service.investmentLots(accountId)).lots[0].realizedMinor, "20");
+    assert.equal(await service.accountBalance(accountId), 120n);
     const pluggy = createPluggyRepository(app.db);
     const ownerId = session!.userId;
     const storedSettings = {

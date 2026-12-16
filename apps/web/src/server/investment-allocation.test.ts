@@ -7,26 +7,38 @@ import { InvestmentAllocationCard, InvestmentOverview } from "../components/inve
 test("investment accounts with the same name identify the broker and disambiguate repeated labels", () => {
   Object.assign(globalThis, { React });
   const scope = { cashMinor: "0", contributionCount: 0, contributionMinor: "0", cashReturnCount: 0, cashReturnMinor: "0", openingByCategory: {} };
+  const allocation = { byCategory: {}, amountMinor: "0", gainMinor: null };
+  const portfolio = { strategic: allocation, reserve: allocation, incomplete: false, liquidity: [] };
+  const reserve = { settings: { goalMinor: null, version: null, essentialCategoryIds: [] }, expensesFrom: "2025-07-01", expensesBefore: "2026-01-01",
+    progressBasisPoints: null, monthlyEssentialMinor: null, coverageHundredths: null };
   const accounts = ["aaaa0001", "bbbb0002", "cccc0003"].map((id, index) => ({
     id, name: "Carteira", type: "investment" as const, currency: "BRL" as const, balanceMinor: "0",
     institutionId: index === 0 ? "a" : "b",
   }));
   const html = renderToStaticMarkup(createElement(InvestmentOverview, {
-    investment: { bankCashMinor: "0", consolidated: scope,
-      accounts: accounts.map(({ id, name }) => ({ ...scope, accountId: id, name, openingDate: "2026-01-01" })) },
-    references: { accounts, institutions: [{ id: "a", name: "Alfa" }, { id: "b", name: "Beta" }] },
-    to: "2026-01-31", loading: false, createDisabled: false, csrf: "", reloadToken: 0, onCreate() {}, onTransfer() {},
+    investment: { portfolio: { ...portfolio, liquidity: accounts.map(account => ({
+      accountId: account.id, category: "fixed_income" as const, amountMinor: "100", terms: "D+1",
+    })) }, reserve, financialWealthMinor: "0", bankCashMinor: "0", consolidated: scope,
+      accounts: accounts.map(({ id, name }) => ({ ...scope, portfolio, referenceOn: "2026-01-01", accountId: id, name, openingDate: "2026-01-01" })) },
+    references: { categories: [], accounts, institutions: [{ id: "a", name: "Alfa" }, { id: "b", name: "Beta" }] },
+    to: "2026-01-31", loading: false, createDisabled: false, csrf: "", reloadToken: 0, onCreate() {}, onTransfer() {}, refreshReport() {},
   }));
+  assert.match(html, /Alfa · Carteira 01\/01\/2026/);
+  assert.match(html, /Beta · Carteira · bbbb0002 01\/01\/2026/);
+  assert.match(html, /Configurar reserva/);
+  assert.match(html, /Carteira estratégica/);
+  assert.match(html, /Sem média/);
+  assert.match(html, /seis meses fechados anteriores a 01\/01\/2026/);
   assert.match(html, /Alfa · Carteira<\/option>/);
   assert.match(html, /Beta · Carteira · bbbb0002<\/option>/);
   assert.match(html, /Beta · Carteira · cccc0003<\/option>/);
 });
 
-test("opening investment legend includes exact values and percentages without interacting with the chart", () => {
+test("strategic investment legend includes exact values and percentages without interacting with the chart", () => {
   Object.assign(globalThis, { React });
   const html = renderToStaticMarkup(createElement(InvestmentAllocationCard, {
-    opening: { fixed_income: "350000", stocks: "150000" },
-    openingDate: "2026-10-31",
+    allocation: { fixed_income: "350000", stocks: "150000" },
+    referenceOn: "2026-10-31",
   }));
   const legend = html.match(/<ul[^>]+aria-label="Alocação por classe"[\s\S]*?<\/ul>/)?.[0];
   assert.ok(legend);
@@ -35,9 +47,21 @@ test("opening investment legend includes exact values and percentages without in
   assert.match(html, /datetime="2026-10-31"/i);
 });
 
-test("opening investment card shows an empty state when no holdings were registered", () => {
+test("strategic investment card shows an empty state when no holdings were registered", () => {
   Object.assign(globalThis, { React });
-  const html = renderToStaticMarkup(createElement(InvestmentAllocationCard, { opening: {} }));
-  assert.match(html, /Nenhum valor aplicado foi informado na abertura/);
+  const html = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation: {} }));
+  assert.match(html, /Nenhum valor aplicado foi informado para esta finalidade/);
   assert.doesNotMatch(html, /Alocação por classe/);
+});
+
+test("posição parcial não apresenta percentuais estratégicos sobre valores desconhecidos", () => {
+  Object.assign(globalThis, { React });
+  const allocation = { stocks: "10000" };
+  for (const linked of [true, false]) {
+    const html = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation, incomplete: true, linked }));
+    assert.match(html, /Posição incompleta/);
+    assert.doesNotMatch(html, /100%|Alocação por classe/);
+  }
+  const reserve = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation, incomplete: true, purpose: "reserve" }));
+  assert.match(reserve, /100%/);
 });

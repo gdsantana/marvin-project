@@ -17,7 +17,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { Account, Category, ExpenseForecast, Statement, StoredInvestmentPosition, Transaction, TransactionRevision } from "@finance/domain";
+import type { InvestmentAsset, LotEvent, Account, Category, ExpenseForecast, Statement, StoredInvestmentPosition, Transaction, TransactionRevision } from "@finance/domain";
 
 const id = () => uuid("id").defaultRandom().primaryKey();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -60,12 +60,27 @@ export const accounts = pgTable("accounts", {
   unique("accounts_id_type_unique").on(table.id, table.type),
 ]);
 
+export const reserveSettings = pgTable("reserve_settings", {
+  id: id(),
+  replacesId: uuid("replaces_id"),
+  goalMinor: money("goal_minor"),
+  essentialCategoryIds: uuid("essential_category_ids").array().notNull(),
+  source: text("source").notNull(),
+  createdAt: createdAt(),
+}, table => [
+  foreignKey({ columns: [table.replacesId], foreignColumns: [table.id] }),
+  unique().on(table.replacesId).nullsNotDistinct(),
+  check("reserve_goal_positive", sql`${table.goalMinor} > 0`),
+  check("reserve_source_valid", sql`${table.source} IN ('manual', 'hermes')`),
+]);
+
 export const investmentPositions = pgTable("investment_positions", {
   id: id(),
   accountId: uuid("account_id").notNull(),
   accountType: text("account_type").notNull().default("investment"),
   referenceOn: date("reference_on", { mode: "string" }).notNull(),
   cashMinor: money("cash_minor").notNull(),
+  purpose: jsonb("purpose").$type<NonNullable<StoredInvestmentPosition["purpose"]>>(),
   byCategory: jsonb("by_category").$type<StoredInvestmentPosition["byCategory"]>().notNull(),
   source: text("source").$type<StoredInvestmentPosition["source"]>().notNull(),
   recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
@@ -80,6 +95,12 @@ export const investmentPositions = pgTable("investment_positions", {
   check("investment_positions_account_type_check", sql`${table.accountType} = 'investment'`),
   check("investment_positions_source_check", sql`${table.source} IN ('manual', 'hermes')`),
   check("investment_positions_no_self_replacement", sql`${table.replacesId} IS DISTINCT FROM ${table.id}`),
+  check("investment_purpose_valid", sql`${table.purpose} IS NULL OR (
+    jsonb_typeof(${table.purpose}) = 'object' AND ${table.purpose} ? 'reserveByCategory'
+    AND jsonb_typeof(${table.purpose}->'reserveByCategory') = 'object'
+    AND (${table.purpose}->'reserveByCategory') - ARRAY['fixed_income','stocks','real_estate_funds','crypto'] = '{}'::jsonb
+    AND NOT jsonb_path_exists(${table.purpose}, 'strict $.reserveByCategory.* ? (@.type() != "string" || !(@ like_regex "^[1-9][0-9]{0,18}$") || (@ like_regex "^[0-9]{19}$" && @ > "9223372036854775807"))')
+  )`),
   check("investment_positions_categories_valid", sql`
     jsonb_typeof(${table.byCategory}) = 'object'
     and ${table.byCategory} - array['fixed_income', 'stocks', 'real_estate_funds', 'crypto'] = '{}'::jsonb
@@ -164,7 +185,7 @@ export const transactions = pgTable("transactions", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => [
-  check("transactions_kind_valid", sql`${table.kind} in ('expense', 'income', 'transfer', 'refund', 'adjustment')`),
+  check("transactions_kind_valid", sql`${table.kind} in ('expense', 'income', 'transfer', 'refund', 'adjustment', 'investment')`),
   check("transactions_source_valid", sql`${table.source} in ('manual', 'hermes', 'import')`),
   check("transactions_review_status_valid", sql`${table.reviewStatus} in ('confirmed', 'needs_review')`),
   check("transactions_payment_method_valid", sql`${table.paymentMethod} is null or ${table.paymentMethod} in ('pix', 'debit', 'credit', 'bank_transfer', 'cash', 'other')`),
@@ -294,4 +315,29 @@ export const statementPayments = pgTable("statement_payments", {
   check("statement_payments_amount_positive", sql`${table.amountMinor} > 0`),
   index("statement_payments_statement_id_idx").on(table.statementId),
   index("statement_payments_transfer_transaction_id_idx").on(table.transferTransactionId),
+]);
+
+export const investmentAssets = pgTable("investment_assets", {
+  id: uuid("id").primaryKey(), issuerId: uuid("issuer_id").references(() => institutions.id),
+  name: text("name").notNull(), category: text("category").$type<InvestmentAsset["category"]>().notNull(),
+  type: text("type").notNull(), code: text("code"), series: text("series"), coupon: text("coupon"),
+  source: text("source").notNull(), createdAt: createdAt(),
+});
+
+export const investmentEvents = pgTable("investment_events", {
+  id: uuid("id").primaryKey(), accountId: uuid("account_id").notNull(),
+  accountType: text("account_type").notNull().default("investment"),
+  assetId: uuid("asset_id").references(() => investmentAssets.id),
+  version: integer("version").notNull(), on: date("effective_on").notNull(), reference: text("reference").notNull(),
+  action: jsonb("action").$type<LotEvent["action"]>().notNull(),
+  effect: jsonb("effect").$type<LotEvent["effect"]>().notNull(),
+  source: text("source").$type<LotEvent["source"]>().notNull(),
+  recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+  transactionId: uuid("transaction_id").unique().references(() => transactions.id),
+  transferId: uuid("transfer_id").references(() => transactions.id),
+}, table => [
+  foreignKey({ columns: [table.accountId, table.accountType], foreignColumns: [accounts.id, accounts.type] }),
+  unique().on(table.accountId, table.version),
+  index("investment_events_date_idx").on(table.on, table.accountId),
+  index("investment_events_transfer_idx").on(table.transferId).where(sql`${table.transferId} IS NOT NULL`),
 ]);

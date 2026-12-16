@@ -58,6 +58,8 @@ Para configurar o banco, aplicar migrations e criar a conta proprietária, siga 
 
 Em **Investimentos**, cadastre uma conta vinculada à corretora, informe o caixa inicial e, opcionalmente, o valor já aplicado por classe na data de abertura. Use **Transferir entre contas** para registrar aportes e devoluções. Em **Investimentos → Histórico da carteira**, registre os valores do extrato por corretora e data para comparar a distribuição com a posição anterior. O [guia do MCP](docs/mcp.md#lembrete-mensal-de-investimentos-no-hermes) inclui um lembrete mensal opcional no Hermes. `pnpm --silent db:seed --investments-json` exporta uma carteira de exemplo em centavos de BRL, sem conectar ao banco.
 
+Em **Ativos e compras**, cadastre o ativo com classe, tipo e emissor. Selecione **Registrar compra** para uma aplicação nova ou **Detalhar saldo anterior** para identificar parte do extrato sem movimentar caixa. A primeira operação fixa a data de corte da conta. Complete as classes antes de confirmar. Se o caixa contábil incluir aportes já aplicados, confira a diferença com o extrato em **Detalhar saldo anterior**. Confirme o débito somente se toda a diferença corresponder a aplicações anteriores da conta. A partir daí, atualize os valores nos lotes. Novos extratos agregados servem para conferência. Veja o [exemplo de renda fixa](specs/investimentos/design.md).
+
 A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runtime-and-migration-roles.md): a Web usa `marvin_app`; migrations e manutenção usam `marvin_migrator`; o provisionamento de roles usa a conexão administrativa. Isso não cria perfis de usuário na interface. Para bases existentes, siga o procedimento explícito `--adopt-existing` no [guia de deploy](docs/deployment.md#separação-de-privilégios-postgresql); não altere ownership de uma base real sem backup e revisão.
 
 ## Documentação
@@ -71,6 +73,8 @@ A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runti
 - [Ferramentas MCP](docs/mcp.md)
 - [Verificações e validação](docs/verification.md)
 - [Decisões arquiteturais](docs/adr/)
+
+Em **Investimentos → Configurar reserva**, defina a meta e escolha as categorias essenciais. A cobertura usa a média dessas despesas nos últimos seis meses fechados. Selecione uma corretora e registre ou corrija a posição. Informe os valores da carteira estratégica por classe e, separadamente, os da reserva com sua liquidez. A Visão geral mostra a cobertura e a distribuição estratégica.
 
 ## Licença
 
