@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.12.0](https://github.com/gdsantana/marvin-project/compare/v0.11.1...v0.12.0) (2026-12-16)
+
+
+### Features
+
+* **investments:** show portfolio, reserve and checking account shares ([4033b2b](https://github.com/gdsantana/marvin-project/commit/4033b2bbf00e2c356d3e6f326635e0c0df21d190))
+
+
+### Bug Fixes
+
+* **demo:** serialize in-memory transactions and show recent entries first ([d623e18](https://github.com/gdsantana/marvin-project/commit/d623e181916c30fe14335b97c84aa7c4bd6b1a1c))
+* **investments:** reclassify reserves while preserving opening cash and liquidity ([335ef02](https://github.com/gdsantana/marvin-project/commit/335ef025aabbf385b64205a657617dac59121339))
+* **investments:** separate brokerage transfers from asset purchases and realized returns ([276c461](https://github.com/gdsantana/marvin-project/commit/276c4619165e9a6373ecee0d1f170af67040ac0a))
+* **mcp:** expose reserve reclassification and report the deployed version ([a69b283](https://github.com/gdsantana/marvin-project/commit/a69b283779c2f218553b6e50c40dc7d9fec9afdd))
+* **web:** consolidate workspace load errors into one responsive alert ([8a56ff4](https://github.com/gdsantana/marvin-project/commit/8a56ff43ee0a2c3c02af662fccfd6ee46cefca72))
+* **web:** edit reserve allocations and reload conflicting positions in the dashboard and demo ([a0413d3](https://github.com/gdsantana/marvin-project/commit/a0413d3cd82e2dadd880af209460b6b8eac23fff))
+
 ## [0.11.1](https://github.com/gdsantana/marvin-project/compare/v0.11.0...v0.11.1) (2026-12-16)
 
 
