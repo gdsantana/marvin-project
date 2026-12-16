@@ -652,6 +652,14 @@ test("reserva é informada à parte, mantém a classe, preserva patrimônio e us
   assert.equal(result.reserve.expensesBefore, "2026-01-01");
   assert.equal(result.reserve.monthlyEssentialMinor, "500000");
   assert.equal(result.reserve.coverageHundredths, "600");
+  await assert.rejects(service.configureReserve({ ...settings, version, goalMonths: 3 }, "both", "hermes"), { code: "VALIDATION_ERROR" });
+  const dynamic = { ...settings, version, goalMinor: null, goalMonths: 3 };
+  await service.configureReserve(dynamic, "months", "manual");
+  assert.equal((await report()).reserve.targetMinor, "1500000");
+  assert.equal((await report()).reserve.progressBasisPoints, "20000");
+  assert.equal((await service.monthlySummary("2025-01-01", "2025-01-31")).investments?.reserve.targetMinor, null);
+  await assert.rejects(service.reclassifyInvestmentPosition({ accountId, referenceOn: input.referenceOn, expectedPositionId: result.accounts[0].positionId!,
+    category: "stocks", amountMinor: "1", fromPurpose: "strategic", toPurpose: "reserve" }, "principal", "manual"), { code: "CONFLICT" });
   await assert.rejects(service.recordInvestmentPosition({ ...input, referenceOn: "2026-01-02" }, "omit", "manual"), { code: "VALIDATION_ERROR" });
   await service.recordInvestmentPosition({ ...input, referenceOn: "2026-02-01", purpose: { reserveByCategory: {} } }, "clear", "manual");
   assert.equal((await report()).portfolio.reserve.amountMinor, "3000000");
@@ -699,6 +707,8 @@ test("corretora só com cripto participa da distribuição consolidada sem preen
   assert.equal(summary.portfolio.strategic.amountMinor, "5116991");
   assert.equal(summary.portfolio.strategic.byCategory.crypto, "317599");
   assert.equal(summary.financialWealthMinor, null);
+  assert.equal(summary.knownFinancialWealthMinor, "5164666");
+  assert.equal(position.knownTotalMinor, "317599");
 });
 
 test("reserva sem corretora permite consultar a versão e atualizar a meta", async () => {
@@ -761,6 +771,8 @@ test("lotes preservam contrato, cotação, caixa, custo e resultado de venda par
   assert.equal(await service.accountBalance(bankId), 2000000n);
   const lotId = await service.recordLot(buy, "purchase", "manual");
   assert.equal(await service.recordLot(buy, "purchase", "manual"), lotId);
+  await assert.rejects(service.reclassifyInvestmentPosition({ accountId, referenceOn: base.openingDate, expectedPositionId: null,
+    category: "fixed_income", amountMinor: "1", fromPurpose: "strategic", toPurpose: "reserve" }, "locked", "manual"), { code: "CONFLICT" });
   assert.equal(await service.accountBalance(bankId), 1000000n);
   assert.equal(await service.accountBalance(accountId), 0n);
   const report = async () => monthlySummarySchema.parse(await service.monthlySummary("2025-01-01", "2025-03-31"));
@@ -918,4 +930,53 @@ test("reclassificação mantém juros realizados na origem, reparte projeções 
   assert.equal(account.lastOperationOn, "2025-01-03");
   assert.equal(account.referenceOn, on);
   assert.equal(account.portfolio.liquidity[0].valueOn, on);
+});
+
+test("classificar abertura preserva transferências do dia, correções de caixa e conciliação", async () => {
+  for (const atCreation of [false, true]) {
+    const service = new FinanceService(new MemoryRepository());
+    const institutionId = await service.createInstitution({ name: "Banco" }, "bank");
+    const on = "2025-01-01";
+    const base = { institutionId, name: "Conta", currency: "BRL", openingDate: on };
+    const bank = await service.createAccount({ ...base, type: "checking", openingBalanceMinor: 500000n }, "checking");
+    const openingInvestments = { fixed_income: "100000" };
+    const accountId = await service.createAccount({ ...base, type: "investment", openingBalanceMinor: 10000n, openingInvestments,
+      ...(atCreation && { openingReserveByCategory: openingInvestments }) }, "investment");
+    const summary = async () => (await service.monthlySummary(on, on)).investments!;
+    await service.createTransfer({ ...metadata, occurredOn: on, fromAccountId: bank, toAccountId: accountId, amountMinor: "500000" }, "transfer");
+    const command = { accountId, referenceOn: on, expectedPositionId: null, category: "fixed_income" as const,
+      amountMinor: "100000", fromPurpose: "strategic" as const, toPurpose: "reserve" as const };
+    if (!atCreation) await service.reclassifyInvestmentPosition(command, "reserve", "hermes");
+    assert.equal((await summary()).financialWealthMinor, "610000");
+    assert.equal((await service.investmentLots(accountId)).reconciliation, undefined);
+    await service.correctOpeningBalance({ accountId, expectedOpeningBalanceMinor: "10000", openingBalanceMinor: "20000", reason: "Correção" }, "correct");
+    const [opening] = await service.investmentPositionHistory(accountId);
+    assert.equal(opening.cashMinor, "20000");
+    assert.equal(opening.totalMinor, "120000");
+    await assert.rejects(service.recordInvestmentPosition({ accountId, referenceOn: on, cashMinor: "20000",
+      byCategory: opening.byCategory, purpose: opening.purpose, replacesId: opening.id! }, "ambiguous", "hermes"), { code: "CONFLICT" });
+    await service.reclassifyInvestmentPosition({ ...command, expectedPositionId: opening.id, fromPurpose: "reserve", toPurpose: "strategic" }, "back", "manual");
+    assert.equal((await summary()).financialWealthMinor, "620000");
+    assert.equal((await service.investmentLots(accountId)).reconciliation, undefined);
+    assert.equal((await summary()).consolidated.cashMinor, "520000");
+  }
+});
+
+test("extrato real na abertura mantém caixa próprio e não propaga liquidez para saldo desconhecido", async () => {
+  const service = new FinanceService(new MemoryRepository());
+  const institutionId = await service.createInstitution({ name: "Banco" }, "bank");
+  const referenceOn = "2025-01-01";
+  const accountId = await service.createAccount({ institutionId, name: "Conta", currency: "BRL", openingDate: referenceOn,
+    type: "investment", openingBalanceMinor: 10000n, openingInvestments: { fixed_income: "100000" } }, "account");
+  const expectedPositionId = await service.recordInvestmentPosition({ accountId, referenceOn, cashMinor: "9000",
+    byCategory: { fixed_income: "60000" }, purpose: { reserveByCategory: { fixed_income: "40000" } } }, "statement", "manual");
+  const move = { accountId, referenceOn, expectedPositionId, category: "fixed_income" as const,
+    amountMinor: "10000", fromPurpose: "strategic" as const, toPurpose: "reserve" as const };
+  await assert.rejects(service.reclassifyInvestmentPosition({ ...move, liquidity: "D+1" }, "terms", "hermes"), { code: "CONFLICT" });
+  await service.reclassifyInvestmentPosition(move, "partial", "manual");
+  const summary = (await service.monthlySummary(referenceOn, referenceOn)).investments!;
+  assert.equal(summary.portfolio.liquidity[0].terms, null);
+  assert.equal(summary.portfolio.reserve.amountMinor, "50000");
+  assert.equal(summary.financialWealthMinor, "109000");
+  assert.equal((await service.investmentLots(accountId)).reconciliation?.debitMinor, "1000");
 });

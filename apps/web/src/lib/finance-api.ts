@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  assetCatalogSchema, assetInputSchema, lotBookSchema, lotCommandSchema, lotEffectSchema, reserveSettingsSchema,
+  assetCatalogSchema, assetInputSchema, lotBookSchema, lotCommandSchema, lotEffectSchema, reserveSettingsSchema, reclassifyPositionSchema,
   investmentPositionHistoryResponseSchema, investmentPositionInputSchema, investmentPositionQuerySchema,
   correctOpeningBalanceSchema, accountsResponseSchema, categoriesResponseSchema, creditCardSettingsSchema, createAccountSchema, createCashbackSchema, domainErrorCodeSchema,
   createCategorySchema, createCreditPurchaseSchema, createExpenseForecastSchema, createExpenseSchema, createIncomeSchema,
@@ -132,6 +132,11 @@ export async function financeMutation(service: FinanceService, route: string, ra
       if (!parsed.success) return validationError(parsed.error);
       return json({ id: await service.recordLot(parsed.data, key, client === "mcp" ? "hermes" : "manual") }, 201, createdIdResponseSchemaEnvelope);
     }
+    if (route === "investments/positions/reclassify") {
+      const parsed = reclassifyPositionSchema.safeParse(raw);
+      if (!parsed.success) return validationError(parsed.error);
+      return json({ id: await service.reclassifyInvestmentPosition(parsed.data, key, client === "mcp" ? "hermes" : "manual") }, 201, createdIdResponseSchemaEnvelope);
+    }
     if (route === "investments/reserve") {
       const parsed = reserveSettingsSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
@@ -160,7 +165,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
         ...account,
         openingBalanceMinor: BigInt(account.openingBalanceMinor),
         ...(cardSettings ? { cardSettings: { ...cardSettings, creditLimitMinor: cardSettings.creditLimitMinor === null ? null : BigInt(cardSettings.creditLimitMinor) } } : {}),
-      }, key);
+      }, key, client === "mcp" ? "hermes" : "manual");
       return json({ id }, 201, createdIdResponseSchemaEnvelope);
     }
     if (route === "categories") {

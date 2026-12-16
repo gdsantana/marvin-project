@@ -145,3 +145,7 @@ A primeira operação congela a base agregada conciliada da conta. A abertura po
 ### Aportes em ativos e movimentação de caixa
 
 Mantemos os nomes históricos `contributionMinor` e `cashReturnMinor` para compatibilidade com clientes de transferências. Na interface, o aporte em ativos corresponde ao custo das compras liquidadas, independentemente de terem usado caixa disponível ou transferência vinculada. A compra conta uma vez. Uma posição agregada não permite inferir esse custo. O resumo usa os efeitos registrados dos lotes e separa o valor líquido das vendas do resultado realizado, que já inclui os rendimentos líquidos dos pagamentos.
+
+### Composição e objetivo da reserva
+
+A classificação da abertura acompanha o caixa inicial corrigido e preserva transferências do mesmo dia. Um extrato confirmado na mesma data tem caixa próprio. O campo `uses_opening_cash` distingue os casos sem inferir a origem de registros históricos. A finalidade pertence ao valor aplicado. Uma conta pode combinar reserva e estratégia. A abertura classificada cria uma posição atômica e reclassificações da última posição exigem versão esperada e preservam caixa, classe e patrimônio conhecido. A correção completa continua necessária quando a divisão do principal depende de confirmação. Lotes seguem a regra por quantidade. A configuração global aceita valor fixo ou meses, com média recalculada pelo período do relatório (§23). A parcela conhecida do patrimônio tem campo próprio para manter a semântica dos totais completos.

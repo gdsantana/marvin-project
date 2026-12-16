@@ -289,6 +289,30 @@ test("PostgreSQL constraints and domain ports persist financial operations, fore
     await assert.rejects(pool.query("INSERT INTO investment_positions (account_id, reference_on, cash_minor, by_category, source) VALUES ($1, '2026-02-28', 0, '{}'::jsonb, 'manual')", [cashAccount]), { code: "23503" });
     await assert.rejects(pool.query("INSERT INTO investment_positions (account_id, reference_on, cash_minor, by_category, source) VALUES ($1, '2026-02-28', 0, $2::jsonb, 'manual')", [portfolioId, JSON.stringify({ stocks: "-1" })]), { code: "23514" });
 
+    const move = { accountId: portfolioId, referenceOn: position.referenceOn, expectedPositionId: latest.id, category: "stocks" as const,
+      fromPurpose: "strategic" as const, toPurpose: "reserve" as const, amountMinor: "300" };
+    const moves = await Promise.allSettled(["a", "b"].map(key => service.reclassifyInvestmentPosition(move, "move-" + key, "hermes")));
+    assert.equal(moves.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(moves.find(result => result.status === "rejected")?.reason.code, "CONFLICT");
+    const [classified] = await service.investmentPositionHistory(portfolioId);
+    assert.equal(classified.purpose?.reserveByCategory.stocks, "300");
+    assert.equal(classified.byCategory.stocks, "200");
+    assert.equal(classified.usesOpeningCash, false);
+    const openingInvestments = { fixed_income: "100000" };
+    const reserveId = await service.createAccount({ ...investmentAccount, name: "Reserva", openingDate: "2026-01-01",
+      openingInvestments, openingReserveByCategory: openingInvestments }, "reserve-opening");
+    const wealth = async () => BigInt((await service.monthlySummary("2026-01-01", "2026-01-31")).investments!.knownFinancialWealthMinor);
+    const beforeCorrection = await wealth();
+    await service.correctOpeningBalance({ accountId: reserveId, expectedOpeningBalanceMinor: "100",
+      openingBalanceMinor: "300", reason: "Correção do caixa" }, "correct-reserve-opening");
+    assert.equal(await wealth(), beforeCorrection + 200n);
+    const [reserveOpening] = await service.investmentPositionHistory(reserveId);
+    assert.equal(reserveOpening.usesOpeningCash, true);
+    assert.equal(reserveOpening.cashMinor, "300");
+    assert.equal((await service.investmentLots(reserveId)).reconciliation, undefined);
+    await service.configureReserve({ version: null, goalMinor: null, goalMonths: 6, essentialCategoryIds: [] }, "months", "manual");
+    assert.equal((await service.monthlySummary("2026-01-01", "2026-01-31")).investments?.reserve.settings.goalMonths, 6);
+    await assert.rejects(pool.query("UPDATE reserve_settings SET goal_minor = 1"), { code: "23514" });
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schemaName}" CASCADE`);

@@ -4,7 +4,7 @@ import { applyLot, initialBook, projectLots } from "./investment-lots.ts";
 
 import { assetInputSchema, lotCommandSchema, type InvestmentAsset, type LotCommand, type LotEvent } from "@finance/contracts";
 export type { InvestmentAsset, LotEvent } from "@finance/contracts";
-import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, financialCycleAt, investmentCategorySchema, investmentPositionInputSchema, openingInvestmentsSchema, reserveSettingsSchema, type ReserveSettings } from "@finance/contracts";
+import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, financialCycleAt, investmentCategorySchema, investmentPositionInputSchema, openingInvestmentsSchema, reclassifyPositionSchema, type ReclassifyPosition, reserveSettingsSchema, type ReserveSettings } from "@finance/contracts";
 import type {
   AccountType, InvestmentFlow, InvestmentPosition, InvestmentPositionInput, Portfolio, InvestmentScope, InvestmentSummary, CreateAccountInput,
   CreateStatementAdjustmentInput, CreateCashbackInput, CreateCreditPurchaseInput, CreateExpenseInput, CreateIncomeInput, CreateRefundInput,
@@ -19,7 +19,7 @@ export type Account = { id: UUID; name: string; type: AccountType; currency: str
 export type Institution = { id: UUID; name: string; isArchived: boolean };
 export type Category = { id: UUID; name: string; type: "income" | "expense"; parentId: UUID | null; isArchived: boolean };
 export type CardSettings = { reportingAccountId?: UUID | null; creditLimitMinor: Minor | null; closingDay: number; dueDay: number; billingTimezone: string; billingMode: "manual" | "automatic" };
-export type CreateAccountCommand = Omit<Account, "id" | "isArchived"> & { id?: UUID; cardSettings?: CardSettings };
+export type CreateAccountCommand = Omit<Account, "id" | "isArchived"> & { id?: UUID; openingReserveByCategory?: CreateAccountInput["openingReserveByCategory"]; cardSettings?: CardSettings };
 export type Transaction = { id: UUID; kind: string; occurredOn: string; postedOn: string | null; description: string; counterpartyName: string | null; notes: string | null; reviewStatus: "confirmed" | "needs_review"; paymentMethod: string | null; relatedTransactionId: UUID | null; idempotencyKey: string | null; source: string };
 export type ExpenseForecast = CreateExpenseForecastInput & { id: UUID; currency: string; status: "projected" | "realized" | "cancelled"; realizedTransactionId: UUID | null; createdAt: string };
 export type TransactionRevision = { id: UUID; transactionId: UUID; revisionNumber: number; reason: string; actor: string; source: string; metadata: Partial<Pick<Transaction, "description" | "counterpartyName" | "notes" | "reviewStatus">>; allocations: Array<{ categoryId: UUID | null; amountMinor: Minor }> | null; createdAt: string };
@@ -54,7 +54,7 @@ export interface TransactionContext {
   };
   readonly investmentPositions: {
     list(accountId: UUID): Promise<StoredInvestmentPosition[]>;
-    latest(to: string): Promise<Pick<StoredInvestmentPosition, "accountId" | "referenceOn" | "cashMinor" | "byCategory" | "purpose">[]>;
+    latest(to: string): Promise<Pick<StoredInvestmentPosition, "id" | "accountId" | "referenceOn" | "usesOpeningCash" | "cashMinor" | "byCategory" | "purpose">[]>;
     insert(position: StoredInvestmentPosition): Promise<void>;
   };
   readonly reporting: { load(): Promise<ReportingData> };
@@ -135,12 +135,29 @@ function splitByCurrency<T extends { currency: string }>(rows: T[]): Map<string,
   return result;
 }
 
+function openingPosition(account: CreateAccountCommand, accountId: UUID, reserveByCategory: NonNullable<CreateAccountCommand["openingReserveByCategory"]>): InvestmentPositionInput {
+  if (!account.openingInvestments || account.openingDate > todayInBrazil() || !openingInvestmentsSchema.safeParse(reserveByCategory).success)
+    return fail("VALIDATION_ERROR", "Confira os valores aplicados e a data da abertura da reserva.");
+  const byCategory = { ...account.openingInvestments };
+  for (const category of investmentCategorySchema.options) {
+    const reserved = reserveByCategory[category];
+    if (!reserved) continue;
+    const rest = BigInt(byCategory[category] ?? 0) - BigInt(reserved);
+    if (rest < 0n) fail("VALIDATION_ERROR", "A reserva não pode exceder o total aplicado na classe.");
+    byCategory[category] = rest.toString();
+  }
+  return investmentPositionInputSchema.parse({ accountId, referenceOn: account.openingDate, usesOpeningCash: true, cashMinor: account.openingBalanceMinor.toString(),
+    byCategory, purpose: { reserveByCategory } });
+}
+
 function completePosition(account: Account, position: Pick<InvestmentPositionInput, "referenceOn" | "byCategory" | "purpose">) {
-  const classes = investmentCategorySchema.options;
-  if (classes.every(category => position.byCategory[category] !== undefined)) return true;
-  // Opening balances list only positive holdings. A pure reclassification preserves each class total.
+  return investmentCategorySchema.options.every(category => position.byCategory[category] !== undefined)
+    || preservesOpening(account, position);
+}
+
+function preservesOpening(account: Account, position: Pick<InvestmentPositionInput, "referenceOn" | "byCategory" | "purpose">) {
   const opening = account.openingInvestments;
-  return !!opening && position.referenceOn === account.openingDate && classes.every(category =>
+  return !!opening && position.referenceOn === account.openingDate && investmentCategorySchema.options.every(category =>
     BigInt(position.byCategory[category] ?? 0) + BigInt(position.purpose?.reserveByCategory[category] ?? 0) === BigInt(opening[category] ?? 0));
 }
 
@@ -237,8 +254,10 @@ export class FinanceService {
     const book = initialBook(portfolio, cash.toString());
     if (!events.length && base) {
       book.basePositionId = base.id;
-      const debit = account.openingBalanceMinor + await tx.accounts.balance(accountId, base.referenceOn) - BigInt(base.cashMinor);
-      if (debit) book.reconciliation = { on: base.referenceOn, debitMinor: debit.toString() };
+      if (!base.usesOpeningCash) {
+        const debit = account.openingBalanceMinor + await tx.accounts.balance(accountId, base.referenceOn) - BigInt(base.cashMinor);
+        if (debit) book.reconciliation = { on: base.referenceOn, debitMinor: debit.toString() };
+      }
     }
     projectLots(book, assets, events, through, portfolio);
     const data = await tx.reporting.load();
@@ -367,12 +386,68 @@ export class FinanceService {
       const history = await tx.investmentPositions.list(account.id);
       const current = history.find(row => row.referenceOn === input.referenceOn);
       if (current?.id !== input.replacesId) fail("CONFLICT", "Já existe uma posição nessa data ou a posição foi alterada. Consulte o histórico antes de corrigir.");
+      if (current?.usesOpeningCash && input.usesOpeningCash === undefined)
+        fail("CONFLICT", "Confirme se a correção mantém o caixa inicial ou registra um extrato.");
+      if (input.usesOpeningCash && ((current && !current.usesOpeningCash) || !preservesOpening(account, input)
+        || BigInt(input.cashMinor) !== account.openingBalanceMinor))
+        fail("CONFLICT", "Confira o caixa inicial e os totais de abertura de cada classe.");
       if (!input.purpose && (current ?? history
         .filter(row => row.referenceOn < input.referenceOn).sort((a, b) => b.referenceOn.localeCompare(a.referenceOn))[0])?.purpose) {
         fail("VALIDATION_ERROR", "Confirme a finalidade da posição. Use reserveByCategory vazio para zerar a reserva.");
       }
       const positionId = id();
       await tx.investmentPositions.insert({ ...input, id: positionId, source, recordedAt: new Date().toISOString() });
+      return positionId;
+    })).value;
+  }
+
+  async reclassifyInvestmentPosition(raw: ReclassifyPosition, key: string, source: StoredInvestmentPosition["source"]): Promise<UUID> {
+    const parsed = reclassifyPositionSchema.safeParse(raw);
+    if (!parsed.success) return fail("VALIDATION_ERROR", "Confira a classe, o valor e as finalidades.");
+    const input = parsed.data;
+    return (await this.idempotent("reclassifyInvestmentPosition", key, { input, source }, async tx => {
+      const { accountId, referenceOn, category, expectedPositionId } = input;
+      const account = await this.requireAccount(tx, accountId);
+      if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
+      if ((await tx.investments.events(accountId)).length)
+        fail("CONFLICT", "Esta conta já possui lotes. Reclassifique o lote em Ativos e compras.");
+      const [latest] = (await tx.investmentPositions.list(accountId)).sort((a, b) => b.referenceOn.localeCompare(a.referenceOn));
+      if ((latest?.id ?? null) !== expectedPositionId || referenceOn !== (latest?.referenceOn ?? account.openingDate)
+        || (!latest && !account.openingInvestments) || referenceOn > todayInBrazil())
+        fail("CONFLICT", "Consulte a posição mais recente e confirme a data e a versão.");
+      const purpose = latest?.purpose;
+      if (purpose?.reserveNetPrincipalMinor !== undefined || purpose?.strategicNetPrincipalMinor !== undefined)
+        fail("CONFLICT", "Use Corrigir posição para confirmar o principal líquido de cada finalidade.");
+      if (latest && input.toPurpose === "strategic" && latest.byCategory[category] === undefined && !completePosition(account, latest))
+        fail("CONFLICT", "Confirme o saldo estratégico desta classe em Corrigir posição antes de devolver valores.");
+      const byCategory = { ...(latest?.byCategory ?? account.openingInvestments) };
+      const reserveByCategory = { ...purpose?.reserveByCategory };
+      const liquidity = { ...purpose?.liquidity };
+      const delta = BigInt(input.amountMinor) * (input.toPurpose === "reserve" ? 1n : -1n);
+      const strategic = BigInt(byCategory[category] ?? 0) - delta;
+      const priorReserve = BigInt(reserveByCategory[category] ?? 0);
+      const reserve = priorReserve + delta;
+      if (strategic < 0n || reserve < 0n) fail("VALIDATION_ERROR", "Valor superior ao saldo de origem nesta classe.");
+      byCategory[category] = strategic.toString();
+      if (reserve === 0n) {
+        delete reserveByCategory[category];
+        delete liquidity[category];
+      } else {
+        reserveByCategory[category] = reserve.toString();
+        if (input.liquidity) {
+          if (priorReserve > 0n && liquidity[category] !== input.liquidity)
+            fail("CONFLICT", "Confirme a liquidez do saldo total da classe em Corrigir posição.");
+          liquidity[category] = input.liquidity;
+        }
+      }
+      const next = investmentPositionInputSchema.safeParse({
+        accountId, referenceOn, byCategory, usesOpeningCash: !latest || !!latest.usesOpeningCash,
+        cashMinor: latest && !latest.usesOpeningCash ? latest.cashMinor : account.openingBalanceMinor.toString(),
+        ...(latest && { replacesId: latest.id }), purpose: { ...purpose, reserveByCategory, liquidity },
+      });
+      if (!next.success) return fail("VALIDATION_ERROR", "A posição resultante excede o limite permitido.");
+      const positionId = id();
+      await tx.investmentPositions.insert({ ...next.data, id: positionId, source, recordedAt: new Date().toISOString() });
       return positionId;
     })).value;
   }
@@ -384,10 +459,10 @@ export class FinanceService {
       if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
       const stored = await tx.investmentPositions.list(accountId);
       const [cutover] = await tx.investments.events(accountId);
-      const rows: Array<Omit<InvestmentPosition, "totalMinor" | "sharesInTenthsOfPercent" | "previousOn" | "changeByCategory">> = [...stored];
+      const rows: Array<Omit<InvestmentPosition, "totalMinor" | "knownTotalMinor" | "sharesInTenthsOfPercent" | "previousOn" | "changeByCategory">> = [...stored];
       if (account.openingInvestments && !stored.some(row => row.referenceOn === account.openingDate)) {
         rows.push({
-          id: null, accountId, referenceOn: account.openingDate, source: "opening", recordedAt: null,
+          id: null, accountId, referenceOn: account.openingDate, usesOpeningCash: true, source: "opening", recordedAt: null,
           cashMinor: account.openingBalanceMinor.toString(), byCategory: account.openingInvestments,
         });
       }
@@ -407,7 +482,9 @@ export class FinanceService {
           const earlier = previous?.byCategory[category];
           if (earlier !== undefined) changeByCategory[category] = (amount - BigInt(earlier)).toString();
         }
-        return { ...row, ...(cutover && row.referenceOn <= cutover.on && { locked: true }), totalMinor: complete ? (invested + BigInt(portfolio.reserve.amountMinor) + BigInt(row.cashMinor)).toString() : null,
+        const cashMinor = row.usesOpeningCash ? account.openingBalanceMinor.toString() : row.cashMinor;
+        const knownTotalMinor = (invested + BigInt(portfolio.reserve.amountMinor) + BigInt(cashMinor)).toString();
+        return { ...row, cashMinor, ...(cutover && row.referenceOn <= cutover.on && { locked: true }), knownTotalMinor, totalMinor: complete ? knownTotalMinor : null,
           sharesInTenthsOfPercent, previousOn: previous?.referenceOn ?? null, changeByCategory };
       }).reverse();
     });
@@ -417,8 +494,8 @@ export class FinanceService {
     return (await this.idempotent("createInstitution", key, input, async tx => { const institutionId = input.id ?? id(); if (await tx.institutions.get(institutionId)) fail("CONFLICT", "Instituição já existe"); await tx.institutions.save({ id: institutionId, name: input.name.trim(), isArchived: false }); return institutionId; })).value;
   }
 
-  async createAccount(input: CreateAccountCommand, key: string): Promise<UUID> {
-    return (await this.idempotent("createAccount", key, input, async tx => {
+  async createAccount(input: CreateAccountCommand, key: string, source: StoredInvestmentPosition["source"] = "manual"): Promise<UUID> {
+    return (await this.idempotent("createAccount", key, input.openingReserveByCategory ? { input, source } : input, async tx => {
       if (input.currency !== "BRL") fail("CURRENCY_MISMATCH", "Somente BRL é suportado");
       if (input.type === "investment" && !input.institutionId) fail("VALIDATION_ERROR", "Selecione a instituição da conta de investimento.");
       if (input.openingInvestments != null && (input.type !== "investment" || !openingInvestmentsSchema.safeParse(input.openingInvestments).success)) {
@@ -431,8 +508,10 @@ export class FinanceService {
       await this.validateReportingAccount(tx, input.cardSettings?.reportingAccountId);
       const accountId = input.id ?? id();
       if (await tx.accounts.get(accountId)) fail("CONFLICT", "Conta já existe");
-      const { cardSettings, ...accountInput } = input;
+      const { cardSettings, openingReserveByCategory, ...accountInput } = input;
+      const opening = openingReserveByCategory && openingPosition(accountInput, accountId, openingReserveByCategory);
       await tx.accounts.save({ ...accountInput, id: accountId, isArchived: false });
+      if (opening) await tx.investmentPositions.insert({ ...opening, id: id(), source, recordedAt: new Date().toISOString() });
       if (cardSettings) {
         await tx.cards.saveSettings({ ...cardSettings, accountId });
         if (input.openingBalanceMinor < 0n) {
@@ -1065,7 +1144,7 @@ export class FinanceService {
     for (const entry of data.entries) {
       const position = positions.get(entry.accountId);
       const date = transactions.get(entry.transactionId)?.occurredOn;
-      if (!detailed.has(entry.accountId) && position && date && date >= accounts.get(entry.accountId)!.openingDate && date <= position.referenceOn) wealth -= entry.amountMinor;
+      if (!detailed.has(entry.accountId) && position && !position.usesOpeningCash && date && date >= accounts.get(entry.accountId)!.openingDate && date <= position.referenceOn) wealth -= entry.amountMinor;
     }
     const today = todayInBrazil();
     const asOf = to < today ? to : today;
@@ -1073,7 +1152,7 @@ export class FinanceService {
     for (const account of brokers) {
       const { id: accountId, name, openingDate } = account;
       const latest = positions.get(accountId);
-      if (latest && !detailed.has(accountId)) wealth += BigInt(latest.cashMinor) - account.openingBalanceMinor;
+      if (latest && !latest.usesOpeningCash && !detailed.has(accountId)) wealth += BigInt(latest.cashMinor) - account.openingBalanceMinor;
       const history = events.filter(row => row.accountId === accountId);
       const lastOperationOn = history.at(-1)?.on;
       let referenceOn = latest?.referenceOn ?? openingDate;
@@ -1086,7 +1165,7 @@ export class FinanceService {
         for (const item of current.liquidity) item.valueOn ??= latest?.referenceOn ?? openingDate;
       }
       mergePortfolio(portfolio, current);
-      details.push({ accountId, name, openingDate, referenceOn, ...(lastOperationOn && { lastOperationOn }), portfolio: current, ...serialize(scopes.get(accountId)!) });
+      details.push({ accountId, name, openingDate, referenceOn, ...(latest && !lastOperationOn && { positionId: latest.id }), ...(lastOperationOn && { lastOperationOn }), portfolio: current, ...serialize(scopes.get(accountId)!) });
     }
     const essential = new Set(settings.essentialCategoryIds);
     const expensesBefore = addMonths(asOf, 0, 1);
@@ -1097,11 +1176,14 @@ export class FinanceService {
       if (row.categoryId && essential.has(row.categoryId) && row.date >= expensesFrom && row.date < expensesBefore) expenses += row.expense;
     }
     const reserved = BigInt(portfolio.reserve.amountMinor);
-    const goal = BigInt(settings.goalMinor ?? 0);
+    const goal = settings.goalMonths
+      ? (expenses > 0n ? (expenses * BigInt(settings.goalMonths) + months / 2n) / months : 0n)
+      : BigInt(settings.goalMinor ?? 0);
+    const knownFinancialWealthMinor = (wealth + reserved + BigInt(portfolio.strategic.amountMinor)).toString();
     return {
-      financialWealthMinor: portfolio.incomplete ? null : (wealth + reserved + BigInt(portfolio.strategic.amountMinor)).toString(),
+      knownFinancialWealthMinor, financialWealthMinor: portfolio.incomplete ? null : knownFinancialWealthMinor,
       reserve: {
-        settings, expensesFrom, expensesBefore,
+        settings, targetMinor: goal ? goal.toString() : null, expensesFrom, expensesBefore,
         progressBasisPoints: goal ? ((reserved * 10000n + goal / 2n) / goal).toString() : null,
         monthlyEssentialMinor: expenses > 0n ? ((expenses + months / 2n) / months).toString() : null,
         coverageHundredths: expenses > 0n ? ((reserved * months * 100n + expenses / 2n) / expenses).toString() : null,

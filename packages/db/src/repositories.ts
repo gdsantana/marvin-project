@@ -100,11 +100,11 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
         const [row] = await db.select().from(reserveSettings).where(notExists(
           db.select({ id: next.id }).from(next).where(eq(next.replacesId, reserveSettings.id)),
         )).limit(1);
-        return { version: row?.id ?? null, goalMinor: row?.goalMinor?.toString() ?? null, essentialCategoryIds: row?.essentialCategoryIds ?? [] };
+        return { version: row?.id ?? null, ...(row?.goalMonths && { goalMonths: row.goalMonths }), goalMinor: row?.goalMinor?.toString() ?? null, essentialCategoryIds: row?.essentialCategoryIds ?? [] };
       },
-      async insert({ version, goalMinor, essentialCategoryIds }, id, source) {
+      async insert({ version, goalMinor, goalMonths, essentialCategoryIds }, id, source) {
         const [row] = await db.insert(reserveSettings).values({
-          id, source, replacesId: version, goalMinor: goalMinor ? BigInt(goalMinor) : null, essentialCategoryIds,
+          id, source, replacesId: version, goalMonths, goalMinor: goalMinor ? BigInt(goalMinor) : null, essentialCategoryIds,
         }).onConflictDoNothing().returning({ id: reserveSettings.id });
         if (!row) throw new DomainError("CONFLICT", "A configuração mudou. Consulte o resumo novamente.");
       },
@@ -113,7 +113,7 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
       async latest(to) {
         const p = investmentPositions, next = alias(p, "replacement");
         const rows = await db.selectDistinctOn([p.accountId], {
-          accountId: p.accountId, referenceOn: p.referenceOn, cashMinor: p.cashMinor, byCategory: p.byCategory, purpose: p.purpose,
+          id: p.id, accountId: p.accountId, referenceOn: p.referenceOn, usesOpeningCash: p.usesOpeningCash, cashMinor: p.cashMinor, byCategory: p.byCategory, purpose: p.purpose,
         }).from(p).where(and(lte(p.referenceOn, to),
           notExists(db.select({ id: next.id }).from(next).where(eq(next.replacesId, p.id))),
         )).orderBy(p.accountId, desc(p.referenceOn));

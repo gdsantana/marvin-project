@@ -101,3 +101,11 @@ Acrescenta `purpose` opcional a `investment_positions` e cria `reserve_settings`
 ### 0014 — Ativos e lotes
 
 `0014_investment_lots` adiciona o tipo de transação `investment` e cria `investment_assets` e `investment_events` com SELECT e INSERT para o runtime. A versão da conta é única por evento. A migration preserva os extratos e não gera lotes automaticamente. A limpeza financeira inclui as duas tabelas. Confira o corte por conta no modelo §24.
+
+### 0015 · Meta por meses
+
+`0015_reserve_goal_months` adiciona `reserve_settings.goal_months` inteiro opcional. A constraint exige valor positivo e `goal_minor` nulo quando houver meses. Configurações anteriores mantêm valores e versões. Nenhum saldo ou extrato é reescrito.
+
+### 0016 · Caixa da abertura
+
+`0016_position_opening_cash` adiciona `investment_positions.uses_opening_cash` com padrão falso. Extratos existentes mantêm o comportamento anterior. Novas classificações de abertura acompanham o caixa inicial da conta e suas correções.

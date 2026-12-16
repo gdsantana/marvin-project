@@ -64,12 +64,14 @@ export const reserveSettings = pgTable("reserve_settings", {
   id: id(),
   replacesId: uuid("replaces_id"),
   goalMinor: money("goal_minor"),
+  goalMonths: integer("goal_months"),
   essentialCategoryIds: uuid("essential_category_ids").array().notNull(),
   source: text("source").notNull(),
   createdAt: createdAt(),
 }, table => [
   foreignKey({ columns: [table.replacesId], foreignColumns: [table.id] }),
   unique().on(table.replacesId).nullsNotDistinct(),
+  check("reserve_month_goal", sql`${table.goalMonths} IS NULL OR (${table.goalMonths} > 0 AND ${table.goalMinor} IS NULL)`),
   check("reserve_goal_positive", sql`${table.goalMinor} > 0`),
   check("reserve_source_valid", sql`${table.source} IN ('manual', 'hermes')`),
 ]);
@@ -80,6 +82,7 @@ export const investmentPositions = pgTable("investment_positions", {
   accountType: text("account_type").notNull().default("investment"),
   referenceOn: date("reference_on", { mode: "string" }).notNull(),
   cashMinor: money("cash_minor").notNull(),
+  usesOpeningCash: boolean("uses_opening_cash").notNull().default(false),
   purpose: jsonb("purpose").$type<NonNullable<StoredInvestmentPosition["purpose"]>>(),
   byCategory: jsonb("by_category").$type<StoredInvestmentPosition["byCategory"]>().notNull(),
   source: text("source").$type<StoredInvestmentPosition["source"]>().notNull(),
