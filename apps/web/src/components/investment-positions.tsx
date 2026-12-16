@@ -99,7 +99,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
               <span className="font-mono tabular-nums [overflow-wrap:anywhere]">
                 Estratégico {money(position.byCategory[category])}
                 {position.purpose?.reserveByCategory[category] && <span className="block">Reserva {money(position.purpose.reserveByCategory[category])}</span>}
-                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)} da carteira estratégica</span>}
+                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)} {position.totalMinor === null ? "do valor estratégico informado" : "da carteira estratégica"}</span>}
               </span>
               {previous && <span className="text-muted-foreground [overflow-wrap:anywhere]">
                 Anterior {money(previous.byCategory[category])}

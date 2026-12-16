@@ -74,7 +74,7 @@ A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runti
 - [Verificações e validação](docs/verification.md)
 - [Decisões arquiteturais](docs/adr/)
 
-Em **Investimentos → Configurar reserva**, defina a meta e escolha as categorias essenciais. A cobertura usa a média dessas despesas nos últimos seis meses fechados. Selecione uma corretora e registre ou corrija a posição. Informe os valores da carteira estratégica por classe e, separadamente, os da reserva com sua liquidez. A Visão geral mostra a cobertura e a distribuição estratégica.
+Em **Investimentos → Configurar reserva**, defina a meta e escolha as categorias essenciais. A cobertura usa a média dessas despesas nos últimos seis meses fechados. Selecione uma corretora e registre ou corrija a posição. Informe os valores da carteira estratégica por classe e, separadamente, os da reserva com sua liquidez. A Visão geral mostra a cobertura e a distribuição estratégica. Para uma corretora só de cripto, basta preencher essa classe para ver a distribuição. O patrimônio total ainda exige uma posição completa.
 
 ## Licença
 

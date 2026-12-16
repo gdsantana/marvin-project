@@ -403,7 +403,7 @@ export class FinanceService {
           const value = row.byCategory[category];
           if (value === undefined) continue;
           const amount = BigInt(value);
-          if (complete && invested > 0n) sharesInTenthsOfPercent[category] = Number((amount * 1000n + invested / 2n) / invested);
+          if (invested > 0n) sharesInTenthsOfPercent[category] = Number((amount * 1000n + invested / 2n) / invested);
           const earlier = previous?.byCategory[category];
           if (earlier !== undefined) changeByCategory[category] = (amount - BigInt(earlier)).toString();
         }

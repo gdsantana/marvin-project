@@ -44,10 +44,10 @@ export function InvestmentAllocationCard({ allocation, incomplete = false, linke
       </Link>}
     </CardHeader>
     <CardContent className="@container">
-      {incomplete && purpose === "strategic" ? <p className="text-sm text-muted-foreground">Posição incompleta. Informe todas as classes da carteira estratégica para ver a distribuição.</p> :
-        total === 0n ? <p className="text-sm text-muted-foreground">Nenhum valor aplicado foi informado para esta finalidade.</p> :
+      {incomplete && purpose === "strategic" && total > 0n && <p className="mb-2 text-sm text-muted-foreground">A distribuição considera apenas as classes informadas.</p>}
+      {total === 0n ? <p className="text-sm text-muted-foreground">Nenhum valor aplicado foi informado para esta finalidade.</p> :
         <div className="grid items-center gap-2 @md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @md:gap-5">
-          <ExpenseDonutChart highlight={highlight} rows={rows} currency="BRL" groupLabel="classe" totalLabel="Total aplicado" ariaLabel="Distribuição do valor aplicado para esta finalidade" formatAmount={formatCurrencyMinor} compact={linked} expanded={!linked} />
+          <ExpenseDonutChart highlight={highlight} rows={rows} currency="BRL" groupLabel="classe" totalLabel={incomplete && purpose === "strategic" ? "Total informado" : "Total aplicado"} ariaLabel="Distribuição do valor aplicado para esta finalidade" formatAmount={formatCurrencyMinor} compact={linked} expanded={!linked} />
           <ul className="divide-y divide-border @md:border-l @md:border-border @md:pl-5" aria-label="Alocação por classe">
             {rows.map(({ label, fill, amountMinor }, index) => {
               const share = percentFormat.format(Number((BigInt(amountMinor) * 1000n + total / 2n) / total) / 1000);

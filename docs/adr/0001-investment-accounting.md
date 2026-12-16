@@ -93,6 +93,10 @@ todas as classes foram preenchidas. Esses valores independem do livro de
 movimentações. Rentabilidade por classe depende de fluxos por categoria,
 como compras e vendas, que ainda pertencem à evolução de operações.
 
+### Distribuição com classes omitidas (#66)
+
+Uma corretora pode ter aplicações em uma única classe. A distribuição por conta e a consolidada usam os valores estratégicos informados, excluindo caixa e reserva. Quando há classes omitidas, a interface identifica a base dos percentuais. Preservamos a distinção entre omissão e zero confirmado para patrimônio, variações e corte dos lotes.
+
 ### Evolução para ativos
 
 O catálogo local poderá guardar nome, identificador e classe do ativo.

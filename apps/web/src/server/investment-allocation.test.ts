@@ -54,13 +54,16 @@ test("strategic investment card shows an empty state when no holdings were regis
   assert.doesNotMatch(html, /Alocação por classe/);
 });
 
-test("posição parcial não apresenta percentuais estratégicos sobre valores desconhecidos", () => {
+test("distribuição estratégica usa as classes informadas no painel e na corretora", () => {
   Object.assign(globalThis, { React });
-  const allocation = { stocks: "10000" };
+  const allocation = { crypto: "317599" };
   for (const linked of [true, false]) {
     const html = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation, incomplete: true, linked }));
-    assert.match(html, /Posição incompleta/);
-    assert.doesNotMatch(html, /100%|Alocação por classe/);
+    assert.match(html, /apenas as classes informadas/);
+    assert.match(html, /Alocação por classe[\s\S]*3\.175,99[\s\S]*100%/);
+    const empty = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation: { crypto: "0" }, incomplete: true, linked }));
+    assert.match(empty, /Nenhum valor aplicado/);
+    assert.doesNotMatch(empty, /Alocação por classe/);
   }
   const reserve = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation, incomplete: true, purpose: "reserve" }));
   assert.match(reserve, /100%/);

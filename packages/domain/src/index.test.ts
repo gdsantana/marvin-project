@@ -593,7 +593,7 @@ test("posições comparam valores conhecidos, preservam revisões e não movimen
   assert.equal(partial.previousOn, opening.referenceOn);
   assert.equal(partial.totalMinor, null);
   assert.deepEqual(partial.changeByCategory, { stocks: "-3000" });
-  assert.deepEqual(partial.sharesInTenthsOfPercent, {});
+  assert.deepEqual(partial.sharesInTenthsOfPercent, { stocks: 0, crypto: 1000 });
 
   const correction = { ...input, replacesId: positionId, byCategory: { stocks: "200", crypto: "800", fixed_income: "0", real_estate_funds: "0" } };
   const correctionId = await service.recordInvestmentPosition({
@@ -675,6 +675,27 @@ test("reclassificação da abertura preserva o patrimônio por classe sem comple
   assert.equal((await summary()).financialWealthMinor, null);
   assert.equal((await history()).totalMinor, null);
   assert.equal((await summary()).portfolio.incomplete, true);
+});
+
+test("corretora só com cripto participa da distribuição consolidada sem preencher outras classes", async () => {
+  const service = new FinanceService(new MemoryRepository());
+  const referenceOn = "2025-01-16";
+  async function record(name: string, byCategory: Record<string, string>, cashMinor: string) {
+    const institutionId = await service.createInstitution({ name }, name);
+    const accountId = await service.createAccount({ institutionId, name, currency: "BRL", type: "investment",
+      openingDate: "2025-01-01", openingBalanceMinor: 0n }, name + "-account");
+    await service.recordInvestmentPosition({ accountId, referenceOn, byCategory, cashMinor }, name + "-position", "hermes");
+    return accountId;
+  }
+  await record("Rico", { stocks: "399485", fixed_income: "2206029", real_estate_funds: "2193878", crypto: "0" }, "47675");
+  const accountId = await record("Mercado Bitcoin", { crypto: "317599" }, "0");
+  const [position] = await service.investmentPositionHistory(accountId);
+  assert.deepEqual(position.sharesInTenthsOfPercent, { crypto: 1000 });
+  assert.equal(position.totalMinor, null);
+  const summary = (await service.monthlySummary("2025-01-01", "2025-01-31")).investments!;
+  assert.equal(summary.portfolio.strategic.amountMinor, "5116991");
+  assert.equal(summary.portfolio.strategic.byCategory.crypto, "317599");
+  assert.equal(summary.financialWealthMinor, null);
 });
 
 test("reserva sem corretora permite consultar a versão e atualizar a meta", async () => {

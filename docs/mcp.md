@@ -91,7 +91,7 @@ Use `get_accounts` para resolver as contas antes de chamar `create_transfer`. Pa
 ## Posições de investimento
 
 - `get_investment_positions` recebe `accountId` e retorna as posições por data, o caixa informado no extrato e a comparação com a referência anterior.
-- `record_investment_position` grava a conta, a data (`referenceOn`), o caixa informado no extrato (`cashMinor`) e o mapa `byCategory`. Envie valores em centavos como texto. As chaves são `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. Omita valores desconhecidos e use `"0"` para saldos confirmados em zero. Confirme conta, data e valores antes da escrita. Reuse `idempotencyKey` se repetir o mesmo pedido. Para corrigir, confirme a substituição e envie o ID vigente em `replacesId` junto aos valores da nova versão.
+- `record_investment_position` grava a conta, a data (`referenceOn`), o caixa informado no extrato (`cashMinor`) e o mapa `byCategory`. Envie valores em centavos como texto. As chaves são `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. Para consultar a distribuição de uma corretora apenas de cripto, basta informar `crypto` em `byCategory`. Os percentuais consideram apenas os valores estratégicos informados. Omita valores desconhecidos e use `"0"` para saldos confirmados em zero. Confirme conta, data e valores antes da escrita. Reuse `idempotencyKey` se repetir o mesmo pedido. Para corrigir, confirme a substituição e envie o ID vigente em `replacesId` junto aos valores da nova versão.
 
 ## Lembrete mensal de investimentos no Hermes
 
