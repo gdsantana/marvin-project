@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceClient } from "./workspace-client";
+
 import { AnimatedPercentage } from "./animated-percentage";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -26,6 +28,7 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
   period: { from: string; to: string };
   reloadToken: number;
 }) {
+  const { request } = useWorkspaceClient();
   const router = useRouter();
   const highlight = useChartHighlight();
   const [retry, setRetry] = useState(0);
@@ -37,7 +40,7 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
-    fetch(`/api/v1/reports/spending?${query}`, { cache: "no-store", signal: controller.signal })
+    request(`/api/v1/reports/spending?${query}`, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (response.status === 401 && !controller.signal.aborted) router.replace("/login");
         if (!response.ok) throw new Error();

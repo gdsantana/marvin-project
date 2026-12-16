@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceClient } from "./workspace-client";
+
 import Link from "next/link";
 import { ArrowDownIcon, ArrowLeftIcon } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -56,6 +58,7 @@ function transactionKindLabel(kind: string) {
 }
 
 export function Workspace({ section, accountId, openNew = false }: { section: Section; accountId?: string; openNew?: boolean }) {
+  const { request, subscribe, exit } = useWorkspaceClient();
   const router = useRouter();
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [csrf, setCsrf] = useState("");
@@ -130,7 +133,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   }, [openNew]);
 
   useEffect(() => {
-    fetch("/api/auth/session", { cache: "no-store" }).then(response => response.json()).then(result => {
+    request("/api/auth/session", { cache: "no-store" }).then(response => response.json()).then(result => {
       const saved = dashboardPreferencesSchema.safeParse(result.data.dashboardPreferences);
       if (saved.success) {
         setPreferences(saved.data);
@@ -148,17 +151,15 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => setReloadToken(value => value + 1), 150);
     };
-    const source = new EventSource("/api/events");
-    source.addEventListener("finance-changed", refresh);
-    source.addEventListener("open", refresh);
+    const unsubscribe = subscribe(refresh);
     const onVisibility = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      source.close();
+      unsubscribe();
       document.removeEventListener("visibilitychange", onVisibility);
       if (timer) clearTimeout(timer);
     };
-  }, [authenticated]);
+  }, [authenticated, subscribe]);
 
   useEffect(() => {
     if (!newTransactionIds.length) return;
@@ -179,11 +180,11 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     const forecastFrom = historyPeriod.from;
     const forecastTo = historyPeriod.to;
     Promise.all([
-      fetch("/api/v1/accounts", { cache: "no-store" }), fetch("/api/v1/categories", { cache: "no-store" }),
-      fetch(`/api/v1/transactions?from=${transactionFrom}&to=${transactionTo}`, { cache: "no-store" }),
-      fetch(`/api/v1/statements?from=${statementFrom}&to=${statementTo}&includePending=true&includeOpeningDebtTargets=true`, { cache: "no-store" }),
-      fetch("/api/v1/institutions", { cache: "no-store" }),
-      fetch(`/api/v1/expense-forecasts?from=${forecastFrom}&to=${forecastTo}&includePending=true`, { cache: "no-store" }),
+      request("/api/v1/accounts", { cache: "no-store" }), request("/api/v1/categories", { cache: "no-store" }),
+      request(`/api/v1/transactions?from=${transactionFrom}&to=${transactionTo}`, { cache: "no-store" }),
+      request(`/api/v1/statements?from=${statementFrom}&to=${statementTo}&includePending=true&includeOpeningDebtTargets=true`, { cache: "no-store" }),
+      request("/api/v1/institutions", { cache: "no-store" }),
+      request(`/api/v1/expense-forecasts?from=${forecastFrom}&to=${forecastTo}&includePending=true`, { cache: "no-store" }),
     ]).then(async ([accounts, categories, transactions, statements, institutions, expenseForecasts]) => {
       const responses = await Promise.all([accounts.json(), categories.json(), transactions.json(), statements.json(), institutions.json(), expenseForecasts.json()]);
       if ([accounts, categories, transactions, statements, institutions, expenseForecasts].some(response => response.status === 401)) { router.replace("/login"); return; }
@@ -213,7 +214,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports" && section !== "investments")) return;
     const controller = new AbortController();
     setReportLoading(true); setReportError("");
-    fetch(`/api/v1/reports/summary?from=${reportFrom}&to=${reportTo}`, { cache: "no-store", signal: controller.signal })
+    request(`/api/v1/reports/summary?from=${reportFrom}&to=${reportTo}`, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (response.status === 401) { router.replace("/login"); return null; }
         if (!response.ok) throw new Error(response.status === 403 ? "Você não tem permissão para consultar este relatório." : "Não foi possível carregar o relatório. Tente novamente.");
@@ -238,7 +239,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       `/api/v1/reports/monthly-series?from=${seriesFrom}&to=${reportTo}${cycleQuery}`,
     ];
     setAnalyticsLoading(true); setAnalyticsError("");
-    Promise.all(urls.map(url => fetch(url, { cache: "no-store", signal: controller.signal })))
+    Promise.all(urls.map(url => request(url, { cache: "no-store", signal: controller.signal })))
       .then(async responses => {
         if (responses.some(response => response.status === 401)) { router.replace("/login"); return null; }
         if (responses.some(response => response.status === 403)) throw new Error("Você não tem permissão para consultar estes gráficos.");
@@ -274,7 +275,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     setSavingPreferences(true);
     setMessage("");
     try {
-      const response = await fetch("/api/auth/preferences", {
+      const response = await request("/api/auth/preferences", {
         method: "PATCH", headers: { "content-type": "application/json", "x-csrf-token": csrf },
         body: JSON.stringify(update),
       });
@@ -303,7 +304,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const closeDialog = useCallback((returnToEntries = true) => { setForm(null); setMessage(""); setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined); if (openNew && returnToEntries) router.replace("/entries"); }, [openNew, router]);
 
   async function createInlineCategory(input: CreateCategoryInput, key: string): Promise<CategoryOption> {
-    const response = await fetch("/api/v1/categories", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": key }, body: JSON.stringify(input) });
+    const response = await request("/api/v1/categories", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": key }, body: JSON.stringify(input) });
     if (!response.ok) throw new Error("Category creation failed");
     const result = createdIdResponseSchemaEnvelope.parse(await response.json());
     if (!result.ok) throw new Error("Category creation failed");
@@ -434,7 +435,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     };
     if (previewBody && pendingPreview?.signature !== signature) {
       try {
-        const response = await fetch("/api/v1/transactions/preview", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": idempotencyKey, ...confirmationHeader }, body: JSON.stringify(previewBody) });
+        const response = await request("/api/v1/transactions/preview", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": idempotencyKey, ...confirmationHeader }, body: JSON.stringify(previewBody) });
         const result = await response.json().catch(() => null);
         if (!response.ok) { recordDuplicate(result?.error); setMessage(result?.error?.message ?? "Não foi possível validar esta operação."); return; }
         if (conflict && explicitSeparate) setDuplicate({ ...conflict, confirmed: true });
@@ -444,7 +445,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       finally { setBusy(false); }
     }
     try {
-      const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": idempotencyKey, ...confirmationHeader }, body: JSON.stringify(body) });
+      const response = await request(path, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": idempotencyKey, ...confirmationHeader }, body: JSON.stringify(body) });
       const result = await response.json().catch(() => null);
       if (!response.ok) { recordDuplicate(result?.error); setMessage(result?.error?.message ?? "Não foi possível salvar."); return; }
       setDuplicate(null);
@@ -495,9 +496,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     titleAction={section === "entries" && (!dataError || hasData) ? <a href="#previsoes" className="ml-auto hidden min-h-11 items-center gap-1.5 rounded-sm text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:inline-flex">Ver previsões<ArrowDownIcon aria-hidden="true" className="size-4" /></a> : undefined}
     onCreate={action => { setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(""); setForm(action); }}
     onSignOut={async () => {
+      if (exit) return exit();
       if (!authenticated) return;
       try {
-        const response = await fetch("/api/auth/session", { method: "DELETE", headers: { "x-csrf-token": csrf } });
+        const response = await request("/api/auth/session", { method: "DELETE", headers: { "x-csrf-token": csrf } });
         if (!response.ok) { setMessage("Não foi possível sair agora. Tente novamente."); return; }
         router.replace("/login");
       } catch { setMessage("Não foi possível conectar para sair. Tente novamente."); }
@@ -638,6 +640,7 @@ function ResourceSection({ title, detail, rows, linkAccounts, linkCards, loading
 }
 
 function Rows({ rows, empty, transactionActions, linkAccounts, linkCards }: { linkAccounts?: boolean; linkCards?: boolean; rows: (AccountOption | CategoryOption | TransactionOption)[]; empty: string; transactionActions?: { correct: (transaction: TransactionOption) => void; reverse: (transaction: TransactionOption) => void } }) {
+  const { accountHref } = useWorkspaceClient();
   if (!rows.length) return linkAccounts || linkCards ? <Empty><EmptyDescription>{linkCards ? "Você ainda não cadastrou nenhum cartão." : "Você ainda não cadastrou nenhuma conta."}</EmptyDescription><Link href="/settings" className={buttonVariants({ variant: "outline", className: "mt-3" })}>{linkCards ? "Cadastrar cartão em configurações" : "Cadastrar conta em configurações"}</Link></Empty> : <EmptyInline text={empty} />;
   return <ul className="divide-y divide-border">{rows.map(row => {
     let title: string, detail: string, amount = "";
@@ -645,7 +648,7 @@ function Rows({ rows, empty, transactionActions, linkAccounts, linkCards }: { li
     else if ("occurredOn" in row) { title = row.description; detail = [formatDate(row.occurredOn), transactionKindLabel(row.kind), row.counterpartyName].filter(Boolean).join(" · "); amount = row.entries?.map(entry => entry.currency ? formatMinor(entry.amountMinor, entry.currency) : entry.amountMinor).join(" / ") ?? ""; }
     else { title = row.name; detail = row.type === "income" ? "Categoria de receita" : "Categoria de despesa"; }
     return <li id={"occurredOn" in row ? `transaction-${row.id}` : undefined} key={row.id} className="py-3">
-      <div className={linkAccounts ? "grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4" : "flex flex-wrap items-start justify-between gap-3"}><div className="min-w-0 flex-1 basis-36"><p className="break-words text-sm font-medium">{linkAccounts && "balanceMinor" in row ? <Link className="inline-flex min-h-11 max-w-full items-center font-medium text-primary underline-offset-4 hover:underline [overflow-wrap:anywhere]" href={`/accounts/${row.id}`}><span>{title}</span></Link> : title}</p><p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{detail}</p>{"occurredOn" in row && <>{row.reviewStatus && row.reviewStatus !== "confirmed" && <Badge variant="outline" className="mt-2">Precisa revisar</Badge>}{row.notes && <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-muted-foreground">{row.notes}</p>}</>}</div>{amount && <div>{linkCards && <p className="mb-1 text-xs text-muted-foreground">Saldo do cartão</p>}<span className={`max-w-full break-words font-mono text-sm font-medium tabular-nums [overflow-wrap:anywhere] ${"balanceMinor" in row && BigInt(row.balanceMinor) < 0n ? "text-destructive" : "balanceMinor" in row && BigInt(row.balanceMinor) > 0n ? "text-success" : ""}`}>{amount}</span></div>}</div>
+      <div className={linkAccounts ? "grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4" : "flex flex-wrap items-start justify-between gap-3"}><div className="min-w-0 flex-1 basis-36"><p className="break-words text-sm font-medium">{linkAccounts && "balanceMinor" in row ? <Link className="inline-flex min-h-11 max-w-full items-center font-medium text-primary underline-offset-4 hover:underline [overflow-wrap:anywhere]" href={accountHref(row.id)}><span>{title}</span></Link> : title}</p><p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{detail}</p>{"occurredOn" in row && <>{row.reviewStatus && row.reviewStatus !== "confirmed" && <Badge variant="outline" className="mt-2">Precisa revisar</Badge>}{row.notes && <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-muted-foreground">{row.notes}</p>}</>}</div>{amount && <div>{linkCards && <p className="mb-1 text-xs text-muted-foreground">Saldo do cartão</p>}<span className={`max-w-full break-words font-mono text-sm font-medium tabular-nums [overflow-wrap:anywhere] ${"balanceMinor" in row && BigInt(row.balanceMinor) < 0n ? "text-destructive" : "balanceMinor" in row && BigInt(row.balanceMinor) > 0n ? "text-success" : ""}`}>{amount}</span></div>}</div>
       {transactionActions && "occurredOn" in row && <details className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm"><summary className="flex min-h-11 cursor-pointer items-center text-xs font-medium text-primary">Detalhes, revisões e vínculos</summary><div className="mt-3 grid gap-3 text-xs text-muted-foreground">
         <p>O histórico preserva as revisões deste lançamento.</p>
         <div><p className="font-medium text-foreground">Contas movimentadas</p>{row.entries?.map((entry, index) => <p key={`${entry.accountId}-${index}`} className="mt-1 flex flex-wrap justify-between gap-2 [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-words"><span>{entry.accountName}</span><span className="tabular-nums">{formatMinor(entry.amountMinor, entry.currency)}</span></p>)}</div>

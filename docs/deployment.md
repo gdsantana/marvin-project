@@ -487,6 +487,12 @@ necessário conceder UPDATE geral na tabela nem alterar saldos manualmente.
 
 A interface usa `GET /api/events` para receber avisos SSE. O proxy privado deve encaminhar `text/event-stream` sem buffering ou cache e manter o timeout de leitura acima do heartbeat de 20 segundos. As diretivas Nginx da seção de proxy acima são um ponto de partida; valide o fluxo pela configuração efetiva. Os avisos são distribuídos somente dentro de um processo Web, portanto a configuração atual pressupõe uma única instância Web; múltiplos processos ou réplicas exigem distribuição compartilhada.
 
+## Site público e demonstração
+
+O site tem um deploy estático independente do homelab. Use a raiz do repositório como diretório do projeto na Vercel, com preset **Other**, pnpm do monorepo e a configuração de [vercel.json](../vercel.json). Se o projeto anterior estiver limitado a `apps/landing`, mude a raiz e remova substituições manuais de build e saída antes de publicar. O build `pnpm build:demo` gera a landing e a demo juntas em `apps/web/demo/.next/site`. Publique somente esse diretório, em HTTPS, com suporte a `index.html` em subdiretórios.
+
+Não configure credenciais, variáveis privadas, proxy para a API ou acesso à rede do homelab. O site dispensa Compose, banco, MCP e serviços de IA. Verifique em uma prévia o acesso direto a `/demo/` e `/demo/entries/`, o registro de uma compra pelo Hermes e a restauração do cenário inicial. Consulte a [validação local](../apps/landing/README.md).
+
 ## Meu Pluggy e conferência pelo Hermes
 
 A integração é opcional. Faça o consentimento no Meu Pluggy e autorize o conector MeuPluggy para cada banco no Dashboard Pluggy. Cadastre no Marvin o Client ID, o Client Secret e os IDs de conexão da aplicação. Para a conferência, associe cada conta bancária ou cartão à conta correspondente no Marvin e selecione a data inicial. Na Visão geral, escolha **Marvin** ou **Pluggy** para comparar o mesmo período.

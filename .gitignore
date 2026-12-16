@@ -9,3 +9,4 @@ dist/
 !.env.ops.example
 .codex/
 .worktree/
+apps/web/demo/out/

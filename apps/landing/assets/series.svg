@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 540" preserveAspectRatio="none">
+  <defs>
+    <pattern id="grid" width="56" height="56" patternUnits="userSpaceOnUse">
+      <path d="M56 0H0V56" fill="none" stroke="#a5ffe2" stroke-opacity=".12"/>
+      <circle cx="1" cy="1" r="1" fill="#96ffdd" opacity=".22"/>
+    </pattern>
+    <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r=".8" fill="#7effdb" opacity=".26"/>
+    </pattern>
+  </defs>
+  <path fill="url(#grid)" d="M0 0H1440V540H0z"/>
+  <path d="M0 403 56 370 112 385 168 309 224 333 280 281 336 326 392 295 720 430 1064 352 1120 382 1176 302 1232 330 1288 267 1344 296 1400 220 1440 237V540H0Z" fill="url(#dots)" stroke="#34d9ad" stroke-opacity=".28"/>
+</svg>
