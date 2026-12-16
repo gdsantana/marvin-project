@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceClient, useWorkspaceMutation } from "./workspace-client";
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { assetCatalogSchema, assetInputSchema, createdIdResponseSchema, investmentCategorySchema, lotBookSchema,
   lotCommandSchema, lotEffectSchema, responseSchema, type InvestmentAsset, type InvestmentLot, type LotBook, type LotEffect } from "@finance/contracts";
@@ -21,16 +23,17 @@ const money = (amount?: string) => amount === undefined ? "Sem avaliação" : fo
 const purposes = { strategic: "Carteira estratégica", reserve: "Reserva de emergência" };
 const modes = { fixed: "Prefixado", cdi_percent: "% do CDI", cdi_plus: "CDI +", ipca_plus: "IPCA +" };
 
-async function request<T>(path: string, schema: ZodType<T>, options: RequestInit) {
-  const response = await fetch("/api/v1/investments/" + path, { cache: "no-store", ...options });
+async function investmentRequest<T>(request: ReturnType<typeof useWorkspaceClient>["request"], path: string, schema: ZodType<T>, options: RequestInit) {
+  const response = await request("/api/v1/investments/" + path, { cache: "no-store", ...options });
   const result = responseSchema(schema).parse(await response.json());
   if (!result.ok) throw new Error(result.error.message);
   return result.data;
 }
 
 export function InvestmentLots({ accountId, references, csrf, reloadToken, refreshReport }: {
-  accountId: string; references: Sources; csrf: string; reloadToken: number; refreshReport: () => void;
+  accountId: string; references: Sources; csrf?: string; reloadToken: number; refreshReport: () => void;
 }) {
+  const { request, canWrite } = useWorkspaceMutation(csrf);
   const [data, setData] = useState<{ assets: InvestmentAsset[]; book: LotBook }>();
   const [draft, setDraft] = useState<{ mode: Mode; lot?: InvestmentLot; book: LotBook }>();
   const [refresh, setRefresh] = useState(0);
@@ -43,14 +46,14 @@ export function InvestmentLots({ accountId, references, csrf, reloadToken, refre
   useEffect(() => {
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    Promise.all([request("assets", assetCatalogSchema, options), request("lots?accountId=" + encodeURIComponent(accountId), lotBookSchema, options)])
+    Promise.all([investmentRequest(request, "assets", assetCatalogSchema, options), investmentRequest(request, "lots?accountId=" + encodeURIComponent(accountId), lotBookSchema, options)])
       .then(([assets, book]) => {
         if (controller.signal.aborted) return;
         setData({ assets, book });
         setError("");
       }).catch(() => { if (!controller.signal.aborted) setError("Não foi possível consultar os lotes."); });
     return () => controller.abort();
-  }, [accountId, reloadToken, refresh]);
+  }, [accountId, reloadToken, refresh, request]);
 
   const institution = (id?: string | null) => references.institutions.find(row => row.id === id)?.name;
   const broker = institution(references.accounts.find(row => row.id === accountId)?.institutionId);
@@ -62,7 +65,7 @@ export function InvestmentLots({ accountId, references, csrf, reloadToken, refre
     && (!issuer || assets.find(asset => asset.id === lot.assetId)?.issuerId === issuer)
     && (!maturity || (lot.terms && lot.terms.maturityOn <= maturity)) && (!assetFilter || lot.assetId === assetFilter)) ?? [];
   const button = (mode: Mode, lot?: InvestmentLot) => <Button type="button" variant={mode === "buy" ? "default" : "outline"}
-    disabled={!book || !csrf || !!error} onClick={() => book && setDraft({ mode, lot, book })}>{names[mode]}</Button>;
+    disabled={!book || !canWrite || !!error} onClick={() => book && setDraft({ mode, lot, book })}>{names[mode]}</Button>;
   return <Card className="min-w-0">
     <CardHeader>
       <CardTitle><h2>Ativos e compras</h2></CardTitle>
@@ -130,7 +133,7 @@ export function InvestmentLots({ accountId, references, csrf, reloadToken, refre
           </div>)}</details>}
       </>}
     </CardContent>
-    {draft && <LotDialog {...draft} assets={assets} accountId={accountId} references={references} csrf={csrf}
+    {draft && <LotDialog {...draft} assets={assets} accountId={accountId} references={references} csrf={csrf ?? ""}
       close={() => setDraft(undefined)} saved={() => { setDraft(undefined); setRefresh(n => n + 1); refreshReport(); }} />}
   </Card>;
 }
@@ -152,6 +155,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
   const acquisition = mode === "buy" || mode === "opening";
   const exitLots = book.lots.filter(row => row.assetId === assetId && row.quantity !== "0");
   const today = todayCivil();
+  const { request } = useWorkspaceClient();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -190,16 +194,16 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
     }) : lotCommandSchema.safeParse({ accountId, on: text("on"), version: book.version, reference: text("reference"), action });
     if (!parsed.success) return setError("Confira os campos. Use até dois decimais para reais, oito para taxas, preços e quantidades. Preencha a projeção completa ou deixe-a vazia.");
     const body = JSON.stringify(parsed.data);
-    const headers = { "content-type": "application/json", "x-csrf-token": csrf };
+    const headers = { "content-type": "application/json", ...(csrf && { "x-csrf-token": csrf }) };
     setBusy(true);
     try {
       if (mode !== "asset" && preview?.body !== body) {
-        const effect = await request("lots/preview", lotEffectSchema, { method: "POST", body, headers });
+        const effect = await investmentRequest(request, "lots/preview", lotEffectSchema, { method: "POST", body, headers });
         setPreview({ body, effect });
         return;
       }
       if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
-      await request(mode === "asset" ? "assets" : "lots", createdIdResponseSchema, {
+      await investmentRequest(request, mode === "asset" ? "assets" : "lots", createdIdResponseSchema, {
         method: "POST", body, headers: { ...headers, "idempotency-key": pending.current.key },
       });
       saved();

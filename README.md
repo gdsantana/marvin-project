@@ -74,7 +74,13 @@ A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runti
 - [Verificações e validação](docs/verification.md)
 - [Decisões arquiteturais](docs/adr/)
 
-Em **Investimentos → Configurar reserva**, defina a meta e escolha as categorias essenciais. A cobertura usa a média dessas despesas nos últimos seis meses fechados. Selecione uma corretora e registre ou corrija a posição. Informe os valores da carteira estratégica por classe e, separadamente, os da reserva com sua liquidez. A Visão geral mostra a cobertura e a distribuição estratégica. Para uma corretora só de cripto, basta preencher essa classe para ver a distribuição. O patrimônio total ainda exige uma posição completa.
+### Reserva de emergência
+
+Em **Investimentos → Cadastrar conta**, informe o caixa separado dos valores aplicados. Escolha carteira estratégica, reserva de emergência ou distribuição personalizada. Na divisão personalizada, o total da classe já inclui a parcela reservada.
+
+Para um valor existente, abra **Composição da reserva**, selecione a conta, o destino e a classe. Informe parte do saldo ou escolha **Usar total**. A operação mantém o total aplicado e o caixa. Se outra sessão alterar a posição, clique em **Recarregar posição**, confira a data e o saldo e informe o valor novamente. Em contas com lotes, selecione a conta e use **Ativos e compras → Reclassificar**. Se houver principal líquido informado, confira a divisão em **Corrigir posição**.
+
+Em **Configurar meta**, escolha um valor em reais ou meses de cobertura e marque as categorias essenciais. A média usa os seis meses fechados anteriores, inclusive os meses sem despesas. A reserva funciona sem meta. O patrimônio conhecido e a distribuição usam os valores informados. O painel identifica posições parciais.
 
 ## Licença
 

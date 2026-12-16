@@ -9,7 +9,7 @@ test("investment accounts with the same name identify the broker and disambiguat
   const scope = { activity: null, cashMinor: "0", contributionCount: 0, contributionMinor: "0", cashReturnCount: 0, cashReturnMinor: "0", openingByCategory: {} };
   const allocation = { byCategory: {}, amountMinor: "0", gainMinor: null };
   const portfolio = { strategic: allocation, reserve: allocation, incomplete: false, liquidity: [] };
-  const reserve = { settings: { goalMinor: null, version: null, essentialCategoryIds: [] }, expensesFrom: "2025-07-01", expensesBefore: "2026-01-01",
+  const reserve = { targetMinor: null, settings: { goalMinor: null, version: null, essentialCategoryIds: [] }, expensesFrom: "2025-07-01", expensesBefore: "2026-01-01",
     progressBasisPoints: null, monthlyEssentialMinor: null, coverageHundredths: null };
   const accounts = ["aaaa0001", "bbbb0002", "cccc0003"].map((id, index) => ({
     id, name: "Carteira", type: "investment" as const, currency: "BRL" as const, balanceMinor: "0",
@@ -18,14 +18,15 @@ test("investment accounts with the same name identify the broker and disambiguat
   const html = renderToStaticMarkup(createElement(InvestmentOverview, {
     investment: { portfolio: { ...portfolio, liquidity: accounts.map(account => ({
       accountId: account.id, category: "fixed_income" as const, amountMinor: "100", terms: "D+1",
-    })) }, reserve, financialWealthMinor: "0", bankCashMinor: "0", consolidated: scope,
+    })) }, reserve, knownFinancialWealthMinor: "0", financialWealthMinor: "0", bankCashMinor: "0", consolidated: scope,
       accounts: accounts.map(({ id, name }) => ({ ...scope, portfolio, referenceOn: "2026-01-01", accountId: id, name, openingDate: "2026-01-01" })) },
     references: { categories: [], accounts, institutions: [{ id: "a", name: "Alfa" }, { id: "b", name: "Beta" }] },
     to: "2026-01-31", loading: false, createDisabled: false, csrf: "", reloadToken: 0, onCreate() {}, onTransfer() {}, refreshReport() {},
   }));
   assert.match(html, /Alfa · Carteira 01\/01\/2026/);
   assert.match(html, /Beta · Carteira · bbbb0002 01\/01\/2026/);
-  assert.match(html, /Configurar reserva/);
+  assert.match(html, /Configurar meta/);
+  assert.match(html, /Composição da reserva/);
   assert.match(html, /Carteira estratégica/);
   assert.match(html, /Sem média/);
   assert.match(html, /seis meses fechados anteriores a 01\/01\/2026/);

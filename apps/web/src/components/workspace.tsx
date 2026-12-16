@@ -335,10 +335,22 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     }
     if (form === "account" && body.type === "investment") {
       const openingInvestments: Record<string, string> = {};
+      const openingReserveByCategory: Record<string, string> = {};
+      const purpose = body.openingPurpose;
+      delete body.openingPurpose;
       for (const category of investmentCategorySchema.options) {
         const field = `${category}Minor`;
         const value = formData.get(field);
         delete body[field];
+        const reserved = String(formData.get(`reserved-${category}`) ?? "").trim();
+        delete body[`reserved-${category}`];
+        if (purpose === "split" && reserved) {
+          const minor = parseMajorToMinor(reserved);
+          if (minor === null || BigInt(minor) < 0n || ((typeof value !== "string" || !value.trim()) && BigInt(minor) > 0n)) {
+            setBusy(false); setMessage("Confira o total aplicado e o valor da reserva em cada classe."); return;
+          }
+          if (BigInt(minor) > 0n) openingReserveByCategory[category] = minor;
+        }
         if (typeof value !== "string" || !value.trim()) continue;
         const amount = parseMajorToMinor(value);
         if (amount === null || BigInt(amount) <= 0n) {
@@ -347,8 +359,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           return;
         }
         openingInvestments[category] = amount;
+        if (purpose === "reserve") openingReserveByCategory[category] = amount;
       }
       if (Object.keys(openingInvestments).length) body.openingInvestments = openingInvestments;
+      if (Object.keys(openingReserveByCategory).length) body.openingReserveByCategory = openingReserveByCategory;
     }
     const needsAllocations = form === "expense" || form === "purchase"
       || (form === "correct" && formData.get("replaceCategories") === "on")

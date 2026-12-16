@@ -54,3 +54,26 @@ test("a interface valida escritas e o agente lê as alterações feitas pela int
   assert.equal((await client.request("/api/auth/login", post)).status, 404);
   assert.equal((await client.request("https://example.invalid/api/v1/accounts")).status, 404);
 });
+
+test("composição local exige nova versão após alterações concorrentes", async () => {
+  const { client } = await createDemo(date);
+  const load = async () => (await (await client.request("/api/v1/reports/summary" + period)).json()).data.investments;
+  const before = await load();
+  const { accountId, referenceOn } = before.accounts[0];
+  let updates = 0;
+  const unsubscribe = client.subscribe(() => updates++);
+  const move = (key: string, expectedPositionId: string | null) => client.request("/api/v1/investments/positions/reclassify", {
+    method: "POST", headers: { "idempotency-key": key }, body: JSON.stringify({ accountId, referenceOn, expectedPositionId,
+      category: "fixed_income", fromPurpose: "strategic", toPurpose: "reserve", amountMinor: "10000" }),
+  });
+  const results = await Promise.all([move("first", null), move("second", null)]);
+  assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+  assert.equal(updates, 1);
+  const updated = await load();
+  assert.equal(updated.portfolio.reserve.amountMinor, "10000");
+  assert.equal((await move("reviewed", updated.accounts[0].positionId)).status, 201);
+  unsubscribe();
+  const after = await load();
+  assert.equal(after.portfolio.reserve.amountMinor, "20000");
+  assert.equal(after.knownFinancialWealthMinor, before.knownFinancialWealthMinor);
+});

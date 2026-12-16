@@ -146,7 +146,7 @@ export function InvestmentOverview({ investment, references, to, loading, create
       <Button type="button" disabled={createDisabled} onClick={onCreate}>Cadastrar conta</Button>
       {accounts.length > 0 && <Button type="button" variant="outline" disabled={createDisabled} onClick={onTransfer}>Transferir entre contas</Button>}
     </div>
-    {investment && <EmergencyReserve investment={investment} accounts={accounts} refreshReport={refreshReport} categories={references.categories} csrf={createDisabled ? "" : csrf} />}
+    {investment && <EmergencyReserve selectedId={selected?.accountId} investment={investment} accounts={accounts} refreshReport={refreshReport} categories={references.categories} csrf={createDisabled ? undefined : csrf} />}
     {accounts.length > 0 && <Field className="sm:w-72">
       <FieldLabel htmlFor="purpose">Filtrar distribuição por finalidade</FieldLabel>
       <NativeSelect id="purpose" value={purpose} onChange={event => setPurpose(event.target.value === "reserve" ? "reserve" : "strategic")}>
@@ -159,9 +159,9 @@ export function InvestmentOverview({ investment, references, to, loading, create
       {historyAccount.name} · Última avaliação em {formatDate(historyAccount.referenceOn)} · Última operação em {formatDate(historyAccount.lastOperationOn)}
     </p>}
     {historyAccount && <InvestmentLots key={"lots-" + historyAccount.accountId} accountId={historyAccount.accountId} references={references}
-      csrf={createDisabled ? "" : csrf} reloadToken={reloadToken} refreshReport={refreshReport} />}
+      csrf={createDisabled ? undefined : csrf} reloadToken={reloadToken} refreshReport={refreshReport} />}
     {historyAccount
-      ? <InvestmentPositions key={historyAccount.accountId} account={historyAccount} refreshReport={refreshReport} csrf={csrf} reloadToken={reloadToken} />
+      ? <InvestmentPositions key={historyAccount.accountId} account={historyAccount} refreshReport={refreshReport} csrf={createDisabled ? undefined : csrf} reloadToken={reloadToken} />
       : accounts.length > 0 && <p className="text-sm text-muted-foreground">Selecione uma corretora para registrar ou consultar posições da carteira.</p>}
     {accounts.length > 0 && scope && <InvestmentCashSummary scope={scope} bankCashMinor={selected ? undefined : investment?.bankCashMinor} to={to} />}
   </div>;

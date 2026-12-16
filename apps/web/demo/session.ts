@@ -25,6 +25,7 @@ export async function createDemo(now = new Date()) {
   const listeners = new Set<() => void>();
 
   const client: WorkspaceClient = {
+    localDemo: true,
     accountHref: id => "/accounts?account=" + encodeURIComponent(id),
     exit: () => window.location.assign("/"),
     subscribe(refresh) {
@@ -49,7 +50,11 @@ export async function createDemo(now = new Date()) {
         const url = new URL(path, "https://demo.invalid");
         const route = url.pathname.slice("/api/v1/".length);
         if (method === "GET") return financeQuery(service, route, url);
-        if (method === "POST") return financeMutation(service, route, raw, new Headers(headers), "web");
+        if (method === "POST") {
+          const response = await financeMutation(service, route, raw, new Headers(headers), "web");
+          if (response.ok && route.startsWith("investments/") && !route.endsWith("/preview")) listeners.forEach(refresh => refresh());
+          return response;
+        }
       }
       return apiError("NOT_FOUND", "Operação indisponível na demo.", 404);
     },

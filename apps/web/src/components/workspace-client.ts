@@ -3,6 +3,7 @@
 import { createContext, useContext } from "react";
 
 export interface WorkspaceClient {
+  localDemo?: boolean;
   request(path: string, options?: RequestInit): Promise<Response>;
   subscribe(refresh: () => void): () => void;
   accountHref(id: string): string;
@@ -22,4 +23,9 @@ export const WorkspaceClientContext = createContext<WorkspaceClient>({
 
 export function useWorkspaceClient() {
   return useContext(WorkspaceClientContext);
+}
+
+export function useWorkspaceMutation(csrf: string | undefined) {
+  const { request, localDemo } = useWorkspaceClient();
+  return { request, canWrite: csrf !== undefined && (!!csrf || localDemo === true) };
 }

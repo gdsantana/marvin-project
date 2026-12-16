@@ -203,6 +203,7 @@ function CardSettingsFields({ accounts, onReady }: { accounts: AccountOption[]; 
 }
 
 function AccountFields({ references, investment }: { references: References; investment: boolean }) {
+  const [purpose, setPurpose] = useState("strategic");
   const [type, setType] = useState(investment ? "investment" : "checking");
   return <>
     <FormField label={type === "investment" ? "Nome da conta" : "Nome da conta ou cartão"} name="name" placeholder="Ex.: Conta principal" />
@@ -214,10 +215,15 @@ function AccountFields({ references, investment }: { references: References; inv
     <FormField label="Instituição" name="institutionId" required={type === "investment"} options={[["", type === "investment" ? "Selecione a instituição" : "Sem instituição"], ...references.institutions.map(institution => [institution.id, institution.name] as [string, string])]} />
     {type === "investment" && <FieldSet className="sm:col-span-2">
       <FieldLegend>Valores aplicados na abertura</FieldLegend>
-      <FieldDescription>Preenchimento opcional. Informe os valores aplicados por classe na data de abertura.</FieldDescription>
+      <FormField label="Finalidade dos valores iniciais" name="openingPurpose" value={purpose} onChange={event => setPurpose(event.target.value)}
+        options={[["strategic", "Carteira estratégica"], ["reserve", "Reserva de emergência"], ["split", "Distribuição personalizada"]]} />
+      <FieldDescription>{purpose === "split" ? "Informe o total de cada classe e quanto dele pertence à reserva. O restante fica na carteira estratégica." :
+        "Informe apenas o que já estava aplicado na abertura. O caixa inicial fica separado."}</FieldDescription>
       <FieldGroup className="grid gap-3 sm:grid-cols-2">
-        {investmentCategorySchema.options.map(category => <FormField key={category} label={investmentCategoryLabels[category]}
-          name={`${category}Minor`} required={false} prefix="R$" placeholder="0,00" />)}
+        {investmentCategorySchema.options.map(category => <div key={category} className="grid min-w-0 gap-2">
+          <FormField label={investmentCategoryLabels[category]} name={`${category}Minor`} required={false} prefix="R$" placeholder="0,00" />
+          {purpose === "split" && <FormField label={`Reserva · ${investmentCategoryLabels[category]}`} name={`reserved-${category}`} required={false} prefix="R$" placeholder="0,00" />}
+        </div>)}
       </FieldGroup>
       {!references.institutions.length && <Link href="/settings" className="text-sm text-primary underline">Cadastrar instituição</Link>}
     </FieldSet>}

@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceClient, useWorkspaceMutation } from "./workspace-client";
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   createdIdResponseSchemaEnvelope, investmentCategorySchema, investmentPositionHistoryResponseSchema,
@@ -22,10 +24,11 @@ const money = (value?: string | null) => value == null ? "Não informado" : form
 
 export function InvestmentPositions({ account, csrf, reloadToken, refreshReport }: {
   account: { accountId: string; name: string; openingDate: string };
-  csrf: string;
+  csrf?: string;
   reloadToken: number;
   refreshReport: () => void;
 }) {
+  const { request, canWrite } = useWorkspaceMutation(csrf);
   const [history, setHistory] = useState<InvestmentPosition[]>([]);
   const [referenceOn, setReferenceOn] = useState("");
   const [loading, setLoading] = useState(true);
@@ -41,7 +44,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
     setLoadError("");
     async function load() {
       try {
-        const response = await fetch(`${path}?accountId=${encodeURIComponent(account.accountId)}`, {
+        const response = await request(`${path}?accountId=${encodeURIComponent(account.accountId)}`, {
           cache: "no-store", signal: controller.signal,
         });
         const result = investmentPositionHistoryResponseSchema.parse(await response.json());
@@ -55,7 +58,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
     }
     void load();
     return () => controller.abort();
-  }, [account.accountId, refresh, reloadToken]);
+  }, [account.accountId, refresh, reloadToken, request]);
 
   const position = referenceOn ? history.find(row => row.referenceOn === referenceOn) : history[0];
   const previous = history.find(row => row.referenceOn === position?.previousOn);
@@ -65,7 +68,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
         <CardTitle><h2>Histórico da carteira</h2></CardTitle>
         <CardDescription className="[overflow-wrap:anywhere]">{account.name}</CardDescription>
       </div>
-      <Button ref={trigger} type="button" disabled={!csrf || loading || Boolean(loadError)} onClick={() => setDraft({})}>Registrar posição</Button>
+      <Button ref={trigger} type="button" disabled={!canWrite || loading || Boolean(loadError)} onClick={() => setDraft({})}>Registrar posição</Button>
     </CardHeader>
     <CardContent className="grid min-w-0 gap-4">
       {status && <p role="status" className="text-sm">{status}</p>}
@@ -78,16 +81,16 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
             <FieldLabel htmlFor="position-reference">Data da posição</FieldLabel>
             <NativeSelect id="position-reference" className="w-full" value={position.referenceOn} onChange={event => setReferenceOn(event.target.value)}>
               {history.map(row => <option key={row.referenceOn} value={row.referenceOn}>
-                {formatDate(row.referenceOn)}{row.source === "opening" ? " · Abertura" : ""}
+                {formatDate(row.referenceOn)}{row.usesOpeningCash ? " · Abertura" : ""}
               </option>)}
             </NativeSelect>
           </Field>
           {position.locked ? <p className="text-sm text-muted-foreground">Somente leitura desde a abertura dos lotes.</p> :
-            <Button type="button" variant="outline" disabled={!csrf || loading || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>{position.id ? "Corrigir posição" : "Classificar abertura"}</Button>}
+            <Button type="button" variant="outline" disabled={!canWrite || loading || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>{position.id ? "Corrigir posição" : "Classificar abertura"}</Button>}
         </div>
         <dl className="grid gap-3 sm:grid-cols-2">
-          <div><dt className="text-sm text-muted-foreground">{position.source === "opening" ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
-          <div><dt className="text-sm text-muted-foreground">Patrimônio na data</dt><dd className="font-mono [overflow-wrap:anywhere]">{position.totalMinor === null ? "Posição incompleta" : money(position.totalMinor)}</dd></div>
+          <div><dt className="text-sm text-muted-foreground">{position.usesOpeningCash ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
+          <div><dt className="text-sm text-muted-foreground">{position.totalMinor === null ? "Patrimônio conhecido (parcial)" : "Patrimônio na data"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.knownTotalMinor)}</dd></div>
         </dl>
         {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação considera apenas a carteira estratégica e inclui movimentações.</p>}
         <ul className="divide-y divide-border border-t">
@@ -110,7 +113,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
         </ul>
       </>}
     </CardContent>
-    {draft && <PositionDialog account={account} csrf={csrf} history={history} correction={draft.correction} returnFocus={trigger}
+    {draft && <PositionDialog account={account} csrf={csrf ?? ""} history={history} correction={draft.correction} returnFocus={trigger}
       close={() => setDraft(null)} onSaved={date => {
         setDraft(null);
         setLoading(true);
@@ -132,6 +135,8 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
   close: () => void;
   onSaved: (date: string) => void;
 }) {
+  const { request } = useWorkspaceClient();
+  const [opening, setOpening] = useState(!!correction?.usesOpeningCash);
   const purpose = correction?.purpose;
   const [principal, setPrincipal] = useState(purpose?.strategicNetPrincipalMinor !== undefined || purpose?.reserveNetPrincipalMinor !== undefined);
   const [busy, setBusy] = useState(false);
@@ -163,6 +168,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
         : { strategicGainMinor: gain("strategicGain"), reserveGainMinor: gain("reserveGain") }) },
       accountId: account.accountId,
       referenceOn: correction?.referenceOn ?? form.get("referenceOn"),
+      ...(correction?.usesOpeningCash && { usesOpeningCash: opening }),
       cashMinor: parseMajorToMinor(String(form.get("cash") ?? "")),
       byCategory,
       ...(correction?.id ? { replacesId: correction.id } : {}),
@@ -178,8 +184,8 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
     if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
     setBusy(true);
     try {
-      const response = await fetch(path, { method: "POST", body, headers: {
-        "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": pending.current.key,
+      const response = await request(path, { method: "POST", body, headers: {
+        "content-type": "application/json", ...(csrf && { "x-csrf-token": csrf }), "idempotency-key": pending.current.key,
       } });
       const result = createdIdResponseSchemaEnvelope.parse(await response.json());
       if (!result.ok) { setError(result.error.message); return; }
@@ -202,9 +208,13 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
           <Field className="min-w-0"><FieldLabel htmlFor="position-date">Data de referência</FieldLabel>
             <Input id="position-date" name="referenceOn" type="date" required min={account.openingDate} max={todayCivil()} defaultValue={correction?.referenceOn ?? todayCivil()} readOnly={Boolean(correction)} />
           </Field>
-          <Field className="min-w-0"><FieldLabel htmlFor="position-cash">Caixa no extrato (R$)</FieldLabel>
-            <Input id="position-cash" name="cash" inputMode="decimal" required defaultValue={majorInputFromMinor(correction?.cashMinor ?? null)} />
+          <Field className="min-w-0"><FieldLabel htmlFor="position-cash">{opening ? "Caixa inicial (R$)" : "Caixa no extrato (R$)"}</FieldLabel>
+            <Input key={String(opening)} readOnly={opening} id="position-cash" name="cash" inputMode="decimal" required defaultValue={majorInputFromMinor(correction?.cashMinor ?? null)} />
           </Field>
+          {correction?.usesOpeningCash && <label className="col-span-2 flex min-h-11 items-center gap-2">
+            <input type="checkbox" checked={!opening} onChange={event => setOpening(!event.target.checked)} />
+            Substituir a abertura por um extrato com caixa de fim do dia
+          </label>}
           <h3 className="col-span-2 font-medium">Carteira estratégica</h3>
           <p className="col-span-2 text-muted-foreground">Exclua a reserva destes valores. Use zero nas classes sem saldo para calcular o patrimônio.</p>
           {categories.map(category => <Field key={category} className="min-w-0">
