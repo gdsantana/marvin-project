@@ -73,52 +73,47 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
   const goalLabel = settings.goalMonths
     ? `${settings.goalMonths} ${settings.goalMonths === 1 ? "mês" : "meses"} · ${reserve.targetMinor ? money(reserve.targetMinor) : "Sem média"}`
     : settings.goalMinor ? money(settings.goalMinor) : "Sem meta";
+  const partialCoverage = portfolio.incomplete && coverageHundredths !== null;
+  const { amountMinor, gainMinor } = portfolio.reserve;
+  const showGain = gainMinor !== null && (amountMinor !== "0" || gainMinor !== "0");
   const metrics = [
     ...(portfolio.immediateMinor === undefined ? [] : [["Liquidez imediata confirmada", money(portfolio.immediateMinor)]]),
     ["Meta", goalLabel],
-    ["Cobertura", coverageHundredths === null ? "Sem média" : decimal(coverageHundredths) + (coverageHundredths === "100" ? " mês" : " meses")],
-    ["Essenciais por mês", money(reserve.monthlyEssentialMinor)],
-    ["Rendimento da reserva", money(portfolio.reserve.gainMinor)],
+    [partialCoverage ? "Cobertura parcial" : "Cobertura", coverageHundredths === null ? "Sem média" : decimal(coverageHundredths) + (coverageHundredths === "100" ? " mês" : " meses")],
+    ...(reserve.monthlyEssentialMinor == null ? [] : [["Essenciais por mês", money(reserve.monthlyEssentialMinor)]]),
+    ...(showGain ? [["Rendimento acumulado", money(gainMinor)]] : []),
   ];
-  const wealth = [
-    ["Carteira estratégica", money(portfolio.strategic.amountMinor)],
-    ["Rendimento estratégico", money(portfolio.strategic.gainMinor)],
-    [portfolio.incomplete ? "Patrimônio conhecido" : "Patrimônio financeiro", money(investment.knownFinancialWealthMinor)],
-  ];
-  return <Card className="gap-3">
+  return <Card className="min-w-0 gap-3">
     <CardHeader className="flex flex-wrap items-center justify-between gap-2">
       <CardTitle><h2>Reserva de emergência</h2></CardTitle>
-      {categories && <div className="grid w-full gap-2 sm:flex sm:w-auto">
-        {accounts.length > 0 && <Button variant="outline" disabled={!canWrite} onClick={() => { setStatus(""); setComposition(accounts); }}>Composição da reserva</Button>}
-        <Button variant="outline" disabled={!canWrite} onClick={editGoal}>Configurar meta</Button>
-      </div>}
     </CardHeader>
     <CardContent className="grid min-w-0 gap-3 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <strong className="font-mono text-xl text-primary">{money(portfolio.reserve.amountMinor)}</strong>
+        <strong className="text-2xl font-semibold tracking-tight tabular-nums">{money(portfolio.reserve.amountMinor)}</strong>
         {progressBasisPoints && <span>{decimal(progressBasisPoints)}% da meta</span>}
       </div>
       {progressBasisPoints && <progress aria-label="Progresso da reserva" className="h-2 w-full accent-primary" max={10000} value={Number(BigInt(progressBasisPoints) > 10000n ? 10000n : BigInt(progressBasisPoints))} />}
-      <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {metrics.map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-mono">{value}</dd></div>)}
+      {portfolio.reserve.amountMinor === "0" && <p className="text-muted-foreground">Sem saldo atual na reserva.</p>}
+      <dl className="grid grid-cols-2 gap-3">
+        {metrics.map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-medium tabular-nums">{value}</dd></div>)}
       </dl>
       {status && <p role="status" className="text-primary">{status}</p>}
-      {categories && accounts.length > 0 && portfolio.reserve.amountMinor === "0" && <p className="text-muted-foreground">Use Composição da reserva para destinar valores já aplicados. A meta é opcional.</p>}
-      {portfolio.liquidity.length > 0 && <ul className="divide-y border-t">{portfolio.liquidity.map(item => {
-        const account = accounts.find(row => row.accountId === item.accountId);
-        return <li key={item.lotId ?? item.accountId + item.category} className="flex flex-wrap justify-between gap-2 pt-2">
-          <span>{account?.name} {account && formatDate(item.valueOn ?? account.referenceOn)} · {item.assetName ?? investmentCategoryLabels[item.category]} · {money(item.amountMinor)}</span>
-          <span>Liquidez {item.terms ?? "não informada"}</span>
-        </li>;
-      })}</ul>}
-      <CardDescription>Média das categorias essenciais nos seis meses fechados anteriores a {formatDate(reserve.expensesBefore)}.</CardDescription>
-      <div className="grid gap-2 border-t pt-3">
-        <h3 className="font-medium">Patrimônio · Todas as contas</h3>
-        <dl className="grid grid-cols-2 gap-3 md:grid-cols-3">
-          {wealth.map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-mono">{value}</dd></div>)}
-        </dl>
-        {portfolio.incomplete && <CardDescription>Posição parcial. Patrimônio e cobertura consideram apenas os valores informados.</CardDescription>}
-      </div>
+      <details className="border-t">
+        <summary className="cursor-pointer py-3 font-medium">Liquidez e cálculo da cobertura</summary>
+        {portfolio.liquidity.length > 0 && <ul className="divide-y border-t">{portfolio.liquidity.map(item => {
+          const account = accounts.find(row => row.accountId === item.accountId);
+          return <li key={item.lotId ?? item.accountId + item.category} className="flex flex-wrap justify-between gap-2 pt-2">
+            <span>{account?.name} {account && formatDate(item.valueOn ?? account.referenceOn)} · {item.assetName ?? investmentCategoryLabels[item.category]} · {money(item.amountMinor)}</span>
+            <span>Liquidez {item.terms ?? "não informada"}</span>
+          </li>;
+        })}</ul>}
+        {partialCoverage && <CardDescription className="pt-2">A cobertura considera apenas os valores informados.</CardDescription>}
+        <CardDescription className="pt-2">Média das categorias essenciais nos seis meses fechados anteriores a {formatDate(reserve.expensesBefore)}.</CardDescription>
+      </details>
+      {categories && <div className="grid w-full gap-2 sm:flex sm:flex-wrap">
+        {accounts.length > 0 && <Button variant="outline" disabled={!canWrite} onClick={() => { setStatus(""); setComposition(accounts); }}>Composição da reserva</Button>}
+        <Button variant="outline" disabled={!canWrite} onClick={editGoal}>Configurar meta</Button>
+      </div>}
     </CardContent>
     {composition && <ReserveComposition accounts={composition} selectedId={selectedId} csrf={csrf ?? ""} disabled={!canWrite} close={() => setComposition(null)}
       saved={() => { setComposition(null); setStatus("Composição atualizada."); refreshReport?.(); }} />}

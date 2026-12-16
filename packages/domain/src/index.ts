@@ -1065,13 +1065,14 @@ export class FinanceService {
     const transactions = new Map(data.transactions.map(transaction => [transaction.id, transaction]));
     const reversed = new Set(data.transactions.filter(row => row.kind === "adjustment").map(row => row.relatedTransactionId));
     const transfers = new Map<UUID, Entry[]>();
-    let bankCashMinor = 0n;
+    let bankCashMinor = 0n, checkingCashMinor = 0n;
 
     for (const account of data.accounts) {
       const scope = scopes.get(account.id);
       if (account.openingDate <= to) {
         if (scope) scope.cashMinor = account.openingBalanceMinor;
         if (isBank(account.type)) bankCashMinor += account.openingBalanceMinor;
+        if (account.type === "checking") checkingCashMinor += account.openingBalanceMinor;
       }
       if (scope) for (const [category, value] of Object.entries(account.openingInvestments ?? {})) {
         const key = category as keyof typeof scope.openingByCategory;
@@ -1087,6 +1088,7 @@ export class FinanceService {
         const scope = scopes.get(account.id);
         if (scope) scope.cashMinor += entry.amountMinor;
         if (isBank(account.type)) bankCashMinor += entry.amountMinor;
+        if (account.type === "checking") checkingCashMinor += entry.amountMinor;
       }
       if (transaction.kind === "transfer" && transaction.occurredOn >= from && !reversed.has(transaction.id)) {
         const entries = transfers.get(transaction.id) ?? [];
@@ -1188,7 +1190,7 @@ export class FinanceService {
         monthlyEssentialMinor: expenses > 0n ? ((expenses + months / 2n) / months).toString() : null,
         coverageHundredths: expenses > 0n ? ((reserved * months * 100n + expenses / 2n) / expenses).toString() : null,
       },
-      bankCashMinor: bankCashMinor.toString(), consolidated: serialize(consolidated), accounts: details, portfolio,
+      bankCashMinor: bankCashMinor.toString(), checkingCashMinor: checkingCashMinor.toString(), consolidated: serialize(consolidated), accounts: details, portfolio,
     };
   }
 

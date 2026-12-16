@@ -980,3 +980,19 @@ test("extrato real na abertura mantém caixa próprio e não propaga liquidez pa
   assert.equal(summary.financialWealthMinor, "109000");
   assert.equal((await service.investmentLots(accountId)).reconciliation?.debitMinor, "1000");
 });
+
+test("a composição separa conta corrente da poupança na data do relatório", async () => {
+  const service = new FinanceService(new MemoryRepository());
+  const institutionId = await service.createInstitution({ name: "Banco" }, "bank");
+  const base = { institutionId, currency: "BRL", openingDate: "2025-01-01" };
+  const fromAccountId = await service.createAccount({ ...base, name: "Corrente", type: "checking", openingBalanceMinor: 50000n }, "checking");
+  const toAccountId = await service.createAccount({ ...base, name: "Poupança", type: "savings", openingBalanceMinor: 70000n }, "savings");
+  await service.createAccount({ ...base, name: "Corretora", type: "investment", openingBalanceMinor: 10000n }, "broker");
+  await service.createTransfer({ ...metadata, occurredOn: "2025-01-10", fromAccountId, toAccountId, amountMinor: "10000" }, "transfer");
+  const report = async (to: string) => (await service.monthlySummary(base.openingDate, to)).investments!;
+  assert.equal((await report("2025-01-09")).checkingCashMinor, "50000");
+  const after = await report("2025-01-10");
+  assert.equal(after.checkingCashMinor, "40000");
+  assert.equal(after.bankCashMinor, "120000");
+  assert.equal(after.knownFinancialWealthMinor, "130000");
+});

@@ -40,7 +40,7 @@ const titles: Record<Section, { title: string; intro: string }> = {
   settings: { title: "Configurações", intro: "Gerencie instituições, contas, cartões e categorias da plataforma." },
   overview: { title: "Visão geral", intro: "" },
   accounts: { title: "Contas", intro: "Instituições e contas que fazem parte da sua vida financeira." },
-  investments: { title: "Investimentos", intro: "Acompanhe a carteira, o caixa e os aportes." },
+  investments: { title: "Investimentos", intro: "" },
   cards: { title: "Cartões", intro: "Acompanhe os saldos e limites disponíveis dos seus cartões." },
   entries: { title: "Transações", intro: "" },
   statements: { title: "Faturas", intro: "" },

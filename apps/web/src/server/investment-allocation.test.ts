@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { InvestmentAllocationCard, InvestmentCashSummary, InvestmentOverview } from "../components/investment-overview";
+import { EmergencyReserve } from "../components/emergency-reserve";
+import { InvestmentAllocationCard, InvestmentCashSummary, InvestmentOverview, WealthComposition } from "../components/investment-overview";
 
 test("investment accounts with the same name identify the broker and disambiguate repeated labels", () => {
   Object.assign(globalThis, { React });
@@ -58,11 +59,11 @@ test("strategic investment card shows an empty state when no holdings were regis
 test("distribuição estratégica usa as classes informadas no painel e na corretora", () => {
   Object.assign(globalThis, { React });
   const allocation = { crypto: "317599" };
-  for (const linked of [true, false]) {
-    const html = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation, incomplete: true, linked }));
+  for (const referenceOn of [undefined, "2026-10-31"]) {
+    const html = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation, incomplete: true, referenceOn }));
     assert.match(html, /apenas as classes informadas/);
     assert.match(html, /Alocação por classe[\s\S]*3\.175,99[\s\S]*100%/);
-    const empty = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation: { crypto: "0" }, incomplete: true, linked }));
+    const empty = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation: { crypto: "0" }, incomplete: true, referenceOn }));
     assert.match(empty, /Nenhum valor aplicado/);
     assert.doesNotMatch(empty, /Alocação por classe/);
   }
@@ -79,5 +80,60 @@ test("resumo distingue transferência, caixa e compra registrada", () => {
   assert.doesNotMatch(empty, /Aportes em ativos/);
   const activity = { purchasesMinor: "489500", exitsMinor: "0", incomeMinor: "0", realizedMinor: "0" };
   const html = renderToStaticMarkup(createElement(InvestmentCashSummary, { scope: { ...scope, activity }, to }));
+  assert.match(html, /Saldos em .*31\/01\/2025.*Transferências do período/);
   assert.match(html, /Caixa pelos lançamentos.*105,00.*Transferido para corretoras.*5\.000,00.*Aportes em ativos.*4\.895,00/);
+});
+
+test("proporções usam apenas a carteira, a reserva e a conta corrente", () => {
+  Object.assign(globalThis, { React });
+  const scope = { activity: null, cashMinor: "1000", contributionCount: 0, contributionMinor: "0", cashReturnCount: 0, cashReturnMinor: "0", openingByCategory: {} };
+  const allocation = { byCategory: {}, amountMinor: "0", gainMinor: null };
+  const render = (checkingCashMinor?: string, amountMinor = "6000", reserve = "3000") => renderToStaticMarkup(createElement(WealthComposition, {
+    to: "2026-10-31", investment: { accounts: [], consolidated: scope, bankCashMinor: "9000", checkingCashMinor,
+      portfolio: { strategic: { ...allocation, amountMinor }, reserve: { ...allocation, amountMinor: reserve }, incomplete: true, liquidity: [] },
+      reserve: { targetMinor: null, settings: { goalMinor: null, version: null, essentialCategoryIds: [] }, expensesFrom: "2026-04-01",
+        expensesBefore: "2026-10-01", progressBasisPoints: null, monthlyEssentialMinor: null, coverageHundredths: null },
+      knownFinancialWealthMinor: "19000", financialWealthMinor: null },
+  }));
+  const html = render("1000");
+  assert.match(html, /100,00.*Total parcial.*Carteira estratégica.*60%.*Reserva de emergência.*30%.*Conta corrente.*10%/);
+  assert.match(html, /Demais saldos líquidos.*90,00.*Patrimônio conhecido.*190,00/);
+  assert.doesNotMatch(render("-1000"), /%/);
+  assert.doesNotMatch(render("0", "0", "0"), /%|NaN/);
+  assert.doesNotMatch(render(), /Conta corrente/);
+});
+
+function renderReserve(incomplete: boolean, coverageHundredths: string | null, gainMinor: string | null) {
+  Object.assign(globalThis, { React });
+  const amountMinor = coverageHundredths === "200" ? "20000" : "0";
+  return renderToStaticMarkup(createElement(EmergencyReserve, {
+    accounts: [],
+    investment: {
+      accounts: [], bankCashMinor: "0", knownFinancialWealthMinor: amountMinor, financialWealthMinor: incomplete ? null : amountMinor,
+      consolidated: { activity: null, cashMinor: "0", contributionCount: 0, contributionMinor: "0", cashReturnCount: 0, cashReturnMinor: "0", openingByCategory: {} },
+      portfolio: { incomplete, liquidity: [], strategic: { byCategory: {}, amountMinor: "0", gainMinor: null },
+        reserve: { byCategory: { fixed_income: amountMinor }, amountMinor, gainMinor } },
+      reserve: { targetMinor: null, settings: { goalMinor: null, version: null, essentialCategoryIds: [] },
+        expensesFrom: "2026-04-01", expensesBefore: "2026-10-01", progressBasisPoints: null,
+        monthlyEssentialMinor: coverageHundredths === null ? null : "10000", coverageHundredths },
+    },
+  }));
+}
+
+test("resgate total preserva ganhos e perdas acumulados sem inventar rendimento", () => {
+  Object.assign(globalThis, { React });
+  for (const gainMinor of ["1250", "-1250", "0", null]) {
+    const allocation = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation: {}, gainMinor }));
+    for (const html of [allocation, renderReserve(false, "0", gainMinor)]) {
+      if (gainMinor === "1250") assert.match(html, /Rendimento acumulado.*R\$\s12,50/);
+      else if (gainMinor === "-1250") assert.match(html, /Rendimento acumulado.*−R\$\s12,50/);
+      else assert.doesNotMatch(html, /Rendimento acumulado/);
+    }
+  }
+});
+
+test("cobertura parcial só aparece quando calculada sobre posição incompleta", () => {
+  assert.match(renderReserve(true, "200", null), /Cobertura parcial.*2 meses/);
+  assert.match(renderReserve(false, "200", null), /Cobertura<\/dt>.*2 meses/);
+  assert.match(renderReserve(true, null, null), /Cobertura<\/dt>.*Sem média/);
 });

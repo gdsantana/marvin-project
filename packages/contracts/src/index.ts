@@ -278,6 +278,7 @@ const investmentSummarySchema = z.object({
     expensesFrom: dateSchema, expensesBefore: dateSchema,
   }),
   bankCashMinor: derivedMinorAmountSchema,
+  checkingCashMinor: derivedMinorAmountSchema.optional(),
   consolidated: investmentScopeSchema,
   accounts: z.array(investmentScopeSchema.extend({ positionId: idSchema.optional(), portfolio: portfolioSchema, referenceOn: dateSchema, lastOperationOn: dateSchema.optional(), accountId: idSchema, name: z.string(), openingDate: dateSchema })),
 });

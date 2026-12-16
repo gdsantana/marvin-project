@@ -31,7 +31,7 @@ const moreNavigation = navigation.filter(item => !mobileNavigation.some(link => 
 export function AppShell({ section, title, description, compact = false, headerControl, beforeTitle, titleAction, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, children }: { section: Section; title: string; description: string; compact?: boolean; headerControl?: ReactNode; beforeTitle?: ReactNode; titleAction?: ReactNode; showOperations?: boolean; onCreate: (action: Action) => void; onSignOut: () => void; createDisabled?: boolean; newTransactionDisabled?: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const isOverview = section === "overview";
-  const compactContent = compact || section === "reports";
+  const compactContent = compact || section === "reports" || section === "investments";
   return <div className="min-h-dvh md:grid md:grid-cols-[12rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)]">
     <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:p-3 focus:text-primary-foreground">Ir para o conteúdo</a>
     <aside className="sticky top-0 hidden h-dvh flex-col border-r border-sidebar-border bg-sidebar md:flex">
@@ -51,10 +51,10 @@ export function AppShell({ section, title, description, compact = false, headerC
       <header className="sticky top-0 z-20 bg-sidebar/95 backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-sidebar-border">
         <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-6">
           <Link href="/" aria-label="Marvin, início" className="flex min-w-0 items-center gap-2 md:hidden">
-            {section === "entries" ? <span className="hidden min-[360px]:contents"><Brand /></span> : <Brand />}
+            {section === "entries" ? <span className="hidden min-[360px]:contents"><Brand /></span> : section === "investments" ? <span className="hidden min-[440px]:contents"><Brand /></span> : <Brand />}
             {isOverview ? <span className="text-sm font-semibold">Marvin Finanças</span> : <span className="min-w-0">
               <span className="block font-mono text-[10px] tracking-widest text-muted-foreground">MARVIN</span>
-              <span className={cn("block text-xl font-medium tracking-tight [overflow-wrap:anywhere]", section === "entries" && "max-[359px]:text-base")}>{title}</span>
+              <span className={cn("block text-xl font-medium tracking-tight [overflow-wrap:anywhere]", section === "entries" && "max-[359px]:text-base", section === "investments" && "max-[359px]:text-sm")}>{title}</span>
             </span>}
           </Link>
           {headerControl}

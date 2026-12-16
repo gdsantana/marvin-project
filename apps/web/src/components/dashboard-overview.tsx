@@ -13,7 +13,7 @@ import { AnimatedPercentage } from "./animated-percentage";
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart, MonthlyFinanceChart } from "./finance-charts";
 import { EmergencyReserve } from "./emergency-reserve";
-import { investmentAccounts, InvestmentAllocationCard, InvestmentCashSummary } from "./investment-overview";
+import { investmentAccounts, InvestmentAllocationCard, InvestmentCashSummary, WealthComposition } from "./investment-overview";
 import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { visibleTransactions } from "./transaction-list";
 import { chartCoordinate, magnitude } from "./finance-chart-data";
@@ -74,9 +74,18 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
     <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
       analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
 
-    {report?.investments && report.investments.accounts.length > 0 && <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />}
-    {report?.investments && <EmergencyReserve investment={report.investments} accounts={investmentAccounts(report.investments, references)} />}
-    {report && <InvestmentAllocationCard linked incomplete={report.investments?.portfolio.incomplete} allocation={report.investments?.portfolio.strategic.byCategory} />}
+    {report?.investments && <div className="@container">
+      <div className="grid min-w-0 gap-4 @4xl:grid-cols-[1.15fr_1fr]">
+        <WealthComposition investment={report.investments} to={report.to} linked />
+        <EmergencyReserve investment={report.investments} accounts={investmentAccounts(report.investments, references)} />
+      </div>
+    </div>}
+    {report?.investments && report.investments.accounts.length > 0 && <div className="@container">
+      <div className="grid min-w-0 gap-4 @4xl:grid-cols-2">
+        <InvestmentAllocationCard incomplete={report.investments.portfolio.incomplete} allocation={report.investments.portfolio.strategic.byCategory} gainMinor={report.investments.portfolio.strategic.gainMinor} />
+        <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />
+      </div>
+    </div>}
 
     <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
       <Card className="gap-1">
