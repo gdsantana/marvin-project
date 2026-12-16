@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkspaceLoadAlert, type LoadError } from "./workspace-load-alert";
 import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
@@ -58,6 +59,8 @@ function transactionKindLabel(kind: string) {
   }
 }
 
+class AccessDeniedError extends Error {}
+
 export function Workspace({ section, accountId, openNew = false }: { section: Section; accountId?: string; openNew?: boolean }) {
   const { request, subscribe, exit } = useWorkspaceClient();
   const router = useRouter();
@@ -89,19 +92,19 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     return typeof selection === "string" ? reportPeriod(selection) : selection;
   }, [entryRange, section, statementRange]);
   const [dataLoading, setDataLoading] = useState(true);
-  const [dataError, setDataError] = useState("");
+  const [dataError, setDataError] = useState<LoadError>(null);
   const [loadedHistoryScope, setLoadedHistoryScope] = useState("");
   const historyScope = `${section}:${historyPeriod.from}:${historyPeriod.to}`;
   const [hasData, setHasData] = useState(false);
   const [newTransactionIds, setNewTransactionIds] = useState<string[]>([]);
   const previousTransactions = useRef<TransactionSnapshot | null>(null);
   const [report, setReport] = useState<{ range: string; data: ReportData } | null>(null);
-  const [reportError, setReportError] = useState("");
+  const [reportError, setReportError] = useState<LoadError>(null);
   const [reportLoading, setReportLoading] = useState(true);
   const [reportReload, setReportReload] = useState(0);
   const [analytics, setAnalytics] = useState<{ range: string; series: ReportData[]; categories: CategoryReport[] } | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
-  const [analyticsError, setAnalyticsError] = useState("");
+  const [analyticsError, setAnalyticsError] = useState<LoadError>(null);
   const [lastDashboard, setLastDashboard] = useState<{
     report: ReportData;
     analytics: NonNullable<typeof analytics>;
@@ -171,7 +174,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   useEffect(() => {
     if (!authenticated || showingPluggy) return;
     let cancelled = false;
-    setDataLoading(true); setDataError("");
+    setDataLoading(true); setDataError(null);
     const today = todayCivil();
     const year = Number(today.slice(0, 4));
     const statementFrom = historyPeriod.from;
@@ -187,11 +190,11 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       request("/api/v1/institutions", { cache: "no-store" }),
       request(`/api/v1/expense-forecasts?from=${forecastFrom}&to=${forecastTo}&includePending=true`, { cache: "no-store" }),
     ]).then(async ([accounts, categories, transactions, statements, institutions, expenseForecasts]) => {
-      const responses = await Promise.all([accounts.json(), categories.json(), transactions.json(), statements.json(), institutions.json(), expenseForecasts.json()]);
       if ([accounts, categories, transactions, statements, institutions, expenseForecasts].some(response => response.status === 401)) { router.replace("/login"); return; }
-      if ([accounts, categories, transactions, statements, institutions, expenseForecasts].some(response => response.status === 403)) throw new Error("Você não tem permissão para consultar estes dados.");
-      if (!accounts.ok || !categories.ok || !transactions.ok || !statements.ok || !institutions.ok || !expenseForecasts.ok) throw new Error("Não foi possível carregar os dados. Tente novamente.");
+      if ([accounts, categories, transactions, statements, institutions, expenseForecasts].some(response => response.status === 403)) throw new AccessDeniedError();
+      if (!accounts.ok || !categories.ok || !transactions.ok || !statements.ok || !institutions.ok || !expenseForecasts.ok) throw new Error();
       if (cancelled) return;
+      const responses = await Promise.all([accounts.json(), categories.json(), transactions.json(), statements.json(), institutions.json(), expenseForecasts.json()]);
       const scope = `${section}:${historyPeriod.from}:${historyPeriod.to}`;
       const snapshot = { ids: new Set((responses[2].data as TransactionOption[]).map(row => row.id)), scope, token: reloadToken };
       setNewTransactionIds(addedTransactionIds(previousTransactions.current, snapshot));
@@ -206,7 +209,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         openingDebtTargets: statementRows.filter(isEmpty),
       });
       setForecasts(responses[5].data);
-    }).catch(error => { if (!cancelled) setDataError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar os dados. Tente novamente."); })
+    }).catch(error => { if (!cancelled) setDataError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
       .finally(() => { if (!cancelled) setDataLoading(false); });
     return () => { cancelled = true; };
   }, [authenticated, reloadToken, router, historyPeriod, section, showingPluggy]);
@@ -214,17 +217,18 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   useEffect(() => {
     if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports" && section !== "investments")) return;
     const controller = new AbortController();
-    setReportLoading(true); setReportError("");
+    setReportLoading(true); setReportError(null);
     request(`/api/v1/reports/summary?from=${reportFrom}&to=${reportTo}`, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (response.status === 401) { router.replace("/login"); return null; }
-        if (!response.ok) throw new Error(response.status === 403 ? "Você não tem permissão para consultar este relatório." : "Não foi possível carregar o relatório. Tente novamente.");
+        if (response.status === 403) throw new AccessDeniedError();
+        if (!response.ok) throw new Error();
         const result = monthlySummaryResponseSchema.parse(await response.json());
-        if (!result.ok) throw new Error("Não foi possível carregar o relatório. Tente novamente.");
+        if (!result.ok) throw new Error();
         return result.data;
       })
       .then(data => { if (!controller.signal.aborted && data) setReport({ range: reportScope, data }); })
-      .catch(error => { if (!controller.signal.aborted) setReportError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar o relatório. Tente novamente."); })
+      .catch(error => { if (!controller.signal.aborted) setReportError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
       .finally(() => { if (!controller.signal.aborted) setReportLoading(false); });
     return () => controller.abort();
   }, [authenticated, section, reportFrom, reportTo, reportScope, reloadToken, reportReload, router, showingPluggy]);
@@ -239,18 +243,18 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       `/api/v1/reports/categories?from=${reportFrom}&to=${reportTo}`,
       `/api/v1/reports/monthly-series?from=${seriesFrom}&to=${reportTo}${cycleQuery}`,
     ];
-    setAnalyticsLoading(true); setAnalyticsError("");
+    setAnalyticsLoading(true); setAnalyticsError(null);
     Promise.all(urls.map(url => request(url, { cache: "no-store", signal: controller.signal })))
       .then(async responses => {
         if (responses.some(response => response.status === 401)) { router.replace("/login"); return null; }
-        if (responses.some(response => response.status === 403)) throw new Error("Você não tem permissão para consultar estes gráficos.");
-        if (responses.some(response => !response.ok)) throw new Error("Não foi possível carregar os gráficos. Tente novamente.");
+        if (responses.some(response => response.status === 403)) throw new AccessDeniedError();
+        if (responses.some(response => !response.ok)) throw new Error();
         return Promise.all(responses.map(response => response.json()));
       })
       .then(results => {
         if (!controller.signal.aborted && results) setAnalytics({ range: reportScope, categories: results[0].data as CategoryReport[], series: results[1].data as ReportData[] });
       })
-      .catch(error => { if (!controller.signal.aborted) setAnalyticsError(error instanceof Error && error.message.startsWith("Você não tem permissão") ? error.message : "Não foi possível carregar os gráficos. Tente novamente."); })
+      .catch(error => { if (!controller.signal.aborted) setAnalyticsError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
       .finally(() => { if (!controller.signal.aborted) setAnalyticsLoading(false); });
     return () => controller.abort();
   }, [authenticated, section, reportRange, reportFrom, reportTo, reportScope, cycleStartDay, reloadToken, reportReload, router, showingPluggy]);
@@ -258,7 +262,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const currentAnalytics = analytics?.range === reportScope ? analytics : null;
   const currentReport = report?.range === reportScope ? report.data : null;
   const financial = cycleStartDay !== undefined;
-  const dashboardBlocked = reportError.startsWith("Você não tem permissão") || analyticsError.startsWith("Você não tem permissão");
+  const dashboardBlocked = reportError === "forbidden" || analyticsError === "forbidden";
 
   useEffect(() => {
     if (section !== "overview") return;
@@ -455,6 +459,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     finally { setBusy(false); }
   }
 
+  const showAnalytics = section === "overview" || section === "reports";
+  const showReport = showAnalytics || section === "investments";
   const referencesLoading = !hasData && !dataError;
   const historyLoading = loadedHistoryScope !== historyScope && !dataError;
 
@@ -505,11 +511,13 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         router.replace("/login");
       } catch { setMessage("Não foi possível conectar para sair. Tente novamente."); }
     }}>
-        {!showingPluggy && dataError && <Alert variant="destructive" className="mb-5"><AlertDescription>{dataError}{hasData && !dataError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!dataError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReloadToken(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
+        {!showingPluggy && <WorkspaceLoadAlert resources={[
+          { label: "os dados", error: dataError, stale: hasData },
+          { label: "os gráficos", error: showAnalytics ? analyticsError : null, stale: !!dashboardAnalytics && !dashboardBlocked },
+          { label: "o relatório", error: showReport ? reportError : null, stale: !!dashboardReport && !dashboardBlocked },
+        ]} onRetry={() => dataError === "failed" ? setReloadToken(value => value + 1) : setReportReload(value => value + 1)} />}
         {message && !form && <Alert role="status" className="mb-5"><AlertDescription>{message}</AlertDescription></Alert>}
-        {!showingPluggy && (section === "overview" || section === "reports") && analyticsError && <Alert variant="destructive" className="mb-5"><AlertDescription>{analyticsError}{(dashboardFallback || currentAnalytics) && !dashboardBlocked && " Os dados exibidos podem estar desatualizados."}<Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
-        {!showingPluggy && (section === "overview" || section === "reports" || section === "investments") && reportError && <Alert variant="destructive" className="mb-5"><AlertDescription>{reportError}{currentReport && !reportError.startsWith("Você não tem permissão") && " Os dados exibidos podem estar desatualizados."}{!reportError.startsWith("Você não tem permissão") && <Button variant="outline" onClick={() => setReportReload(value => value + 1)}>Tentar novamente</Button>}</AlertDescription></Alert>}
-        {!showingPluggy && (section === "overview" || section === "reports" || section === "investments") && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
+        {!showingPluggy && showReport && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
         {section === "investments" && authenticated && (!reportError || currentReport) && <InvestmentOverview
           refreshReport={() => setReportReload(value => value + 1)}
           investment={currentReport?.investments} references={references} csrf={csrf} reloadToken={reloadToken} to={currentReport?.to ?? reportPeriod(range).to}
