@@ -1,13 +1,28 @@
 # Landing page do Marvin
 
-Site estático independente, sem build ou dependências. Para deploy na Vercel, selecione o diretório raiz apps/landing, preset Other e nenhum comando de build. Não configure variáveis da plataforma financeira.
+A landing e a demo são arquivos estáticos, sem cookies ou analytics. Para abrir o site completo, execute na raiz do repositório com as dependências do monorepo instaladas.
 
-Para servir localmente: python3 -m http.server 8080 --directory apps/landing.
+```bash
+pnpm build:demo
+python3 -m http.server 8058 --bind 127.0.0.1 --directory apps/web/demo/.next/site
+```
 
-O link de instalação acompanha docs/deployment.md. Redes confirmadas ficam no rodapé; LinkedIn e X aguardam URLs exatas. Nenhum analytics ou cookies.
+Abra [a landing](http://127.0.0.1:8058/) ou [a demonstração](http://127.0.0.1:8058/demo/). Use localhost ou HTTPS para que o navegador disponibilize `crypto.randomUUID()`. Veja as [instruções de publicação](../../docs/deployment.md#site-público-e-demonstração).
 
-## Referência visual
+## Demonstrações
 
-Implementação do frame Figma CpQA20cURuJQxt8wFlftJD, node 2042:3. Assets locais em assets/. A prévia do dashboard é demonstrativa. Textos, métricas, versão e estrelas são conteúdo do mockup, não validação de recursos ou instruções operacionais. Antes de publicar, reconciliar essas informações com a release real. O comando curl usa a URL documentada do repositório; o domínio get.marvinfinancas.dev do mockup não foi adotado. O terminal apresenta somente o comando curl e o botão de copiar.
+A galeria usa capturas WebP de `apps/web` em `assets/screens/`. As telas de dezembro de 2026 usam o mesmo cenário fictício da conversa simulada no Discord. A landing não chama a API financeira, o Discord ou o Hermes. O botão **Explorar demo** abre a versão interativa em `/demo/`. O painel e o chat usam dados em memória com datas relativas ao mês atual. Nunca insira informações reais.
 
-A seção de YAML fictício do mockup foi removida.
+O diagrama alterna exemplos de mensageiros e agentes. As combinações dependem da configuração do agente. Os ícones ficam em [assets/flow](assets/flow/LICENSE.txt).
+
+Para atualizar as imagens, use uma instância isolada da Web sem o ambiente ou o banco pessoal. Siga o padrão de interceptação de [validate-visual.ts](../../scripts/validate-visual.ts) para responder a todas as rotas de API com dados fictícios. Capture a interface sem o indicador de desenvolvimento em 1360 × 760 (escala 1,5) e 390 × 844 (escala 2, sufixo `-mobile`). Confira as legendas e os valores do chat ao substituir as imagens.
+
+O comando de instalação segue o [guia de deploy](../../docs/deployment.md#primeira-instalação-sem-clone). Confira as ferramentas anunciadas na [documentação MCP](../../docs/mcp.md).
+
+Para verificar a galeria, a ampliação, a conversa e a rotação do diagrama, rode na raiz com Playwright externo e Chromium instalado. O primeiro teste abre o HTML local. O segundo requer o servidor estático acima e confere a interação entre o painel e o chat, o reinício e a ausência de chamadas externas ou à API.
+
+```bash
+export PLAYWRIGHT_MODULE=/caminho/node_modules/playwright/package.json CHROMIUM_EXECUTABLE=/usr/bin/chromium
+node scripts/validate-landing.mjs
+node scripts/validate-demo.mjs
+```

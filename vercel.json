@@ -1,0 +1,12 @@
+{
+  "framework": null,
+  "buildCommand": "pnpm build:demo",
+  "outputDirectory": "apps/web/demo/.next/site",
+  "trailingSlash": true,
+  "headers": [
+    {
+      "source": "/demo/(.*)",
+      "headers": [{ "key": "Content-Security-Policy", "value": "connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'none'" }]
+    }
+  ]
+}

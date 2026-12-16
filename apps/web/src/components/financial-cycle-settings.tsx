@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceClient } from "./workspace-client";
+
 import { useEffect, useState } from "react";
 import { creditCardSettingsSchema, financialCycleStartDaySchema } from "@finance/contracts";
 import { Button } from "@/components/ui/button";
@@ -17,6 +19,7 @@ export function FinancialCycleSettings({ startDay, accounts, disabled, saving, o
   saving: boolean;
   onSave: (day: number) => void;
 }) {
+  const { request } = useWorkspaceClient();
   const [day, setDay] = useState(String(startDay));
   const [cardId, setCardId] = useState("");
   const [closingDay, setClosingDay] = useState<number | null>(null);
@@ -29,7 +32,7 @@ export function FinancialCycleSettings({ startDay, accounts, disabled, saving, o
   useEffect(() => {
     if (!cardId) return;
     const controller = new AbortController();
-    fetch(`/api/v1/cards/settings?accountId=${encodeURIComponent(cardId)}`, { cache: "no-store", signal: controller.signal })
+    request(`/api/v1/cards/settings?accountId=${encodeURIComponent(cardId)}`, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error("Could not load card settings");
         const { closingDay } = creditCardSettingsSchema.parse((await response.json()).data);

@@ -4,10 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint src next.config.ts",
+    "typecheck": "tsc --noEmit && tsc -p demo --noEmit",
+    "lint": "eslint src demo next.config.ts",
     "build": "next build",
-    "test": "node --import tsx --test --test-isolation=none \"src/server/**/*.test.ts\""
+    "build:demo": "cd demo && next build && node assemble.mjs",
+    "test": "node --import tsx --test --test-isolation=none \"src/server/**/*.test.ts\" demo/*.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

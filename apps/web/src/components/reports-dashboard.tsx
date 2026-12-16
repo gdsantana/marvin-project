@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceClient } from "./workspace-client";
+
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CategorySpendingList } from "./category-spending-list";
@@ -135,6 +137,7 @@ function CategoryBreakdown({ currency, categories, loading, range, from, to, rel
 }
 
 function CategoryComparison({ currency, current, range, from, to, loading, reloadToken }: { currency: string; current: ReportCategory[]; range: ReportRange; from: string; to: string; loading: boolean; reloadToken: number }) {
+  const { request } = useWorkspaceClient();
   const router = useRouter();
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ token: number; retry: number; data: ReportCategory[] | null }>();
@@ -144,7 +147,7 @@ function CategoryComparison({ currency, current, range, from, to, loading, reloa
   useEffect(() => {
     if (!query) return;
     const controller = new AbortController();
-    fetch(`/api/v1/reports/categories?${query}`, { cache: "no-store", signal: controller.signal })
+    request(`/api/v1/reports/categories?${query}`, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (controller.signal.aborted) return;
         if (response.status === 401) { router.replace("/login"); return; }

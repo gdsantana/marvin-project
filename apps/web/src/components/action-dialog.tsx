@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceClient } from "./workspace-client";
+
 import Link from "next/link";
 import { investmentCategorySchema } from "@finance/contracts";
 import { investmentCategoryLabels } from "./investment-categories";
@@ -165,6 +167,7 @@ function ReportingAccountField({ accounts, value, onChange }: {
 }
 
 function CardSettingsFields({ accounts, onReady }: { accounts: AccountOption[]; onReady: (ready: boolean) => void }) {
+  const { request } = useWorkspaceClient();
   const cards = accounts.filter(account => account.type === "credit_card");
   const firstCardId = cards[0]?.id ?? "";
   const [accountId, setAccountId] = useState(firstCardId);
@@ -177,7 +180,7 @@ function CardSettingsFields({ accounts, onReady }: { accounts: AccountOption[]; 
     const controller = new AbortController();
     setLoadError("");
     setSettings({ creditLimitMinor: "", closingDay: "", dueDay: "", billingTimezone: "America/Sao_Paulo", billingMode: "manual", reportingAccountId: "" });
-    fetch(`/api/v1/cards/settings?accountId=${accountId}`, { cache: "no-store", signal: controller.signal }).then(async response => {
+    request(`/api/v1/cards/settings?accountId=${accountId}`, { cache: "no-store", signal: controller.signal }).then(async response => {
       const result = await response.json();
       if (!response.ok) throw new Error("Não foi possível carregar a configuração. Selecione o cartão novamente para tentar.");
       if (controller.signal.aborted) return;

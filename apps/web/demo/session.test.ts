@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { statementsResponseSchema, transactionsResponseSchema } from "@finance/contracts";
+import { createDemo } from "./session";
+
+const date = new Date("2026-12-14T15:00:00Z");
+const period = "?from=2026-12-01&to=2026-12-31";
+
+test("Hermes e painel compartilham dados apenas dentro da mesma demonstração", async () => {
+  const { ask, client } = await createDemo(date);
+  const other = await createDemo(date);
+  let updates = 0;
+  const unsubscribe = client.subscribe(() => updates++);
+  const before = await ask("food", "before");
+  assert.match(before.text, /842,50/);
+  await Promise.all([ask("supermarket", "purchase"), ask("supermarket", "purchase")]);
+  assert.ok(updates > 0);
+  unsubscribe();
+  assert.match((await ask("food", "after")).text, /992,50/);
+  assert.deepEqual(await other.ask("food", "other"), before);
+  const history = transactionsResponseSchema.parse(await (await client.request("/api/v1/transactions" + period)).json());
+  assert.ok(history.ok);
+  assert.equal(history.data[0]?.description, "Supermercado");
+  assert.equal(history.data[0]?.source, "hermes");
+  assert.match((await ask("summary", "summary")).text, /4\.904,80/);
+});
+
+test("as seis parcelas do Hermes aparecem nas faturas, inclusive no próximo ano", async () => {
+  const { ask, client } = await createDemo(date);
+  assert.match((await ask("bill", "before")).text, /275,90/);
+  await ask("installments", "purchase");
+  assert.match((await ask("bill", "after")).text, /475,90/);
+  const bills = statementsResponseSchema.parse(await (await client.request("/api/v1/statements?from=2026-12-01&to=2027-06-30")).json());
+  assert.ok(bills.ok);
+  const installments = bills.data.flatMap(bill => bill.items).filter(item => item.amountMinor === "20000");
+  assert.equal(installments.length, 6);
+});
+
+test("a interface valida escritas e o agente lê as alterações feitas pela interface", async () => {
+  const { client, ask } = await createDemo(new Date("2028-02-29T12:00:00Z"));
+  const accounts = (await (await client.request("/api/v1/accounts")).json()).data;
+  const categories = (await (await client.request("/api/v1/categories")).json()).data;
+  const accountId = accounts.find((a: { type: string }) => a.type === "checking").id;
+  const categoryId = categories.find((c: { name: string }) => c.name === "Alimentação").id;
+  const body = { description: "Café", occurredOn: "2028-02-29", accountId, amountMinor: "750", paymentMethod: "pix", allocations: [{ categoryId, amountMinor: "750" }] };
+  const post = { method: "POST", body: JSON.stringify(body) };
+  assert.equal((await client.request("/api/v1/transactions/expense", post)).status, 400);
+  const preview = await client.request("/api/v1/transactions/preview", { ...post, body: JSON.stringify({ ...body, operation: "expense" }) });
+  assert.ok(preview.ok);
+  assert.match((await ask("food", "before")).text, /842,50/);
+  const expense = await client.request("/api/v1/transactions/expense", { ...post, headers: { "idempotency-key": "coffee" } });
+  assert.equal(expense.status, 201);
+  assert.match((await ask("food", "after")).text, /850,00/);
+  assert.equal((await client.request("/api/auth/login", post)).status, 404);
+  assert.equal((await client.request("https://example.invalid/api/v1/accounts")).status, 404);
+});
