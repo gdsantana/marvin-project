@@ -1,0 +1,41 @@
+{
+  "page": 1,
+  "totalPages": 1,
+  "total": 2,
+  "results": [
+    {
+      "id": "45b69850-aded-442f-a8b9-00000000000b",
+      "itemId": "45b69850-aded-442f-a8b9-000000000001",
+      "type": "BANK",
+      "subtype": "CHECKING_ACCOUNT",
+      "number": "0001",
+      "name": "Conta corrente sintética",
+      "marketingName": "Conta corrente",
+      "balance": 1250.75,
+      "currencyCode": "BRL",
+      "createdAt": "2026-01-03T12:00:00Z",
+      "updatedAt": "2026-12-04T08:12:00Z"
+    },
+    {
+      "id": "45b69850-aded-442f-a8b9-00000000000c",
+      "itemId": "45b69850-aded-442f-a8b9-000000000001",
+      "type": "CREDIT",
+      "subtype": "CREDIT_CARD",
+      "number": "0002",
+      "name": "Cartão sintético",
+      "marketingName": "Cartão de crédito",
+      "balance": 431.2,
+      "currencyCode": "BRL",
+      "creditData": {
+        "level": "INTERNATIONAL",
+        "brand": "VISA",
+        "balanceCloseDate": "2026-12-10",
+        "balanceDueDate": "2026-12-17",
+        "availableCreditLimit": 2500.0,
+        "creditLimit": 4000.0
+      },
+      "createdAt": "2026-01-03T12:00:00Z",
+      "updatedAt": "2026-12-04T08:15:00Z"
+    }
+  ]
+}

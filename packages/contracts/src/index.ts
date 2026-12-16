@@ -1,18 +1,13 @@
 import { z } from "zod";
 
-export const currencySchema = z.literal("BRL");
+import { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema, openingDebtAmountSchema, positiveMinorAmountSchema } from "./primitives.ts";
+
+export { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema, positiveMinorAmountSchema } from "./primitives.ts";
+
 // Records remain sparse, including empty periods; literal record keys are exhaustive in Zod.
 const currencyMapKeySchema = z.string().refine(value => currencySchema.safeParse(value).success, "Somente BRL é suportado");
-const MAX_BIGINT = 9223372036854775807n;
-const MIN_BIGINT = -9223372036854775808n;
 function isIanaTimeZone(value: string): boolean { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }
-const minorAmountPattern = /^-?\d+$/;
-const positiveMinorAmountPattern = /^[1-9]\d*$/;
-export const minorAmountSchema = z.string().regex(minorAmountPattern, "Dinheiro deve ser inteiro em unidades mínimas").refine(value => !minorAmountPattern.test(value) || (BigInt(value) >= MIN_BIGINT && BigInt(value) <= MAX_BIGINT), "Valor excede o intervalo BIGINT do PostgreSQL");
-export const derivedMinorAmountSchema = z.string().regex(/^-?\d+$/, "Dinheiro derivado deve ser inteiro em unidades mínimas");
-export const positiveMinorAmountSchema = z.string().regex(positiveMinorAmountPattern).refine(value => !positiveMinorAmountPattern.test(value) || BigInt(value) <= MAX_BIGINT, "Valor excede o intervalo BIGINT do PostgreSQL");
-export const dateSchema = z.iso.date();
-export { financialCycleAt } from "./financial-cycle.js";
+export { financialCycleAt } from "./financial-cycle.ts";
 export const financialCycleStartDaySchema = z.number().int().min(1).max(31);
 export const dashboardPreferencesSchema = z.object({
   cycleStartDay: financialCycleStartDaySchema,
@@ -24,7 +19,6 @@ export const dashboardPreferencesUpdateSchema = z.union([
   dashboardPreferencesSchema.pick({ periodMode: true }).strict(),
 ]);
 export const defaultDashboardPreferences: DashboardPreferences = { cycleStartDay: 1, periodMode: "calendar" };
-export const idSchema = z.uuid();
 export const idempotencyKeySchema = z.string().trim().min(1).max(200);
 
 export const accountTypeSchema = z.enum(["checking", "savings", "cash", "credit_card", "investment"]);
@@ -32,6 +26,30 @@ export const investmentCategorySchema = z.enum(["fixed_income", "stocks", "real_
 export const openingInvestmentsSchema = z.partialRecord(investmentCategorySchema, positiveMinorAmountSchema).refine(
   values => Object.keys(values).length > 0, "Informe ao menos um valor aplicado.",
 );
+const investmentPositionAmountsSchema = z.partialRecord(investmentCategorySchema,
+  z.union([z.literal("0"), positiveMinorAmountSchema]));
+const positionUuidSchema = idSchema.toLowerCase();
+export const investmentPositionInputSchema = z.object({
+  accountId: positionUuidSchema,
+  referenceOn: dateSchema,
+  cashMinor: minorAmountSchema,
+  byCategory: investmentPositionAmountsSchema,
+  replacesId: positionUuidSchema.optional(),
+}).strict();
+export const investmentPositionQuerySchema = z.object({ accountId: positionUuidSchema });
+export const investmentPositionSchema = investmentPositionInputSchema.extend({
+  id: idSchema.nullable(),
+  source: z.enum(["opening", "manual", "hermes"]),
+  recordedAt: z.iso.datetime().nullable(),
+  totalMinor: derivedMinorAmountSchema.nullable(),
+  sharesInTenthsOfPercent: z.partialRecord(investmentCategorySchema, z.number().int().min(0).max(1000)),
+  previousOn: dateSchema.nullable(),
+  changeByCategory: z.partialRecord(investmentCategorySchema, derivedMinorAmountSchema),
+});
+export const investmentPositionHistorySchema = z.array(investmentPositionSchema);
+export type InvestmentPositionInput = z.infer<typeof investmentPositionInputSchema>;
+export type InvestmentPosition = z.infer<typeof investmentPositionSchema>;
+
 export const investmentFlowSchema = z.enum(["contribution", "cash_return"]);
 export type InvestmentFlow = z.infer<typeof investmentFlowSchema>;
 export const categoryTypeSchema = z.enum(["income", "expense"]);
@@ -64,7 +82,6 @@ export const correctOpeningBalanceSchema = z.object({
   reason: z.string().trim().min(1).max(500),
 }).strict();
 export type CorrectOpeningBalanceInput = z.infer<typeof correctOpeningBalanceSchema>;
-const openingDebtAmountSchema = z.string().regex(positiveMinorAmountPattern).refine(value => !positiveMinorAmountPattern.test(value) || BigInt(value) <= -MIN_BIGINT, "Valor excede o máximo da dívida de abertura");
 export const allocateOpeningDebtSchema = z.object({
   cardAccountId: idSchema, statementId: idSchema.optional(), sourceStatementId: idSchema.optional(),
   amountMinor: openingDebtAmountSchema, confirmsOutstandingDebt: z.literal(true),
@@ -213,6 +230,7 @@ export const persistedResultSchema = <T extends z.ZodType>(value: T) => z.object
 export const successResponseSchema = <T extends z.ZodType>(data: T) => z.object({ ok: z.literal(true), data });
 export const errorResponseSchema = z.object({ ok: z.literal(false), error: z.object({ code: z.string(), message: z.string(), details: z.record(z.string(), z.unknown()).optional() }) });
 export const responseSchema = <T extends z.ZodType>(data: T) => z.discriminatedUnion("ok", [successResponseSchema(data), errorResponseSchema]);
+export const investmentPositionHistoryResponseSchema = responseSchema(investmentPositionHistorySchema);
 export const createdIdResponseSchemaEnvelope = responseSchema(createdIdResponseSchema);
 export const institutionsResponseSchema = responseSchema(z.array(institutionSchema));
 export const accountsResponseSchema = responseSchema(z.array(accountWithBalanceSchema));
@@ -301,3 +319,33 @@ export type StatementForecast = z.infer<typeof statementForecastSchema>;
 export const usernameSchema = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_.-]{2,63}$/, "Informe um usuário válido.");
 export const loginSchema = z.object({ username: usernameSchema, password: z.string().min(1).max(1024) });
 export const authSessionSchema = z.object({ authenticated: z.boolean(), csrfToken: z.string().nullable(), user: z.object({ id: idSchema, username: usernameSchema }).nullable() });
+
+export * from "./pluggy.ts";
+
+export const pluggyReviewActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("link"), transactionId: idSchema }).strict(),
+  z.object({ action: z.literal("reject") }).strict(),
+  z.object({ action: z.literal("defer") }).strict(),
+  z.object({
+    action: z.literal("create"),
+    operation: z.discriminatedUnion("operation", [
+      previewIncomeSchema.omit({ source: true, reviewStatus: true }).strict(),
+      previewExpenseSchema.omit({ source: true, reviewStatus: true }).strict(),
+      previewCreditPurchaseSchema.omit({ source: true, reviewStatus: true }).extend({ installmentCount: z.literal(1) }).strict(),
+    ]),
+  }).strict(),
+  z.object({ action: z.literal("correct"), operation: correctTransactionSchema.strict() }).strict(),
+  z.object({ action: z.literal("replace"), operation: reverseTransactionSchema.strict() }).strict(),
+]);
+
+export const pluggyReviewPreviewInputSchema = z.object({
+  observationId: idSchema,
+  observationVersion: z.number().int().positive(),
+  decision: pluggyReviewActionSchema,
+}).strict();
+
+export const pluggyReviewPreviewSchema = pluggyReviewPreviewInputSchema.extend({
+  previewId: idSchema,
+  expiresAt: z.iso.datetime(),
+  impact: previewTransactionResponseSchema.nullable(),
+}).strict();

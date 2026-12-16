@@ -1,0 +1,31 @@
+{
+  "results": [
+    {
+      "id": "45b69850-aded-442f-a8b9-000000000015",
+      "accountId": "45b69850-aded-442f-a8b9-00000000000b",
+      "description": "Salário sintético",
+      "amount": 5000,
+      "date": "2026-11-30T00:00:00Z",
+      "type": "CREDIT",
+      "status": "POSTED",
+      "category": "Income",
+      "createdAt": "2026-12-01T11:00:00Z",
+      "currencyCode": "BRL",
+      "updatedAt": "2026-12-01T11:00:00Z"
+    },
+    {
+      "id": "45b69850-aded-442f-a8b9-000000000016",
+      "accountId": "45b69850-aded-442f-a8b9-00000000000b",
+      "description": "Compra no débito sintética",
+      "amount": -120.5,
+      "date": "2026-12-01T00:00:00Z",
+      "type": "DEBIT",
+      "status": "POSTED",
+      "category": "Shopping",
+      "createdAt": "2026-12-03T11:00:00Z",
+      "currencyCode": "BRL",
+      "updatedAt": "2026-12-03T11:00:00Z"
+    }
+  ],
+  "next": "?accountId=45b69850-aded-442f-a8b9-00000000000b&after=c3ludGhldGljLWN1cnNvcg%3D%3D"
+}

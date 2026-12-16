@@ -565,3 +565,43 @@ test("caixa, abertura, aportes e devoluções de corretoras reconciliam sem afet
   assert.equal(corrected.investments?.consolidated.cashMinor, "2700");
   assert.deepEqual(corrected.balancesByCurrency, { BRL: "10500" });
 });
+
+test("posições comparam valores conhecidos, preservam revisões e não movimentam caixa", async () => {
+  const repository = new MemoryRepository();
+  const service = new FinanceService(repository);
+  const institutionId = await service.createInstitution({ name: "Corretora" }, "position-institution");
+  const account = { institutionId, name: "Investimentos", currency: "BRL", openingDate: "2026-01-01", openingBalanceMinor: 800n };
+  const bankId = await service.createAccount({ ...account, type: "checking" }, "position-bank");
+  const accountId = await service.createAccount({ ...account, type: "investment", openingInvestments: { stocks: "3000" } }, "position-account");
+  const input = { accountId, referenceOn: "2026-02-01", cashMinor: "200", byCategory: { stocks: "0", crypto: "800" } };
+  const positionId = await service.recordInvestmentPosition(input, "position-one", "manual");
+  assert.equal(await service.recordInvestmentPosition(input, "position-one", "manual"), positionId);
+  await assert.rejects(service.recordInvestmentPosition({ ...input, cashMinor: "3" }, "position-one", "manual"), { code: "IDEMPOTENCY_CONFLICT" });
+  await assert.rejects(service.recordInvestmentPosition(input, "position-duplicate", "manual"), { code: "CONFLICT" });
+  await assert.rejects(service.recordInvestmentPosition({ ...input, accountId: bankId }, "position-bank-reject", "manual"), { code: "INVALID_ACCOUNT_TYPE" });
+  await assert.rejects(service.recordInvestmentPosition({ ...input, referenceOn: "2025-12-31" }, "position-before", "manual"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(service.recordInvestmentPosition({ ...input, referenceOn: "9999-12-31" }, "position-future", "manual"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(service.recordInvestmentPosition({ ...input, byCategory: { stocks: "-1" } }, "position-negative", "manual"), { code: "VALIDATION_ERROR" });
+
+  const [partial, opening] = await service.investmentPositionHistory(accountId);
+  assert.equal(opening.source, "opening");
+  assert.equal(partial.previousOn, opening.referenceOn);
+  assert.equal(partial.totalMinor, null);
+  assert.deepEqual(partial.changeByCategory, { stocks: "-3000" });
+  assert.deepEqual(partial.sharesInTenthsOfPercent, {});
+
+  const correction = { ...input, replacesId: positionId, byCategory: { stocks: "200", crypto: "800", fixed_income: "0", real_estate_funds: "0" } };
+  const correctionId = await service.recordInvestmentPosition({
+    ...correction, accountId: accountId.toUpperCase(), replacesId: positionId.toUpperCase(),
+  }, "position-correction", "hermes");
+  assert.equal(await service.recordInvestmentPosition(correction, "position-correction", "hermes"), correctionId);
+  await assert.rejects(service.recordInvestmentPosition(correction, "position-stale", "manual"), { code: "CONFLICT" });
+  const [complete] = await service.investmentPositionHistory(accountId);
+  assert.equal(complete.replacesId, positionId);
+  assert.equal(complete.source, "hermes");
+  assert.equal(complete.totalMinor, "1200");
+  assert.deepEqual(complete.sharesInTenthsOfPercent, { stocks: 200, crypto: 800, fixed_income: 0, real_estate_funds: 0 });
+  assert.equal(repository.positions.length, 2);
+  assert.equal((await service.listAccounts()).find(item => item.id === accountId)?.balanceMinor, 800n);
+  assert.equal(repository.transactions.size, 0);
+});

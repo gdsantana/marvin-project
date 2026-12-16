@@ -1,6 +1,7 @@
 import { authorize, apiError, domainErrorResponse, readJsonBody } from "@/server/http";
 import { financeApplication } from "@/server/finance";
-import { withFinanceNotifications } from "@/server/finance-events";
+import { notifyFinanceChanges, withFinanceNotifications } from "@/server/finance-events";
+import { PluggyPossibleDuplicateError, withManualPluggyGuard } from "@/server/pluggy/manual";
 import { financeMutation, financeQuery } from "@/lib/finance-api";
 
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
@@ -23,7 +24,16 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   if (!body.ok) return apiError(body.status === 413 ? "PAYLOAD_TOO_LARGE" : "INVALID_JSON", body.status === 413 ? "Requisição muito grande." : "Corpo JSON inválido.", body.status);
   try {
     const { path } = await context.params;
-    const service = withFinanceNotifications(financeApplication().service);
-    return await financeMutation(service, path.join("/"), body.data, request.headers, access.client);
+    const { service: finance, pluggyManualGuard } = financeApplication();
+    const service = withFinanceNotifications(finance);
+    return await financeMutation(service, path.join("/"), body.data, request.headers, access.client,
+      async (input, key, execute) => {
+        const result = await withManualPluggyGuard(pluggyManualGuard, access, request, input, key, finance, execute);
+        if (key) notifyFinanceChanges();
+        return result;
+      },
+      error => error instanceof PluggyPossibleDuplicateError
+        ? Response.json({ ok: false, error: { code: "PLUGGY_POSSIBLE_DUPLICATE", message: error.message, details: error.details } }, { status: 409, headers: { "Cache-Control": "no-store" } })
+        : undefined);
   } catch (error) { return domainErrorResponse(error); }
 }

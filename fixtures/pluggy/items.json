@@ -1,0 +1,51 @@
+[
+  {
+    "id": "45b69850-aded-442f-a8b9-000000000001",
+    "connector": {
+      "id": 200,
+      "name": "MeuPluggy"
+    },
+    "status": "UPDATED",
+    "executionStatus": "SUCCESS",
+    "consentExpiresAt": "2027-01-03T12:00:00Z",
+    "lastUpdatedAt": "2026-12-04T08:12:00Z",
+    "createdAt": "2026-01-03T12:00:00Z"
+  },
+  {
+    "id": "45b69850-aded-442f-a8b9-000000000002",
+    "connector": {
+      "id": 200,
+      "name": "MeuPluggy"
+    },
+    "status": "UPDATED",
+    "executionStatus": "SUCCESS",
+    "consentExpiresAt": "2027-01-03T12:00:00Z",
+    "lastUpdatedAt": "2026-12-04T08:15:00Z",
+    "createdAt": "2026-01-03T12:00:00Z",
+    "hasResourcesPendingAuthorization": true
+  },
+  {
+    "id": "45b69850-aded-442f-a8b9-000000000003",
+    "connector": {
+      "id": 200,
+      "name": "MeuPluggy"
+    },
+    "status": "UPDATED",
+    "executionStatus": "USER_AUTHORIZATION_EXPIRED",
+    "consentExpiresAt": "2026-12-04T00:00:00Z",
+    "lastUpdatedAt": "2026-12-03T08:00:00Z",
+    "createdAt": "2026-01-03T12:00:00Z"
+  },
+  {
+    "id": "45b69850-aded-442f-a8b9-000000000004",
+    "connector": {
+      "id": 200,
+      "name": "MeuPluggy"
+    },
+    "status": "UPDATED",
+    "executionStatus": "PARTIAL_SUCCESS",
+    "consentExpiresAt": "2027-01-03T12:00:00Z",
+    "lastUpdatedAt": "2026-12-04T08:20:00Z",
+    "createdAt": "2026-01-03T12:00:00Z"
+  }
+]

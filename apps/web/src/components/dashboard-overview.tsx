@@ -4,7 +4,7 @@ import { useListArrival } from "@/hooks/use-list-arrival";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
@@ -22,7 +22,7 @@ import type { CategoryReport } from "@finance/contracts";
 import { statementStatusLabel, type References, type ReportData, type TransactionOption } from "@/components/workspace-types";
 
 export type DashboardSeriesPoint = Pick<ReportData, "from" | "to" | "incomeMinorByCurrency" | "expenseMinorByCurrency">;
-export type DashboardCategory = CategoryReport;
+export type DashboardCategory = Pick<CategoryReport, "currency" | "categoryId" | "categoryName" | "expenseMinor">;
 
 export type DashboardOverviewProps = {
   referencesLoading?: boolean;
@@ -65,53 +65,13 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
   const loading = !report && !reportError;
 
   return <div ref={listRoot} className="flex flex-col gap-3 pb-6 sm:gap-4">
-    <Card size="sm" className="gap-2 px-1">
-      <CardHeader>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <CardTitle><h2>Resumo do período</h2></CardTitle>
-          {periodStatus && <p role="status" className="text-xs text-muted-foreground">{periodStatus}</p>}
-        </div>
-        {future && <CardDescription>Ciclo futuro. Valores já registrados.</CardDescription>}
-      </CardHeader>
-      <CardContent className="grid grid-cols-2 items-start gap-x-3 gap-y-3 sm:gap-x-4 lg:grid-cols-4">
-        <div className="grid min-w-0 gap-0.5">
-          <p className="text-sm text-muted-foreground">{report?.investments ? "Saldo líquido" : "Patrimônio"}</p>
-          <SummaryValues loading={loading} values={balances} unavailable={reportError} className="text-lg text-foreground" />
-          <p className="text-xs text-muted-foreground">{balanceDate > today ? "Registrado até" : "Em"} <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></p>
-        </div>
-        <div className="grid min-w-0 gap-0.5">
-          <p className="text-sm text-muted-foreground">Receitas</p>
-          <SummaryValues loading={loading} values={incomes} unavailable={reportError} className="text-lg text-primary" />
-        </div>
-        <div className="grid min-w-0 gap-0.5">
-          <p className="text-sm text-muted-foreground">Despesas líquidas</p>
-          <SummaryValues loading={loading} values={expenses} unavailable={reportError} className="text-lg text-destructive" />
-        </div>
-        <div className="grid min-w-0 gap-0.5">
-          <p className="text-sm text-muted-foreground">Resultado do período</p>
-          <SummaryValues loading={loading} values={results} unavailable={reportError} className="text-lg text-foreground" />
-        </div>
-      </CardContent>
-    </Card>
-
-    <div className="grid gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-      <Card>
-        <CardHeader>
-          <CardTitle><h2>{seriesTitle}</h2></CardTitle>
-          {series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
-        </CardHeader>
-        <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <ChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <MonthlyBalanceChart series={series} financial={financial} />}</CardContent>
-      </Card>
-      <Card className="gap-1">
-        <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
-          <CardTitle><h2>Gastos por categoria</h2></CardTitle>
-          <DashboardLink href="/reports#spending-by-category-BRL">Ver relatório</DashboardLink>
-        </CardHeader>
-        <CardContent className="@container">
-          {analyticsLoading ? <ChartSkeleton donut /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <CategoryDistribution categories={categories} />}
-        </CardContent>
-      </Card>
-    </div>
+    <DashboardSummary balances={balances} incomes={incomes} expenses={expenses} results={results}
+      loading={loading} reportError={reportError} periodStatus={periodStatus}
+      balanceLabel={report?.investments ? "Saldo líquido" : "Patrimônio"}
+      balanceCaption={<>{balanceDate > today ? "Registrado até" : "Em"} <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></>}
+      description={future ? "Ciclo futuro. Valores já registrados." : undefined} />
+    <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
+      analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
 
     {report?.investments && <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />}
     {report && <InvestmentAllocationCard linked opening={report.investments?.consolidated.openingByCategory} />}
@@ -245,15 +205,15 @@ function formatCustomPeriod({ from, to }: DateRange) {
   return `${formatDate(from).slice(0, 5)}–${formatDate(to).slice(0, 5)}`;
 }
 
-function MonthlyBalanceChart({ series, financial }: { series: DashboardSeriesPoint[]; financial: boolean }) {
+function MonthlyBalanceChart({ series, financial, daily }: { series: DashboardSeriesPoint[]; financial: boolean; daily: boolean }) {
   const currencies = [...new Set(series.flatMap(point => [...Object.keys(point.incomeMinorByCurrency), ...Object.keys(point.expenseMinorByCurrency)]))].sort();
   if (!series.length || !currencies.length) return <EmptyPanel text="Nenhuma movimentação para comparar." />;
 
   return <div className="grid gap-5">
     {currencies.map(currency => {
-      return <section key={currency} aria-label={`Evolução ${financial ? "por ciclo" : "mensal"} em ${currency}`} className="min-w-0">
+      return <section key={currency} aria-label={`Evolução ${daily ? "diária" : financial ? "por ciclo" : "mensal"} em ${currency}`} className="min-w-0">
         {currencies.length > 1 && <p className="mb-2 font-mono text-xs text-muted-foreground">{currency}</p>}
-        <MonthlyFinanceChart series={series} currency={currency} variant="line" financial={financial} />
+        <MonthlyFinanceChart series={series} currency={currency} variant="line" financial={financial} daily={daily} />
       </section>;
     })}
     {series.some(point => Object.values(point.expenseMinorByCurrency).some(amount => safeMinor(amount) < 0n)) && <p className="text-xs text-muted-foreground">Reembolsos podem deixar despesas negativas.</p>}
@@ -296,7 +256,7 @@ function CategoryDistributionChart({ rows, currency, showCurrency }: { rows: (Da
           const segment = segments[index]!;
           const textOpacity = chartTextOpacity(highlight.isDimmed(index));
 
-          return <li key={item.categoryId ?? "uncategorized"} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1.5 text-xs">
+          return <li key={item.categoryId ?? JSON.stringify(item.categoryName)} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1.5 text-xs">
             <span className="flex min-w-0 items-baseline gap-1.5"><span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: segment.fill }} /><span className={`min-w-0 break-words ${textOpacity}`}>{segment.label}</span></span>
             <span className={`ml-auto flex min-w-0 flex-wrap justify-end gap-x-2 text-right font-mono tabular-nums ${textOpacity}`}>
               <span className={item.amount < 0n ? "text-success" : "text-muted-foreground"}>{formatCurrencyMinor(item.expenseMinor, currency)}</span>
@@ -308,6 +268,64 @@ function CategoryDistributionChart({ rows, currency, showCurrency }: { rows: (Da
     </div>
     {rows.some(item => item.amount < 0n) && <p className="mt-2 text-xs text-muted-foreground">Os percentuais usam valores absolutos quando há categorias com saldo negativo por reembolsos.</p>}
   </section>;
+}
+
+export function DashboardSummary({ balances, incomes, expenses, results, loading, reportError, periodStatus, balanceLabel, balanceCaption, description }: {
+  balances: [string, string][]; incomes: [string, string][]; expenses: [string, string][]; results: [string, string][];
+  loading: boolean; reportError: boolean; periodStatus?: string; balanceLabel: string; balanceCaption?: ReactNode; description?: ReactNode;
+}) {
+  return <Card size="sm" className="gap-2 px-1">
+    <CardHeader>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <CardTitle><h2>Resumo do período</h2></CardTitle>
+        {periodStatus && <p role="status" className="text-xs text-muted-foreground">{periodStatus}</p>}
+      </div>
+      {description && <CardDescription>{description}</CardDescription>}
+    </CardHeader>
+    <CardContent className="grid grid-cols-2 items-start gap-x-3 gap-y-3 sm:gap-x-4 lg:grid-cols-4">
+      <div className="grid min-w-0 gap-0.5">
+        <p className="text-sm text-muted-foreground">{balanceLabel}</p>
+        <SummaryValues loading={loading} values={balances} unavailable={reportError} className="text-lg text-foreground" />
+        {balanceCaption && <p className="text-xs text-muted-foreground">{balanceCaption}</p>}
+      </div>
+      <div className="grid min-w-0 gap-0.5">
+        <p className="text-sm text-muted-foreground">Receitas</p>
+        <SummaryValues loading={loading} values={incomes} unavailable={reportError} className="text-lg text-primary" />
+      </div>
+      <div className="grid min-w-0 gap-0.5">
+        <p className="text-sm text-muted-foreground">Despesas líquidas</p>
+        <SummaryValues loading={loading} values={expenses} unavailable={reportError} className="text-lg text-destructive" />
+      </div>
+      <div className="grid min-w-0 gap-0.5">
+        <p className="text-sm text-muted-foreground">Resultado do período</p>
+        <SummaryValues loading={loading} values={results} unavailable={reportError} className="text-lg text-foreground" />
+      </div>
+    </CardContent>
+  </Card>;
+}
+
+export function DashboardCharts({ series, categories, financial = false, daily = false, seriesTitle, analyticsLoading, analyticsUnavailable, categoryLink }: {
+  series: DashboardSeriesPoint[]; categories: DashboardCategory[]; financial?: boolean; daily?: boolean; seriesTitle: string;
+  analyticsLoading: boolean; analyticsUnavailable: boolean; categoryLink?: string;
+}) {
+  return <div className="grid gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+    <Card>
+      <CardHeader>
+        <CardTitle><h2>{seriesTitle}</h2></CardTitle>
+        {series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
+      </CardHeader>
+      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <ChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <MonthlyBalanceChart series={series} financial={financial} daily={daily} />}</CardContent>
+    </Card>
+    <Card className="gap-1">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
+        <CardTitle><h2>Gastos por categoria</h2></CardTitle>
+        {categoryLink && <DashboardLink href={categoryLink}>Ver relatório</DashboardLink>}
+      </CardHeader>
+      <CardContent className="@container">
+        {analyticsLoading ? <ChartSkeleton donut /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <CategoryDistribution categories={categories} />}
+      </CardContent>
+    </Card>
+  </div>;
 }
 
 function safeMinor(value: string) {

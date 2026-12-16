@@ -70,7 +70,7 @@ As escritas financeiras são encaminhadas sem acesso direto ao banco. `close_sta
 
 ## 6. UI
 
-O [site público](docs/adr/0019-static-demo.md) inclui uma exportação estática de `apps/web/demo` em `/demo/`. A demonstração compartilha os componentes da Web, os contratos e o serviço de domínio. Seu cliente substitui HTTP e SSE por chamadas locais e notificações na aba. Na aplicação privada, o cliente padrão continua usando HTTP e SSE. Autorização, CSRF, limites de corpo e conexão ao banco permanecem no servidor privado.
+O [site público](docs/adr/0020-static-demo.md) inclui uma exportação estática de `apps/web/demo` em `/demo/`. A demonstração compartilha os componentes da Web, os contratos e o serviço de domínio. Seu cliente substitui HTTP e SSE por chamadas locais e notificações na aba. Na aplicação privada, o cliente padrão continua usando HTTP e SSE. Autorização, CSRF, limites de corpo e conexão ao banco permanecem no servidor privado.
 
 A Home alterna entre mês calendário e mês financeiro. O perfil web guarda o modo e o dia de início. Resumo, categorias e série usam os mesmos limites de ciclo e a projeção econômica existente. A série é calculada em lote. Ver [ADR 0018](docs/adr/0018-financial-cycle.md).
 
@@ -160,7 +160,7 @@ A modelagem detalhada e os casos de aceite permanecem em [docs/data-model.md](do
 
 ## 10. Investimentos
 
-A Web e o MCP usam os contratos de contas, transferências e resumo mensal da API. O domínio deriva o caixa e classifica aportes e devoluções pela direção das entradas. A migration 0009 adiciona a conta de investimento e os valores de abertura por classe. Home, Investimentos e Relatórios usam os dados persistidos. Os fluxos por ativo e as políticas de custo e avaliação estão descritos como evolução no [modelo de dados, §17](docs/data-model.md#17-investimentos) e no [ADR 0001](docs/adr/0001-investment-accounting.md).
+A Web e o MCP usam os contratos de contas, transferências e resumo mensal da API. O domínio deriva o caixa e classifica aportes e devoluções pela direção das entradas. A migration 0009 adiciona a conta de investimento e os valores de abertura por classe. Home, Investimentos e Relatórios usam os dados persistidos. A migration 0011 adiciona posições manuais por conta e data. A Web e o MCP compartilham o histórico e a gravação idempotente pela API. O domínio compara referências consecutivas e mantém o caixa declarado no extrato independente do caixa calculado pelos lançamentos. Os fluxos por ativo e as políticas de custo e avaliação estão descritos como evolução no [modelo de dados, §17](docs/data-model.md#17-investimentos) e no [ADR 0001](docs/adr/0001-investment-accounting.md).
 
 ## Ajuste manual de fatura
 
@@ -194,3 +194,9 @@ não cria despesa nem itens de fatura. Ver ADR 0015 e modelo §20.
 A Web oferece `GET /api/events`, um fluxo SSE autenticado pela sessão da interface. Após operações de escrita concluídas na API, inclusive chamadas pelo MCP, e após fechamento automático de faturas, a Web envia um aviso sem dados financeiros. A interface recarrega as consultas existentes ao receber o aviso, ao conectar e ao voltar ao primeiro plano; desconexões são recuperadas pelo EventSource e pela recarga na reconexão. Sessões são verificadas periodicamente. A entrega é eventual: avisos podem ser perdidos entre o commit e a notificação ou durante uma desconexão.
 
 A distribuição é em memória, limitada ao processo Web: múltiplos processos ou réplicas exigem um mecanismo compartilhado e reconciliação. O SSE não é uma fila durável nem substitui o PostgreSQL como fonte dos dados. O proxy precisa encaminhar o fluxo sem buffering e permitir os heartbeats; a conexão não deve ser colocada em cache.
+
+## Integração com Meu Pluggy
+
+O [ADR 0019](docs/adr/0019-meu-pluggy-open-finance.md) documenta o disparo de conferência pelo cron do Hermes e a confirmação Web para movimentações. O piloto autenticado e a ativação do cron no homelab estão pendentes. A Visão geral permite alternar entre dados locais e leitura direta da Pluggy no mesmo período. O [desenho](specs/pluggy/design.md) registra limites do Meu Pluggy, fronteiras de segurança e semântica financeira. O [plano](specs/pluggy/tasks.md) organiza a implementação em fases paralelas.
+
+As duas fontes compartilham os componentes de resumo e gráficos da Home. A visão Pluggy recebe da API o resumo calculado pelo domínio a partir do extrato externo, incluindo evolução diária e despesas por categoria do provedor.

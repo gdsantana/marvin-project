@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.1](https://github.com/gdsantana/marvin-project/compare/v0.10.0...v0.10.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **mcp:** corrige a resolução dos contratos na inicialização do servidor ([#61](https://github.com/gdsantana/marvin-project/issues/61)) ([85d0471](https://github.com/gdsantana/marvin-project/commit/85d0471d0e88466d84658a2b949e4165a0d820cd))
+
+## [0.10.0](https://github.com/gdsantana/marvin-project/compare/v0.9.0...v0.10.0) (2026-12-15)
+
+
+### Features
+
+* adiciona histórico manual da carteira de investimentos ([#56](https://github.com/gdsantana/marvin-project/issues/56)) ([ecf2c85](https://github.com/gdsantana/marvin-project/commit/ecf2c8555322613e53330d80b3b0dc39694c2374))
+* integra Meu Pluggy ao Marvin ([dec6b2b](https://github.com/gdsantana/marvin-project/commit/dec6b2baf6865ef455f0e109a8f1ddf2fdd0245f))
+
 ## [0.9.0](https://github.com/gdsantana/marvin-project/compare/v0.8.0...v0.9.0) (2026-12-05)
 
 

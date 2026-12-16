@@ -620,6 +620,12 @@ O primeiro recorte usa `accounts.type = investment` com instituição obrigatór
 
 O saldo da corretora é o caixa inicial mais as entradas efetivadas até o corte. Transferências de corrente ou poupança para corretora são aportes e as inversas são devoluções. Transferências entre corretoras movimentam caixa e ficam fora desses dois indicadores. O resumo conta apenas as operações efetivas, acompanhando a regra de reversão do ADR 0006. O saldo líquido do resumo representa ativos e passivos monetários assinados. Os valores aplicados na abertura têm uma seção própria.
 
+### Histórico manual por categoria
+
+`investment_positions` guarda a conta de corretora, data civil de referência, caixa informado no extrato, valores aplicados por categoria, origem e data de registro. Uma posição pode ser registrada desde a abertura até a data atual em São Paulo. Cada categoria aceita zero explícito ou valor positivo em centavos de BRL. Um campo ausente indica valor desconhecido. O patrimônio soma o caixa do extrato e todas as categorias quando a posição está completa. O percentual usa apenas os valores aplicados e fica disponível quando todas as categorias foram informadas e há valor aplicado.
+
+Cada conta tem uma posição vigente por data. Uma correção insere uma nova versão vinculada à anterior, usando o ID vigente para evitar a perda de correções concorrentes. A posição de abertura aparece como referência inicial quando há valores aplicados cadastrados e ainda não existe posição manual na mesma data. A variação em reais usa a referência imediatamente anterior e só é calculada quando o valor da categoria é conhecido nas duas datas. Esse resultado pode incluir compras, vendas e outros fluxos da categoria. A gravação preserva as movimentações, os saldos do livro monetário e os relatórios existentes.
+
 O restante desta seção descreve a evolução para ativos, operações individuais, lotes e avaliação. As decisões de §17.7 aplicáveis a essa evolução antecedem sua implementação. Ver [ADR 0001](adr/0001-investment-accounting.md) e `ARCHITECTURE.md` §10.
 
 ### 17.1 Caixa, posições e precisão
@@ -749,3 +755,9 @@ O total faturado usa `opening_debt_minor + SUM(card_statement_items.amount_minor
 com dívida ausente tratada como zero. Uma compra de R$ 50 em um cartão com
 saldo inicial de −R$ 100 gera saldo patrimonial de −R$ 150 e cobrança de R$ 150
 quando a compra e a dívida de abertura pertencem ao mesmo ciclo.
+
+## 22. Integração Meu Pluggy
+
+A Visão geral consulta o extrato externo em memória, com origem e cobertura próprias. A configuração por usuário persiste o client ID, o segredo cifrado, a revisão, a data inicial e a habilitação da conferência. A chave de cifragem pertence ao runtime Web.
+
+A conferência tem tabelas próprias para conexões, vínculos, checkpoints, rodadas, observações e previews. As observações guardam o mínimo para explicar uma diferença e manter a idempotência. O vínculo com um lançamento exige uma decisão Web e um preview versionado. A decisão e a gravação financeira usam a mesma transação PostgreSQL. Reset financeiro remove a conferência e seus vínculos com o ledger, preservando as credenciais e conexões cadastradas.

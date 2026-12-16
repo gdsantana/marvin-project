@@ -2,13 +2,14 @@ import {
   DomainError,
   type Account, type Allocation, type Entry, type FinanceRepository, type Statement,
   type StatementItem, type StatementPayment, type Transaction, type TransactionContext,
-  type ExpenseForecast, type TransactionRevision, type CardSettings,
+  type ExpenseForecast, type StoredInvestmentPosition, type TransactionRevision, type CardSettings,
 } from "./index.js";
 
 export class MemoryRepository implements FinanceRepository {
   institutions = new Map<string, { id: string; name: string; isArchived: boolean }>();
   accounts = new Map<string, Account>(); categories = new Map<string, { id: string; type: "income" | "expense"; isArchived: boolean; name: string; parentId: string | null }>();
   transactions = new Map<string, Transaction>(); entries: Entry[] = []; allocations: Allocation[] = [];
+  positions: StoredInvestmentPosition[] = [];
   forecasts = new Map<string, ExpenseForecast>(); revisions: TransactionRevision[] = [];
   settings = new Map<string, CardSettings & { accountId: string }>();
   statements = new Map<string, Statement>(); items: StatementItem[] = []; plans = new Map<string, { id: string; purchaseTransactionId: string; totalAmountMinor: bigint; installmentCount: number }>(); payments: StatementPayment[] = [];
@@ -26,8 +27,9 @@ export class MemoryRepository implements FinanceRepository {
 
   private async run<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
     this.transactionCount++;
-    const snapshot = { institutions: new Map(this.institutions), accounts: new Map(this.accounts), categories: new Map(this.categories), transactions: new Map(this.transactions), entries: [...this.entries], allocations: [...this.allocations], forecasts: new Map(this.forecasts), revisions: [...this.revisions], settings: new Map(this.settings), statements: new Map(this.statements), items: [...this.items], plans: new Map(this.plans), payments: [...this.payments], idempotency: new Map([...this.idempotency].map(([key, value]) => [key, { ...value }])) };
+    const snapshot = { positions: [...this.positions], institutions: new Map(this.institutions), accounts: new Map(this.accounts), categories: new Map(this.categories), transactions: new Map(this.transactions), entries: [...this.entries], allocations: [...this.allocations], forecasts: new Map(this.forecasts), revisions: [...this.revisions], settings: new Map(this.settings), statements: new Map(this.statements), items: [...this.items], plans: new Map(this.plans), payments: [...this.payments], idempotency: new Map([...this.idempotency].map(([key, value]) => [key, { ...value }])) };
     const tx: TransactionContext = {
+      investmentPositions: { list: async accountId => this.positions.filter(row => row.accountId === accountId && !this.positions.some(other => other.replacesId === row.id)), insert: async position => { this.positions.push(position); } },
       institutions: { get: async id => this.institutions.get(id) ?? null, save: async value => { this.institutions.set(value.id, value); }, list: async () => [...this.institutions.values()] },
       accounts: {
         correctOpeningBalance: async (id, openingBalanceMinor) => { const account = this.accounts.get(id)!; this.accounts.set(id, { ...account, openingBalanceMinor }); },
@@ -92,6 +94,7 @@ export class MemoryRepository implements FinanceRepository {
       reporting: { load: async () => { this.reportingLoadCount++; return { transactions: [...this.transactions.values()], entries: [...this.entries], allocations: [...this.allocations], revisions: [...this.revisions], accounts: [...this.accounts.values()], categories: [...this.categories.values()] }; } },
     };
     try { return await work(tx); } catch (error) {
+      this.positions = snapshot.positions;
       this.institutions = snapshot.institutions; this.accounts = snapshot.accounts; this.categories = snapshot.categories; this.transactions = snapshot.transactions; this.entries = snapshot.entries; this.allocations = snapshot.allocations; this.forecasts = snapshot.forecasts; this.revisions = snapshot.revisions; this.settings = snapshot.settings; this.statements = snapshot.statements; this.items = snapshot.items; this.plans = snapshot.plans; this.payments = snapshot.payments; this.idempotency = snapshot.idempotency;
       throw error;
     }

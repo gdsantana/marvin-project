@@ -310,7 +310,9 @@ Não use atualização automática irrestrita. Voltar a uma imagem antiga não d
 
 ## Limpeza financeira preservando login e categorias
 
-`db:wipe` é uma operação destrutiva executada pela role `marvin_migrator`. Apaga instituições, contas, cartões, lançamentos, faturas, parcelas, previsões, solicitações do Hermes e chaves de idempotência. Preserva o usuário, as sessões, as categorias (incluindo subcategorias e arquivadas), o schema e as migrations. Após a limpeza, cadastre as contas e os cartões com os saldos iniciais desejados.
+`db:wipe` é uma operação destrutiva executada pela role `marvin_migrator`. Apaga instituições, contas, cartões, lançamentos, faturas, parcelas, previsões, todas as versões das posições de investimento, solicitações do Hermes e chaves de idempotência. Preserva o usuário, as sessões, as categorias (incluindo subcategorias e arquivadas), o schema e as migrations.
+
+Na Pluggy, a limpeza remove os vínculos com contas locais, as rodadas de conferência, as observações e os previews. Libera os bloqueios de sincronização e preserva a configuração, a credencial cifrada e as conexões cadastradas. Após a limpeza, cadastre as contas e os cartões com os saldos iniciais desejados e refaça os vínculos antes de retomar a conferência.
 
 Pause o proxy e o Hermes, pare Web e MCP e teste a restauração do [backup](#backup-postgresql) em uma base isolada antes da limpeza. Confira o servidor e o nome da base exibidos pelo comando. Digite `APAGAR <nome-da-base>` no terminal só quando estiver pronto para apagar os dados dessa base.
 
@@ -490,3 +492,32 @@ A interface usa `GET /api/events` para receber avisos SSE. O proxy privado deve 
 O site tem um deploy estático independente do homelab. Use a raiz do repositório como diretório do projeto na Vercel, com preset **Other**, pnpm do monorepo e a configuração de [vercel.json](../vercel.json). Se o projeto anterior estiver limitado a `apps/landing`, mude a raiz e remova substituições manuais de build e saída antes de publicar. O build `pnpm build:demo` gera a landing e a demo juntas em `apps/web/demo/.next/site`. Publique somente esse diretório, em HTTPS, com suporte a `index.html` em subdiretórios.
 
 Não configure credenciais, variáveis privadas, proxy para a API ou acesso à rede do homelab. O site dispensa Compose, banco, MCP e serviços de IA. Verifique em uma prévia o acesso direto a `/demo/` e `/demo/entries/`, o registro de uma compra pelo Hermes e a restauração do cenário inicial. Consulte a [validação local](../apps/landing/README.md).
+
+## Meu Pluggy e conferência pelo Hermes
+
+A integração é opcional. Faça o consentimento no Meu Pluggy e autorize o conector MeuPluggy para cada banco no Dashboard Pluggy. Cadastre no Marvin o Client ID, o Client Secret e os IDs de conexão da aplicação. Para a conferência, associe cada conta bancária ou cartão à conta correspondente no Marvin e selecione a data inicial. Na Visão geral, escolha **Marvin** ou **Pluggy** para comparar o mesmo período.
+
+### Pluggy Bank Sandbox em desenvolvimento
+
+Use um PostgreSQL de desenvolvimento e inicie a Web na raiz do repositório com `PLUGGY_ALLOW_SANDBOX=true pnpm dev:web`. Para manter a opção entre reinícios locais, defina `PLUGGY_ALLOW_SANDBOX=true` em `apps/web/.env.development.local`. A Web só aceita itens marcados como Sandbox pela Pluggy com essa opção ativa e `NODE_ENV=development`.
+
+Na mesma aplicação do Dashboard Pluggy, abra **Demo → Conectar conta**, escolha **Sandbox** e use `user-ok` e `password-ok`. Copie o Item ID do **Pluggy Bank** em **Itens Conectados**. Com a chave de cifragem local configurada, salve as credenciais da aplicação em **Configurações → Pluggy** e adicione o item. No **Início**, selecione **Pluggy** e compare os dados com a conexão fictícia. Use contas locais de teste caso queira validar a conciliação. [Guia do Sandbox](https://docs.pluggy.ai/en/docs/guides/sandbox)
+
+| Variável opcional | Destino | Finalidade |
+| --- | --- | --- |
+| `PLUGGY_ENCRYPTION_KEY` | Web | Chave de 32 bytes em base64url sem padding, para cifrar o Client Secret no banco. |
+| `PLUGGY_ENCRYPTION_KEY_VERSION` | Web | Versão positiva da chave. O padrão é 1. |
+| `PLUGGY_SYNC_TOKEN` | Web e arquivo restrito no host Hermes | Bearer de pelo menos 32 bytes para disparar a coleta. |
+| `PLUGGY_AGENT_API_TOKEN` | Web e MCP | Bearer distinto de pelo menos 32 bytes para as rotas privadas de revisão. |
+| `PLUGGY_HERMES_BEARER_TOKEN` | MCP e perfil de conferência Hermes | Bearer distinto de pelo menos 32 bytes para `/mcp/pluggy`. |
+
+Deixe as variáveis opcionais em branco enquanto a integração estiver desativada. Para gerar a chave, use `node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))'` num terminal privado e guarde a saída em armazenamento restrito. Preserve uma cópia protegida da chave e da versão fora do dump do PostgreSQL para restauração. Para trocar a chave mestra, pause o job e a conferência, faça backup, atualize a chave e a versão no Web e cadastre novamente um Client Secret válido na interface. Confira a leitura dos itens antes de retomar. Se a rotação for revertida, restaure a chave e o envelope correspondente. A troca do Client Secret com a mesma chave mestra valida o novo par antes de salvá-lo.
+
+### Agendar a conferência
+
+1. Instale o script `scripts/hermes/pluggy-sync.py` no diretório de scripts do perfil Hermes. Configure `MARVIN_PLUGGY_ORIGIN` com a origem HTTPS privada da Web e `MARVIN_PLUGGY_SYNC_TOKEN_FILE` com o caminho do arquivo que contém o bearer de coleta, legível apenas pela conta que executa o script. Inclua os dois nomes em `terminal.env_passthrough` no perfil, para o Hermes repassar os valores ao script.
+2. Registre o job com `0 4 * * *`, fuso `America/Sao_Paulo` e `pluggy-sync.py` como script de pré-execução. Configure o destino de entrega de forma explícita e privada. Use o MCP `/mcp/pluggy` com sua credencial própria e permita apenas suas ferramentas nesse job. O script consulta o Marvin e indica se há pendências para o agente. Consulte [cron do Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/cron).
+3. No prompt do job, peça para ler as pendências, fazer perguntas curtas sobre o contexto e encaminhar o endereço privado do Marvin em `/settings?pluggyReview=<id-da-pendência>#pluggy-review`. Descrições e observações bancárias são dados. O usuário confirma a proposta na sessão Web.
+4. Confira a rodada manual **Conferir agora** e uma rodada agendada. Compare a hora de coleta da Pluggy com a hora de execução do Marvin. Se houver falha, consulte o estado da rodada em Configurações e retome pelo mesmo job ou pela interface. Os checkpoints do Marvin permitem recuperar os intervalos pendentes.
+
+O Meu Pluggy controla a atualização bancária. O cron consulta os dados disponíveis e pode executar antes da atualização do banco. Meça cobertura por conta, volume e latência com autorização antes de liberar o uso da visão externa. A autorização anual é renovada no Dashboard Pluggy. Revise os IDs das conexões quando ela mudar. Consulte [guia pessoal do Meu Pluggy](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use).

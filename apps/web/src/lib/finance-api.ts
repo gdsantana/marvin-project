@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  investmentPositionHistoryResponseSchema, investmentPositionInputSchema, investmentPositionQuerySchema,
   correctOpeningBalanceSchema, accountsResponseSchema, categoriesResponseSchema, creditCardSettingsSchema, createAccountSchema, createCashbackSchema, domainErrorCodeSchema,
   createCategorySchema, createCreditPurchaseSchema, createExpenseForecastSchema, createExpenseSchema, createIncomeSchema,
   createInstitutionSchema, createRefundSchema, createTransferSchema, createdIdResponseSchemaEnvelope,
@@ -9,6 +10,7 @@ import {
   financialCycleStartDaySchema, reportQuerySchema, spendingReportQuerySchema, spendingReportResponseSchema, reverseTransactionSchema, persistedResultSchema, statementCloseResponseSchema, statementPaymentCreatedResponseSchema,
   statementsResponseSchema, transactionCorrectionResponseSchema, transactionCreatedResponseSchema, transactionReversedResponseSchema, transactionResponseSchema, transactionsResponseSchema,
 } from "@finance/contracts";
+import type { PreviewTransactionInput } from "@finance/contracts";
 import type { FinanceService } from "@finance/domain";
 import { apiError, domainErrorResponse } from "./api-errors";
 
@@ -27,6 +29,11 @@ const json = (data: unknown, status = 200, responseSchema?: z.ZodType) => {
 
 export async function financeQuery(service: FinanceService, route: string, url: URL) {
   try {
+    if (route === "investments/positions") {
+      const parsed = investmentPositionQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!parsed.success) return validationError(parsed.error);
+      return json(await service.investmentPositionHistory(parsed.data.accountId), 200, investmentPositionHistoryResponseSchema);
+    }
     if (route === "institutions") return json(await service.listInstitutions(), 200, institutionsResponseSchema);
     if (route === "accounts") {
       return json(await service.listAccounts(), 200, accountsResponseSchema);
@@ -92,17 +99,22 @@ export async function financeQuery(service: FinanceService, route: string, url: 
   } catch (error) { return handleError(error); }
 }
 
-export async function financeMutation(service: FinanceService, route: string, raw: unknown, headers: Headers, client: "web" | "mcp") {
+export async function financeMutation(service: FinanceService, route: string, raw: unknown, headers: Headers, client: "web" | "mcp", guard?: <T>(input: PreviewTransactionInput, key: string | undefined, execute: (service: FinanceService) => Promise<T>) => Promise<T>, onError?: (error: unknown) => Response | undefined) {
   try {
     if (route === "transactions/preview") {
       const parsed = previewTransactionSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return json(await service.previewTransaction(parsed.data), 200, previewTransactionResponseEnvelopeSchema);
+      return json(await (guard ? guard(parsed.data, undefined, guarded => guarded.previewTransaction(parsed.data)) : service.previewTransaction(parsed.data)), 200, previewTransactionResponseEnvelopeSchema);
     }
 
     const key = headers.get("idempotency-key")?.trim();
     if (!key || key.length > 200) return apiError("IDEMPOTENCY_KEY_REQUIRED", "Envie uma chave Idempotency-Key (até 200 caracteres).", 400);
 
+    if (route === "investments/positions") {
+      const parsed = investmentPositionInputSchema.safeParse(raw);
+      if (!parsed.success) return validationError(parsed.error);
+      return json({ id: await service.recordInvestmentPosition(parsed.data, key, client === "mcp" ? "hermes" : "manual") }, 201, createdIdResponseSchemaEnvelope);
+    }
     if (route === "institutions") {
       const parsed = createInstitutionSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
@@ -138,12 +150,12 @@ export async function financeMutation(service: FinanceService, route: string, ra
     if (route === "transactions/income") {
       const parsed = createIncomeSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult(service.createIncome(parsed.data, key), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult((guard ? guard({ ...parsed.data, operation: "income" }, key, guarded => guarded.createIncome(parsed.data, key)) : service.createIncome(parsed.data, key)), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
     }
     if (route === "transactions/expense") {
       const parsed = createExpenseSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult(service.createExpense(parsed.data, key), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult((guard ? guard({ ...parsed.data, operation: "expense" }, key, guarded => guarded.createExpense(parsed.data, key)) : service.createExpense(parsed.data, key)), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
     }
     if (route === "transactions/transfer") {
       const parsed = createTransferSchema.safeParse(raw);
@@ -153,7 +165,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
     if (route === "transactions/credit-purchase") {
       const parsed = createCreditPurchaseSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      const result = await service.createCreditPurchase(parsed.data, key);
+      const result = await (guard ? guard({ ...parsed.data, operation: "credit_purchase" }, key, guarded => guarded.createCreditPurchase(parsed.data, key)) : service.createCreditPurchase(parsed.data, key));
       const transaction = (await service.transactionHistory(parsed.data.occurredOn, parsed.data.occurredOn)).find(row => row.id === result.value.transaction.id);
       if (!transaction) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar a compra registrada.", 500);
       return json({ value: { ...result.value, transaction }, replayed: result.replayed }, 201, creditPurchaseCreatedResponseSchema);
@@ -234,7 +246,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
       return json({ value: { reversal, replacement }, replayed: result.replayed }, 201, transactionReversedResponseSchema);
     }
     return apiError("NOT_FOUND", "Rota da API não encontrada.", 404);
-  } catch (error) { return handleError(error); }
+  } catch (error) { return onError?.(error) ?? handleError(error); }
 }
 
 async function transactionResult(operation: Promise<{ value: { id: string }; replayed: boolean }>, history: (from: string, to: string) => Promise<Array<{ id: string } & Record<string, unknown>>>, date: string, status: number) {

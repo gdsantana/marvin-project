@@ -16,6 +16,9 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const headers = new Headers(init?.headers);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     requests.push({ url: url.href, headers, body });
+    if (url.pathname === "/api/v1/investments/positions") return Response.json({
+      ok: true, data: init?.method === "POST" ? { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } : [],
+    });
     if (url.pathname === "/api/v1/accounts" && init?.method === "POST") return Response.json({ ok: true, data: { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } }, { status: 201 });
     if (url.pathname === "/api/v1/accounts") return Response.json({ ok: true, data: [{
       id: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", institutionId: null, name: "Corrente", type: "checking",
@@ -97,6 +100,16 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     assert.doesNotMatch(await unauthorized.text(), /api-secret|hermes-secret/);
     await client.connect(transport);
     const { tools } = await client.listTools();
+    const accountId = "fc67c6e4-714a-4cc6-9a44-577b50a98456";
+    const position = { accountId, referenceOn: "2026-01-31", cashMinor: "0", byCategory: { stocks: "0" } };
+    const history = await client.callTool({ name: "get_investment_positions", arguments: { accountId } });
+    assert.ok(!history.isError);
+    assert.equal(requests.at(-1)?.url, `http://web.test/api/v1/investments/positions?accountId=${accountId}`);
+    const recorded = await client.callTool({ name: "record_investment_position", arguments: { ...position, idempotencyKey: "portfolio-test" } });
+    assert.ok(!recorded.isError);
+    assert.deepEqual(requests.at(-1)?.body, position);
+    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "portfolio-test");
+    assert.equal(requests.at(-1)?.headers.get("authorization"), `Bearer ${apiToken}`);
     assert.ok(tools.some(tool => tool.name === "get_accounts"));
     assert.ok(tools.some(tool => tool.name === "get_card_settings"));
     assert.ok(tools.some(tool => tool.name === "configure_card"));
@@ -260,5 +273,40 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
   } finally {
     await client.close().catch(() => undefined);
     await new Promise<void>((resolve, reject) => httpServer.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test("Pluggy MCP authenticates separately and exposes only review tools", async () => {
+  const scopedToken = "pluggy-hermes-token-with-at-least-32-bytes";
+  const scopedApiToken = "pluggy-api-token-with-at-least-32-bytes";
+  const financeApi = new WebApiClient("http://web.test/api/", apiToken, async () => { throw new Error("finance API called"); });
+  const requests: string[] = [];
+  const pluggyApi = new WebApiClient("http://web.test/api/", scopedApiToken, async (input, init) => {
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${scopedApiToken}`);
+    requests.push(String(input));
+    return Response.json({ ok: true, data: [] });
+  });
+  const server = createHttpServer(createMcpApp(token, financeApi, { token: scopedToken, api: pluggyApi }));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const client = new Client({ name: "pluggy-review-test", version: "0.0.0" });
+  try {
+    const forbidden = await fetch(baseUrl + "/mcp", { headers: { authorization: `Bearer ${scopedToken}` } });
+    assert.equal(forbidden.status, 401);
+    const legacy = await fetch(baseUrl + "/mcp/pluggy", { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(legacy.status, 401);
+    await client.connect(new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp/pluggy"), {
+      requestInit: { headers: { authorization: `Bearer ${scopedToken}` } },
+    }));
+    const tools = await client.listTools();
+    assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ["get_pluggy_pending_reviews", "propose_pluggy_review_context"]);
+    const result = await client.callTool({ name: "get_pluggy_pending_reviews", arguments: {} });
+    assert.ok(!result.isError);
+    assert.deepEqual(requests, ["http://web.test/api/v1/pluggy/agent"]);
+  } finally {
+    await client.close();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });
