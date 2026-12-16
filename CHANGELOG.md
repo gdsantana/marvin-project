@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.0](https://github.com/gdsantana/marvin-project/compare/v0.10.1...v0.11.0) (2026-12-16)
+
+
+### Features
+
+* improve landing and add interactive demo ([#58](https://github.com/gdsantana/marvin-project/issues/58)) ([ecbca2d](https://github.com/gdsantana/marvin-project/commit/ecbca2dd4854fae0157b1a2f94fe368e691d366c))
+* **investments:** add emergency reserve and asset lots ([#64](https://github.com/gdsantana/marvin-project/issues/64)) ([c18d122](https://github.com/gdsantana/marvin-project/commit/c18d122dc0b6fcd4f3ea903eb87f4e00896a7415))
+
 ## [0.10.1](https://github.com/gdsantana/marvin-project/compare/v0.10.0...v0.10.1) (2026-12-15)
 
 
