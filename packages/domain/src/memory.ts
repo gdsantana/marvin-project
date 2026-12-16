@@ -22,7 +22,16 @@ export class MemoryRepository implements FinanceRepository {
   transactionCount = 0;
   reportingLoadCount = 0;
 
-  async transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
+  // The demo shares one repository between the panel and Hermes. Serialize snapshots and idempotency claims.
+  private pending = Promise.resolve();
+
+  transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
+    const result = this.pending.then(() => this.runTransaction(work));
+    this.pending = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private async runTransaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
     this.transactionCount++;
     const snapshot = { assets: [...this.assets], events: [...this.events], reserve: this.reserve, positions: [...this.positions], institutions: new Map(this.institutions), accounts: new Map(this.accounts), categories: new Map(this.categories), transactions: new Map(this.transactions), entries: [...this.entries], allocations: [...this.allocations], forecasts: new Map(this.forecasts), revisions: [...this.revisions], settings: new Map(this.settings), statements: new Map(this.statements), items: [...this.items], plans: new Map(this.plans), payments: [...this.payments], idempotency: new Map([...this.idempotency].map(([key, value]) => [key, { ...value }])) };
     const tx: TransactionContext = {
@@ -54,7 +63,8 @@ export class MemoryRepository implements FinanceRepository {
       categories: { get: async id => this.categories.get(id) ?? null, save: async category => { this.categories.set(category.id, category); }, list: async () => [...this.categories.values()] },
       transactions: {
         save: async transaction => { this.transactions.set(transaction.id, transaction); }, get: async id => this.transactions.get(id) ?? null,
-        list: async (from, to) => [...this.transactions.values()].filter(transaction => transaction.occurredOn >= from && transaction.occurredOn <= to),
+        list: async (from, to) => [...this.transactions.values()].filter(transaction => transaction.occurredOn >= from && transaction.occurredOn <= to)
+          .reverse().sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)),
         findByIdempotency: async key => { const item = [...this.transactions.values()].find(transaction => transaction.idempotencyKey === key); return item ? { transaction: item, payload: null } : null; },
       },
       entries: {
@@ -109,6 +119,7 @@ export class MemoryRepository implements FinanceRepository {
       reporting: { load: async () => { this.reportingLoadCount++; return { transactions: [...this.transactions.values()], entries: [...this.entries], allocations: [...this.allocations], revisions: [...this.revisions], accounts: [...this.accounts.values()], categories: [...this.categories.values()] }; } },
     };
     try { return await work(tx); } catch (error) {
+      this.assets = snapshot.assets; this.events = snapshot.events; this.reserve = snapshot.reserve;
       this.positions = snapshot.positions;
       this.institutions = snapshot.institutions; this.accounts = snapshot.accounts; this.categories = snapshot.categories; this.transactions = snapshot.transactions; this.entries = snapshot.entries; this.allocations = snapshot.allocations; this.forecasts = snapshot.forecasts; this.revisions = snapshot.revisions; this.settings = snapshot.settings; this.statements = snapshot.statements; this.items = snapshot.items; this.plans = snapshot.plans; this.payments = snapshot.payments; this.idempotency = snapshot.idempotency;
       throw error;
