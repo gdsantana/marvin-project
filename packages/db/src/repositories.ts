@@ -15,7 +15,7 @@ import {
   idempotencyClaims,
   installmentPlans,
   institutions,
-  investmentPositions,
+  investmentAssets, investmentEvents, investmentPositions, reserveSettings,
   statementPayments,
   transactions,
   transactionRevisions,
@@ -74,15 +74,59 @@ export function createFinanceRepository(db: Database, maxRetries = 3): FinanceRe
 export function createFinanceTransactionContext(db: Database): TransactionContext {
   let activePayloadHash: string | undefined;
   return {
+    investments: {
+      async assets() {
+        const rows = await db.select().from(investmentAssets).orderBy(asc(investmentAssets.name));
+        return rows.map(({ source: _source, createdAt: _created, issuerId, coupon, code, series, ...row }) =>
+          ({ ...row, issuerId: issuerId ?? undefined, coupon: coupon ?? undefined, code: code ?? undefined, series: series ?? undefined }));
+      },
+      async addAsset(asset, source) { await db.insert(investmentAssets).values({ ...asset, source }); },
+      async events(accountId, through) {
+        const e = investmentEvents;
+        const rows = await db.select().from(e).where(and(accountId ? eq(e.accountId, accountId) : undefined,
+          through ? lte(e.on, through) : undefined)).orderBy(asc(e.accountId), asc(e.version));
+        return rows.map(({ assetId: _asset, accountType: _type, recordedAt, ...row }) => ({ ...row, recordedAt: recordedAt.toISOString() }));
+      },
+      async append(event) {
+        const [saved] = await db.insert(investmentEvents).values({ ...event, recordedAt: new Date(event.recordedAt),
+          assetId: "assetId" in event.action ? event.action.assetId : null,
+        }).onConflictDoNothing().returning({ id: investmentEvents.id });
+        if (!saved) throw new DomainError("CONFLICT", "A carteira mudou. Atualize os lotes.");
+      },
+    },
+    reserveSettings: {
+      async get() {
+        const next = alias(reserveSettings, "next");
+        const [row] = await db.select().from(reserveSettings).where(notExists(
+          db.select({ id: next.id }).from(next).where(eq(next.replacesId, reserveSettings.id)),
+        )).limit(1);
+        return { version: row?.id ?? null, goalMinor: row?.goalMinor?.toString() ?? null, essentialCategoryIds: row?.essentialCategoryIds ?? [] };
+      },
+      async insert({ version, goalMinor, essentialCategoryIds }, id, source) {
+        const [row] = await db.insert(reserveSettings).values({
+          id, source, replacesId: version, goalMinor: goalMinor ? BigInt(goalMinor) : null, essentialCategoryIds,
+        }).onConflictDoNothing().returning({ id: reserveSettings.id });
+        if (!row) throw new DomainError("CONFLICT", "A configuração mudou. Consulte o resumo novamente.");
+      },
+    },
     investmentPositions: {
+      async latest(to) {
+        const p = investmentPositions, next = alias(p, "replacement");
+        const rows = await db.selectDistinctOn([p.accountId], {
+          accountId: p.accountId, referenceOn: p.referenceOn, cashMinor: p.cashMinor, byCategory: p.byCategory, purpose: p.purpose,
+        }).from(p).where(and(lte(p.referenceOn, to),
+          notExists(db.select({ id: next.id }).from(next).where(eq(next.replacesId, p.id))),
+        )).orderBy(p.accountId, desc(p.referenceOn));
+        return rows.map(row => ({ ...row, cashMinor: row.cashMinor.toString(), purpose: row.purpose ?? undefined }));
+      },
       async list(accountId) {
         const replacement = alias(investmentPositions, "replacement");
         const rows = await db.select().from(investmentPositions).where(and(
           eq(investmentPositions.accountId, accountId),
           notExists(db.select({ id: replacement.id }).from(replacement).where(eq(replacement.replacesId, investmentPositions.id))),
         ));
-        return rows.map(({ accountType: _accountType, cashMinor, recordedAt, replacesId, ...row }) => ({
-          ...row, cashMinor: cashMinor.toString(), recordedAt: recordedAt.toISOString(),
+        return rows.map(({ accountType: _accountType, cashMinor, recordedAt, replacesId, purpose, ...row }) => ({
+          ...row, ...(purpose ? { purpose } : {}), cashMinor: cashMinor.toString(), recordedAt: recordedAt.toISOString(),
           ...(replacesId ? { replacesId } : {}),
         }));
       },

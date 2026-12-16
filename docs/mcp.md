@@ -120,3 +120,15 @@ O endpoint opcional `/mcp/pluggy` usa um bearer exclusivo e contém duas ferrame
 - `propose_pluggy_review_context` anexa contexto informado pelo usuário à versão da pendência. Exige chave de idempotência.
 
 A configuração e a aprovação pertencem à sessão Web. O cron chama o disparo privado com uma credencial distinta. A credencial do MCP de revisão acessa somente a fila e as propostas. Consulte [configuração no Hermes](deployment.md#agendar-a-conferência).
+
+## Reserva de emergência
+
+Consulte `get_monthly_summary` para ler `investments.portfolio.reserve`, `strategic`, liquidez, patrimônio e `investments.reserve` com meta, progresso e cobertura. Mesmo sem corretora, uma configuração já salva aparece em `investments.reserve.settings`. Use `configure_emergency_reserve` com a versão vigente, meta em centavos e lista completa de IDs de categorias essenciais confirmadas. Reutilize a chave de idempotência em tentativas do mesmo pedido.
+
+Em `record_investment_position`, envie somente valores estratégicos em `byCategory` e a reserva separadamente em `purpose.reserveByCategory`. Confirme a liquidez, o rendimento ou o principal líquido por finalidade conforme o [contrato HTTP](api.md#reserva-de-emergência). Consulte `get_investment_positions` antes de corrigir e preserve a classificação confirmada. Nunca deduza rendimento pela diferença entre posições nem zere a reserva sem confirmação.
+
+## Ativos e compras
+
+Consulte `get_investment_assets` antes de `create_investment_asset`. Confirme o emissor separado da instituição de custódia. Use `get_investment_lots` para obter lotes, saldo anterior e versão da conta. Simule com `preview_investment_operation`. Confirme os efeitos e, na primeira operação, a data de corte dos extratos. Grave com `record_investment_operation` usando a mesma versão e uma chave de idempotência reutilizada nas tentativas do mesmo comando.
+
+Diferencie nova compra, cotação, reajuste patrimonial e correção de contrato. Não deduza preço a partir de taxa. Confirme os lotes de saída, quantidades, brutos, taxas e impostos. Na primeira compra ou abertura, copie `basePositionId` da consulta para a ação quando presente. Se o caixa exceder o extrato, confirme explicitamente a diferença total da conta antes de usar `reconcileDebitMinor` na abertura. Refaça a simulação se o extrato mudar. Nos pagamentos, confirme a amortização parcial e o saldo após crédito. Use `exit` para liquidação integral. Após o corte, o lembrete de extrato deve orientar o reajuste dos lotes. Veja [API de ativos e lotes](api.md#ativos-e-lotes).

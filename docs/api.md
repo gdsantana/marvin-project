@@ -404,3 +404,35 @@ O `PATCH /connections` aceita uma lista de alterações com `connectionId`, `ext
 O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
 
 As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.
+
+### Reserva de emergência
+
+- `GET /api/v1/reports/summary` inclui em `investments` o patrimônio `financialWealthMinor`, o consolidado `portfolio` e `accounts[].portfolio` por conta na última posição até `to`. Filtre por `strategic` ou `reserve` para consultar `amountMinor`, `byCategory` e `gainMinor`. Se já existir configuração da reserva, o resumo inclui `investments.reserve.settings` mesmo sem corretoras cadastradas. Confira `incomplete`, `liquidity` e a data `accounts[].referenceOn`. O campo `investments.reserve` contém `settings`, `progressBasisPoints` (7500 = 75%), `monthlyEssentialMinor`, `coverageHundredths` (600 = 6 meses) e intervalo de despesas com fim exclusivo. Indicadores indisponíveis usam null.
+- `POST /api/v1/investments/reserve` substitui a configuração com `{"goalMinor":"4000000","essentialCategoryIds":[],"version":null}`. Envie o UUID da versão vigente após a primeira gravação. Meta nula remove o alvo. Requer Idempotency-Key e retorna 201 com o novo id.
+- `POST /api/v1/investments/positions` aceita, por exemplo, `"purpose":{"reserveByCategory":{"fixed_income":"3000000"},"liquidity":{"fixed_income":"diária"},"reserveGainMinor":"50000"}`. Informe em `byCategory` apenas a carteira estratégica. A reserva é adicional e pode ter uma classe própria. Para zerar, envie `reserveByCategory` vazio. Após classificação, confirme a finalidade nas próximas posições. Informe ganhos acumulados assinados em `reserveGainMinor` e `strategicGainMinor` ou principal líquido em `reserveNetPrincipalMinor` e `strategicNetPrincipalMinor` com todas as classes preenchidas. No histórico, `sharesInTenthsOfPercent` usa só a carteira estratégica e `changeByCategory` continua medindo a variação estratégica por classe.
+
+## Ativos e lotes
+
+- `GET /api/v1/investments/assets` lista ativos. `POST` na mesma rota cadastra `name`, `type`, `category`, `issuerId` (obrigatório em renda fixa) e opcionais `code`, `series`, `coupon`.
+- `GET /api/v1/investments/lots?accountId=<uuid>` retorna versão, lotes, histórico, saldo sem detalhamento, caixa, disponibilidade imediata e aportes vinculáveis.
+- `POST /api/v1/investments/lots/preview` simula o comando sem gravar. Retorna variação de caixa, aporte, custo liberado, resultado bruto e líquido e rateios.
+- `POST /api/v1/investments/lots` grava o mesmo comando. As duas rotas de gravação exigem `Idempotency-Key` e retornam 201 com o ID. Após conflito de versão, consulte novamente e refaça a simulação.
+
+Exemplo de compra com caixa disponível, com IDs fictícios e totais em centavos.
+
+```json
+{
+  "accountId": "79936644-2422-4a14-b0dd-56f97d66d252",
+  "version": 0, "on": "2026-01-12", "reference": "Nota de compra",
+  "action": {
+    "kind": "buy", "assetId": "912c5dc7-8538-42b3-ae01-3c899b0bd95c",
+    "purpose": "strategic", "contractedOn": "2026-01-12",
+    "quantity": "10", "unitPrice": "1000", "amountMinor": "1000000", "feeMinor": "0",
+    "liquidity": "No vencimento", "immediate": false,
+    "terms": { "mode": "ipca_plus", "rate": "7", "startsOn": "2026-01-12",
+      "maturityOn": "2030-01-12", "convention": "252 dias úteis", "payments": "No vencimento" }
+  }
+}
+```
+
+Use `bankId` para novo aporte ou `transferId` para vincular um existente. Para a reserva, use `purpose: "reserve"`. O primeiro comando fixa o corte descrito no modelo §24. Na versão zero, envie em `action.basePositionId` o ID retornado em `basePositionId` pela consulta dos lotes, se houver. Uma substituição do extrato invalida o comando. Se `reconciliation.debitMinor` for positivo e o usuário confirmar que a diferença inteira corresponde a aportes já aplicados, envie o mesmo valor em `action.reconcileDebitMinor` na primeira ação `opening`. O débito aparece em `cashMinor` na simulação. Uma diferença negativa exige conferência dos lançamentos. Nos extratos, `locked: true` indica somente leitura. No resumo, `referenceOn` indica a última avaliação das posições vigentes e `lastOperationOn` a última operação por lote. `opening` consome saldo anterior por `valueMinor`. `valuation` recebe preço unitário em reais ou valor total e a decisão `useForWealth`. `terms` corrige condições com motivo. `reclassify` move quantidade entre finalidades. `payment` exige principal amortizado e saldo após pagamento. `exit` exige lotes, quantidades e brutos individuais. Consulte o [contrato completo](../packages/contracts/src/investment-lots.ts).

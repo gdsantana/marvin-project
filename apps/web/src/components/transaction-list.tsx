@@ -31,7 +31,7 @@ function kindLabel({ kind, investmentFlow }: TransactionOption) {
   if (investmentFlow === "contribution") return "Aporte";
   if (investmentFlow === "cash_return") return "Devolução de caixa";
   const labels: Record<string, string> = {
-    income: "Receita", expense: "Despesa", transfer: "Transferência", purchase: "Compra parcelada",
+    investment: "Investimento", income: "Receita", expense: "Despesa", transfer: "Transferência", purchase: "Compra parcelada",
     cashback: "Cashback", refund: "Reembolso", payment: "Pagamento de fatura", reversal: "Estorno",
   };
   return labels[kind] ?? "Movimentação";
@@ -188,5 +188,6 @@ function TransactionMeta({ row }: { row: TransactionOption }) {
 }
 
 function ActionButtons({ row, rows: _rows, actions }: { row: TransactionOption; rows: TransactionOption[]; actions: NonNullable<Props["transactionActions"]> }) {
+  if (row.kind === "investment") return null;
   return <div className="mt-2 flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => actions.correct(row)}>Corrigir dados ou categoria</Button>{row.canReverse && <Button type="button" size="sm" variant="outline" onClick={() => actions.reverse(row)}>Cancelar lançamento</Button>}</div>;
 }

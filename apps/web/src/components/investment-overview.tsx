@@ -12,6 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart } from "./finance-charts";
 import { formatCurrencyMinor, formatDate } from "./finance-format";
+import { EmergencyReserve } from "./emergency-reserve";
+import { InvestmentLots } from "./investment-lots";
 import { InvestmentPositions } from "./investment-positions";
 import { investmentCategoryLabels } from "./investment-categories";
 import type { References } from "./workspace-types";
@@ -19,12 +21,12 @@ import type { References } from "./workspace-types";
 const colors = ["var(--chart-income)", "var(--chart-2)", "var(--chart-3)", "#b9a5f6"];
 const percentFormat = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 
-export function InvestmentAllocationCard({ opening, linked = false, openingDate }: {
-  opening?: InvestmentScope["openingByCategory"]; linked?: boolean; openingDate?: string;
+export function InvestmentAllocationCard({ allocation, incomplete = false, linked = false, purpose = "strategic", referenceOn }: {
+  incomplete?: boolean; allocation?: InvestmentScope["openingByCategory"]; linked?: boolean; purpose?: "strategic" | "reserve"; referenceOn?: string;
 }) {
   const highlight = useChartHighlight();
   const rows = investmentCategorySchema.options.flatMap((category, index) => {
-    const amountMinor = opening?.[category];
+    const amountMinor = allocation?.[category];
     return amountMinor === undefined ? [] : [{ label: investmentCategoryLabels[category], amountMinor, fill: colors[index]! }];
   });
   const total = rows.reduce((sum, row) => sum + BigInt(row.amountMinor), 0n);
@@ -32,19 +34,20 @@ export function InvestmentAllocationCard({ opening, linked = false, openingDate 
   return <Card className="gap-2">
     <CardHeader className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <div className="grid gap-1">
-        <CardTitle><h2>Distribuição da carteira na abertura</h2></CardTitle>
-        {rows.length > 0 && <CardDescription>{openingDate
-          ? <>Posições informadas em <time dateTime={openingDate}>{formatDate(openingDate)}</time>.</>
-          : "Cada posição usa a data de abertura da conta correspondente."}</CardDescription>}
+        <CardTitle><h2>{purpose === "strategic" ? "Carteira estratégica" : "Reserva de emergência"} · Distribuição</h2></CardTitle>
+        {rows.length > 0 && <CardDescription>{referenceOn
+          ? <>Última avaliação em <time dateTime={referenceOn}>{formatDate(referenceOn)}</time>.</>
+          : "Última posição conhecida de cada conta até o fim do período."}</CardDescription>}
       </div>
       {linked && <Link href="/investments" className="inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline">
         Ver investimentos<ArrowRightIcon aria-hidden="true" className="size-3.5" />
       </Link>}
     </CardHeader>
     <CardContent className="@container">
-      {total === 0n ? <p className="text-sm text-muted-foreground">Nenhum valor aplicado foi informado na abertura.</p> :
+      {incomplete && purpose === "strategic" ? <p className="text-sm text-muted-foreground">Posição incompleta. Informe todas as classes da carteira estratégica para ver a distribuição.</p> :
+        total === 0n ? <p className="text-sm text-muted-foreground">Nenhum valor aplicado foi informado para esta finalidade.</p> :
         <div className="grid items-center gap-2 @md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @md:gap-5">
-          <ExpenseDonutChart highlight={highlight} rows={rows} currency="BRL" groupLabel="classe" totalLabel="Aplicado na abertura" ariaLabel="Distribuição do valor aplicado na abertura" formatAmount={formatCurrencyMinor} compact={linked} expanded={!linked} />
+          <ExpenseDonutChart highlight={highlight} rows={rows} currency="BRL" groupLabel="classe" totalLabel="Total aplicado" ariaLabel="Distribuição do valor aplicado para esta finalidade" formatAmount={formatCurrencyMinor} compact={linked} expanded={!linked} />
           <ul className="divide-y divide-border @md:border-l @md:border-border @md:pl-5" aria-label="Alocação por classe">
             {rows.map(({ label, fill, amountMinor }, index) => {
               const share = percentFormat.format(Number((BigInt(amountMinor) * 1000n + total / 2n) / total) / 1000);
@@ -88,29 +91,35 @@ export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: Inv
   </Card>;
 }
 
-export function InvestmentOverview({ investment, references, to, loading, createDisabled, onCreate, onTransfer, csrf, reloadToken }: {
-  references: Pick<References, "accounts" | "institutions">;
-  investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; onCreate: () => void; onTransfer: () => void; csrf: string; reloadToken: number;
-}) {
-  const [accountId, setAccountId] = useState("");
-  if (loading && !investment) return <Skeleton className="h-40 w-full" aria-label="Carregando investimentos" />;
+export function investmentAccounts(investment: InvestmentSummary, references: Pick<References, "accounts" | "institutions">) {
   const institutions = new Map(references.institutions.map(item => [item.id, item.name]));
   const brokers = new Map(references.accounts.map(item => [item.id, institutions.get(item.institutionId ?? "")]));
-  const accounts = investment?.accounts.map(account => {
+  return investment.accounts.map(account => {
     const broker = brokers.get(account.accountId);
     const label = broker ? `${broker} · ${account.name}` : account.name;
     const ambiguous = !broker || investment.accounts.some(other => other.accountId !== account.accountId
       && other.name === account.name && brokers.get(other.accountId) === broker);
     return { ...account, name: ambiguous ? `${label} · ${account.accountId.slice(0, 8)}` : label };
-  }) ?? [];
+  });
+}
+
+export function InvestmentOverview({ investment, references, to, loading, createDisabled, onCreate, onTransfer, refreshReport, csrf, reloadToken }: {
+  references: Pick<References, "accounts" | "institutions" | "categories">;
+  investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; onCreate: () => void; onTransfer: () => void; refreshReport: () => void; csrf: string; reloadToken: number;
+}) {
+  const [purpose, setPurpose] = useState<"strategic" | "reserve">("strategic");
+  const [accountId, setAccountId] = useState("");
+  if (loading && !investment) return <Skeleton className="h-40 w-full" aria-label="Carregando investimentos" />;
+  const accounts = investment ? investmentAccounts(investment, references) : [];
   const selected = accounts.find(account => account.accountId === accountId);
   const scope = selected ?? investment?.consolidated;
+  const portfolio = (selected ?? investment)?.portfolio;
 
   const historyAccount = selected ?? (accounts.length === 1 ? accounts[0] : undefined);
 
   return <div className="grid gap-4 pb-6">
     <div className="flex flex-wrap items-end gap-2">
-      {investment && <Field className="min-w-0 w-full sm:w-80">
+      {accounts.length > 0 && <Field className="min-w-0 w-full sm:w-80">
         <FieldLabel htmlFor="investment-account">Conta de investimento</FieldLabel>
         <NativeSelect id="investment-account" className="w-full" value={selected?.accountId ?? ""} onChange={event => setAccountId(event.target.value)}>
           <option value="">Todas as contas</option>
@@ -118,12 +127,25 @@ export function InvestmentOverview({ investment, references, to, loading, create
         </NativeSelect>
       </Field>}
       <Button type="button" disabled={createDisabled} onClick={onCreate}>Cadastrar conta</Button>
-      {investment && <Button type="button" variant="outline" disabled={createDisabled} onClick={onTransfer}>Transferir entre contas</Button>}
+      {accounts.length > 0 && <Button type="button" variant="outline" disabled={createDisabled} onClick={onTransfer}>Transferir entre contas</Button>}
     </div>
+    {investment && <EmergencyReserve investment={investment} accounts={accounts} refreshReport={refreshReport} categories={references.categories} csrf={createDisabled ? "" : csrf} />}
+    {accounts.length > 0 && <Field className="sm:w-72">
+      <FieldLabel htmlFor="purpose">Filtrar distribuição por finalidade</FieldLabel>
+      <NativeSelect id="purpose" value={purpose} onChange={event => setPurpose(event.target.value === "reserve" ? "reserve" : "strategic")}>
+        <option value="strategic">Investimento estratégico</option>
+        <option value="reserve">Reserva de emergência</option>
+      </NativeSelect>
+    </Field>}
+    <InvestmentAllocationCard key={accountId + purpose} purpose={purpose} incomplete={portfolio?.incomplete} allocation={portfolio?.[purpose].byCategory} referenceOn={selected?.referenceOn} />
+    {historyAccount?.lastOperationOn && <p className="text-sm text-muted-foreground">
+      {historyAccount.name} · Última avaliação em {formatDate(historyAccount.referenceOn)} · Última operação em {formatDate(historyAccount.lastOperationOn)}
+    </p>}
+    {historyAccount && <InvestmentLots key={"lots-" + historyAccount.accountId} accountId={historyAccount.accountId} references={references}
+      csrf={createDisabled ? "" : csrf} reloadToken={reloadToken} refreshReport={refreshReport} />}
     {historyAccount
-      ? <InvestmentPositions key={historyAccount.accountId} account={historyAccount} csrf={csrf} reloadToken={reloadToken} />
-      : investment && <p className="text-sm text-muted-foreground">Selecione uma corretora para registrar ou consultar posições da carteira.</p>}
-    {scope && <InvestmentCashSummary scope={scope} bankCashMinor={selected ? undefined : investment?.bankCashMinor} to={to} />}
-    <InvestmentAllocationCard key={selected?.accountId ?? "all"} opening={scope?.openingByCategory} openingDate={selected?.openingDate} />
+      ? <InvestmentPositions key={historyAccount.accountId} account={historyAccount} refreshReport={refreshReport} csrf={csrf} reloadToken={reloadToken} />
+      : accounts.length > 0 && <p className="text-sm text-muted-foreground">Selecione uma corretora para registrar ou consultar posições da carteira.</p>}
+    {accounts.length > 0 && scope && <InvestmentCashSummary scope={scope} bankCashMinor={selected ? undefined : investment?.bankCashMinor} to={to} />}
   </div>;
 }

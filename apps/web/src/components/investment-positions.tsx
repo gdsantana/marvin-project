@@ -20,10 +20,11 @@ const categories = investmentCategorySchema.options;
 const formatShare = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 const money = (value?: string | null) => value == null ? "Não informado" : formatCurrencyMinor(value, "BRL");
 
-export function InvestmentPositions({ account, csrf, reloadToken }: {
+export function InvestmentPositions({ account, csrf, reloadToken, refreshReport }: {
   account: { accountId: string; name: string; openingDate: string };
   csrf: string;
   reloadToken: number;
+  refreshReport: () => void;
 }) {
   const [history, setHistory] = useState<InvestmentPosition[]>([]);
   const [referenceOn, setReferenceOn] = useState("");
@@ -64,7 +65,7 @@ export function InvestmentPositions({ account, csrf, reloadToken }: {
         <CardTitle><h2>Histórico da carteira</h2></CardTitle>
         <CardDescription className="[overflow-wrap:anywhere]">{account.name}</CardDescription>
       </div>
-      <Button ref={trigger} type="button" disabled={!csrf} onClick={() => setDraft({})}>Registrar posição</Button>
+      <Button ref={trigger} type="button" disabled={!csrf || loading || Boolean(loadError)} onClick={() => setDraft({})}>Registrar posição</Button>
     </CardHeader>
     <CardContent className="grid min-w-0 gap-4">
       {status && <p role="status" className="text-sm">{status}</p>}
@@ -81,13 +82,14 @@ export function InvestmentPositions({ account, csrf, reloadToken }: {
               </option>)}
             </NativeSelect>
           </Field>
-          {position.id && <Button type="button" variant="outline" disabled={!csrf || loading || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>Corrigir posição</Button>}
+          {position.locked ? <p className="text-sm text-muted-foreground">Somente leitura desde a abertura dos lotes.</p> :
+            <Button type="button" variant="outline" disabled={!csrf || loading || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>{position.id ? "Corrigir posição" : "Classificar abertura"}</Button>}
         </div>
         <dl className="grid gap-3 sm:grid-cols-2">
           <div><dt className="text-sm text-muted-foreground">{position.source === "opening" ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
           <div><dt className="text-sm text-muted-foreground">Patrimônio na data</dt><dd className="font-mono [overflow-wrap:anywhere]">{position.totalMinor === null ? "Posição incompleta" : money(position.totalMinor)}</dd></div>
         </dl>
-        {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação inclui movimentações da categoria.</p>}
+        {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação considera apenas a carteira estratégica e inclui movimentações.</p>}
         <ul className="divide-y divide-border border-t">
           {categories.map(category => {
             const share = position.sharesInTenthsOfPercent[category];
@@ -95,8 +97,9 @@ export function InvestmentPositions({ account, csrf, reloadToken }: {
             return <li key={category} className="grid gap-1 py-3 text-sm sm:grid-cols-[1fr_1fr_1.3fr] sm:gap-3">
               <span className="font-medium">{investmentCategoryLabels[category]}</span>
               <span className="font-mono tabular-nums [overflow-wrap:anywhere]">
-                {money(position.byCategory[category])}
-                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)}</span>}
+                Estratégico {money(position.byCategory[category])}
+                {position.purpose?.reserveByCategory[category] && <span className="block">Reserva {money(position.purpose.reserveByCategory[category])}</span>}
+                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)} da carteira estratégica</span>}
               </span>
               {previous && <span className="text-muted-foreground [overflow-wrap:anywhere]">
                 Anterior {money(previous.byCategory[category])}
@@ -107,26 +110,30 @@ export function InvestmentPositions({ account, csrf, reloadToken }: {
         </ul>
       </>}
     </CardContent>
-    {draft && <PositionDialog account={account} csrf={csrf} correction={draft.correction} returnFocus={trigger}
+    {draft && <PositionDialog account={account} csrf={csrf} history={history} correction={draft.correction} returnFocus={trigger}
       close={() => setDraft(null)} onSaved={date => {
         setDraft(null);
         setLoading(true);
         setHistory([]);
         setReferenceOn(date);
+        refreshReport();
         setStatus(`Posição de ${formatDate(date)} salva.`);
         setRefresh(value => value + 1);
       }} />}
   </Card>;
 }
 
-function PositionDialog({ account, csrf, correction, returnFocus, close, onSaved }: {
+function PositionDialog({ account, csrf, history, correction, returnFocus, close, onSaved }: {
   account: { accountId: string; name: string; openingDate: string };
   csrf: string;
+  history: InvestmentPosition[];
   correction?: InvestmentPosition;
   returnFocus: React.RefObject<HTMLButtonElement | null>;
   close: () => void;
   onSaved: (date: string) => void;
 }) {
+  const purpose = correction?.purpose;
+  const [principal, setPrincipal] = useState(purpose?.strategicNetPrincipalMinor !== undefined || purpose?.reserveNetPrincipalMinor !== undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef<{ body: string; key: string } | null>(null);
@@ -139,7 +146,21 @@ function PositionDialog({ account, csrf, correction, returnFocus, close, onSaved
       const input = String(form.get(category) ?? "").trim();
       return input ? [[category, parseMajorToMinor(input)]] : [];
     }));
+    const read = (name: string) => String(form.get(name) ?? "").trim();
+    const gain = (name: string) => read(name) ? parseMajorToMinor(read(name)) : undefined;
+    const reserveByCategory = Object.fromEntries(categories.flatMap(category => {
+      const value = read("reserve-" + category);
+      const minor = value ? parseMajorToMinor(value) : "0";
+      return minor === "0" ? [] : [[category, minor]];
+    }));
+    const liquidity = Object.fromEntries(categories.flatMap(category => {
+      const terms = read("terms-" + category);
+      return terms ? [[category, terms]] : [];
+    }));
     const parsed = investmentPositionInputSchema.safeParse({
+      purpose: { reserveByCategory, liquidity, ...(principal
+        ? { strategicNetPrincipalMinor: gain("strategicGain"), reserveNetPrincipalMinor: gain("reserveGain") }
+        : { strategicGainMinor: gain("strategicGain"), reserveGainMinor: gain("reserveGain") }) },
       accountId: account.accountId,
       referenceOn: correction?.referenceOn ?? form.get("referenceOn"),
       cashMinor: parseMajorToMinor(String(form.get("cash") ?? "")),
@@ -150,6 +171,9 @@ function PositionDialog({ account, csrf, correction, returnFocus, close, onSaved
       setError("Confira a data e os valores. Use até duas casas decimais, sem separador de milhar. Valores aplicados devem ser zero ou positivos.");
       return;
     }
+    const earlier = correction ?? history.find(row => row.referenceOn < parsed.data.referenceOn);
+    if (Object.keys(earlier?.purpose?.reserveByCategory ?? {}).length && !Object.keys(reserveByCategory).length
+      && !window.confirm("Esta posição ficará sem reserva de emergência. Confirmar?")) return;
     const body = JSON.stringify(parsed.data);
     if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
     setBusy(true);
@@ -181,10 +205,36 @@ function PositionDialog({ account, csrf, correction, returnFocus, close, onSaved
           <Field className="min-w-0"><FieldLabel htmlFor="position-cash">Caixa no extrato (R$)</FieldLabel>
             <Input id="position-cash" name="cash" inputMode="decimal" required defaultValue={majorInputFromMinor(correction?.cashMinor ?? null)} />
           </Field>
+          <h3 className="col-span-2 font-medium">Carteira estratégica</h3>
+          <p className="col-span-2 text-muted-foreground">Exclua a reserva destes valores. Use zero nas classes sem saldo para calcular o patrimônio.</p>
           {categories.map(category => <Field key={category} className="min-w-0">
             <FieldLabel htmlFor={`position-${category}`}>{investmentCategoryLabels[category]} (R$)</FieldLabel>
             <Input id={`position-${category}`} name={category} inputMode="decimal" defaultValue={majorInputFromMinor(correction?.byCategory[category] ?? null)} />
           </Field>)}
+          <h3 className="col-span-2 border-t pt-3 font-medium">Reserva de emergência</h3>
+          <p className="col-span-2 text-muted-foreground">Informe a reserva à parte. Para reclassificar, retire o valor da carteira acima e registre-o aqui na mesma classe.</p>
+          {categories.map(category => <fieldset key={category} className="col-span-2 grid min-w-0 grid-cols-2 gap-2">
+            <legend className="sr-only">Reserva de emergência em {investmentCategoryLabels[category]}</legend>
+            <Field className="min-w-0">
+              <FieldLabel htmlFor={"reserve-" + category}>{investmentCategoryLabels[category]} (R$)</FieldLabel>
+              <Input id={"reserve-" + category} name={"reserve-" + category} inputMode="decimal" placeholder="0,00" defaultValue={majorInputFromMinor(purpose?.reserveByCategory[category] ?? null)} />
+            </Field>
+            <Field className="min-w-0">
+              <FieldLabel htmlFor={"terms-" + category}>Liquidez</FieldLabel>
+              <Input id={"terms-" + category} name={"terms-" + category} placeholder="Ex. diária, D+1" maxLength={80} defaultValue={purpose?.liquidity?.[category]} />
+            </Field>
+          </fieldset>)}
+          <label className="col-span-2">Rentabilidade acumulada
+            <NativeSelect className="w-full" value={principal ? "principal" : "gain"} onChange={event => setPrincipal(event.target.value === "principal")}>
+              <option value="gain">Informar rendimento do extrato</option>
+              <option value="principal">Calcular pelo principal líquido</option>
+            </NativeSelect>
+          </label>
+          <p className="col-span-2 text-muted-foreground">{principal
+            ? "Informe o principal líquido por finalidade em reais (aplicações menos retiradas, ajustado por reclassificações). Preencha todas as classes."
+            : "Informe o rendimento em reais já incluído no saldo de cada finalidade."}</p>
+          <label key={"strategic" + principal}>Estratégico<Input name="strategicGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.strategicNetPrincipalMinor : purpose?.strategicGainMinor) ?? null)} /></label>
+          <label key={"reserve" + principal}>Reserva<Input name="reserveGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.reserveNetPrincipalMinor : purpose?.reserveGainMinor) ?? null)} /></label>
         </fieldset>
         {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
         <DialogFooter>

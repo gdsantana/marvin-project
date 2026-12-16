@@ -16,7 +16,10 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const headers = new Headers(init?.headers);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     requests.push({ url: url.href, headers, body });
-    if (url.pathname === "/api/v1/investments/positions") return Response.json({
+    if (url.pathname === "/api/v1/investments/lots/preview") return Response.json({ ok: true, data: {
+      cashMinor: "0", contributionMinor: "0", releasedMinor: "0", grossResultMinor: "0", realizedMinor: "0", allocations: [],
+    } });
+    if (url.pathname === "/api/v1/investments/lots" || url.pathname === "/api/v1/investments/positions" || url.pathname === "/api/v1/investments/reserve") return Response.json({
       ok: true, data: init?.method === "POST" ? { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } : [],
     });
     if (url.pathname === "/api/v1/accounts" && init?.method === "POST") return Response.json({ ok: true, data: { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } }, { status: 201 });
@@ -105,6 +108,21 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const history = await client.callTool({ name: "get_investment_positions", arguments: { accountId } });
     assert.ok(!history.isError);
     assert.equal(requests.at(-1)?.url, `http://web.test/api/v1/investments/positions?accountId=${accountId}`);
+    const command = { accountId, version: 1, on: "2025-01-01", reference: "Extrato", action: {
+      kind: "valuation", lotId: accountId, basis: "market", rate: "7.15", unitPrice: "1020", useForWealth: false, net: false, executable: false,
+    } };
+    const previewLot = await client.callTool({ name: "preview_investment_operation", arguments: command });
+    assert.ok(!previewLot.isError);
+    assert.deepEqual(requests.at(-1)?.body, command);
+    const lot = await client.callTool({ name: "record_investment_operation", arguments: { ...command, idempotencyKey: "lot-key" } });
+    assert.ok(!lot.isError);
+    assert.deepEqual(requests.at(-1)?.body, command);
+    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "lot-key");
+    const settings = { goalMinor: "4000000", version: null, essentialCategoryIds: [] };
+    const configured = await client.callTool({ name: "configure_emergency_reserve", arguments: { ...settings, idempotencyKey: "goal" } });
+    assert.ok(!configured.isError);
+    assert.deepEqual(requests.at(-1)?.body, settings);
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/investments/reserve");
     const recorded = await client.callTool({ name: "record_investment_position", arguments: { ...position, idempotencyKey: "portfolio-test" } });
     assert.ok(!recorded.isError);
     assert.deepEqual(requests.at(-1)?.body, position);

@@ -12,7 +12,8 @@ import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/compon
 import { AnimatedPercentage } from "./animated-percentage";
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { ExpenseDonutChart, MonthlyFinanceChart } from "./finance-charts";
-import { InvestmentAllocationCard, InvestmentCashSummary } from "./investment-overview";
+import { EmergencyReserve } from "./emergency-reserve";
+import { investmentAccounts, InvestmentAllocationCard, InvestmentCashSummary } from "./investment-overview";
 import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { visibleTransactions } from "./transaction-list";
 import { chartCoordinate, magnitude } from "./finance-chart-data";
@@ -67,14 +68,15 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
   return <div ref={listRoot} className="flex flex-col gap-3 pb-6 sm:gap-4">
     <DashboardSummary balances={balances} incomes={incomes} expenses={expenses} results={results}
       loading={loading} reportError={reportError} periodStatus={periodStatus}
-      balanceLabel={report?.investments ? "Saldo líquido" : "Patrimônio"}
+      balanceLabel={report?.investments?.accounts.length ? "Saldo líquido" : "Patrimônio"}
       balanceCaption={<>{balanceDate > today ? "Registrado até" : "Em"} <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></>}
       description={future ? "Ciclo futuro. Valores já registrados." : undefined} />
     <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
       analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
 
-    {report?.investments && <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />}
-    {report && <InvestmentAllocationCard linked opening={report.investments?.consolidated.openingByCategory} />}
+    {report?.investments && report.investments.accounts.length > 0 && <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />}
+    {report?.investments && <EmergencyReserve investment={report.investments} accounts={investmentAccounts(report.investments, references)} />}
+    {report && <InvestmentAllocationCard linked incomplete={report.investments?.portfolio.incomplete} allocation={report.investments?.portfolio.strategic.byCategory} />}
 
     <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
       <Card className="gap-1">
@@ -342,7 +344,7 @@ function SummaryValues({ values, unavailable, className, loading }: { loading: b
 function TransactionRow({ transaction, isNew }: { transaction: TransactionOption; isNew: boolean }) {
   const isIncome = transaction.kind === "income";
   const amounts = transaction.entries?.map(entry => formatCurrencyMinor(entry.amountMinor, entry.currency)).join(" · ") ?? "";
-  const kind = transaction.kind === "income" ? "Receita" : transaction.kind === "expense" ? "Despesa" : transaction.kind === "transfer" ? "Transferência" : transaction.kind === "refund" ? "Estorno" : transaction.kind;
+  const kind = transaction.kind === "investment" ? "Investimento" : transaction.kind === "income" ? "Receita" : transaction.kind === "expense" ? "Despesa" : transaction.kind === "transfer" ? "Transferência" : transaction.kind === "refund" ? "Estorno" : transaction.kind;
   return <li data-transaction-id={transaction.id} className={`flex min-w-0 items-center justify-between gap-3 py-2 ${isNew ? "new-transaction" : ""}`}>
     <div className="flex min-w-0 items-center gap-3"><span className={`flex size-9 shrink-0 items-center justify-center rounded-full bg-muted ${isIncome ? "text-primary" : "text-muted-foreground"}`}><WalletIcon aria-hidden="true" className="size-4" /></span><div className="min-w-0"><p className="truncate text-sm font-medium">{transaction.description}</p><p className="mt-1 truncate text-[11px] text-muted-foreground">{formatDate(transaction.occurredOn)} · {kind}</p></div></div>
     {amounts && <span className={`max-w-[44%] break-words text-right font-mono text-xs tabular-nums ${isIncome ? "text-primary" : transaction.kind === "expense" ? "text-destructive" : "text-foreground"}`}>{amounts}</span>}

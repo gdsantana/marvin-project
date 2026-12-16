@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
-  investmentPositionHistoryResponseSchema, investmentPositionInputSchema, investmentPositionQuerySchema,
+  assetCatalogSchema, assetInputSchema, lotBookSchema, lotCommandSchema, lotEffectSchema,
+  investmentPositionHistoryResponseSchema, investmentPositionInputSchema, reserveSettingsSchema, investmentPositionQuerySchema,
   correctOpeningBalanceSchema, accountsResponseSchema, categoriesResponseSchema, creditCardSettingsSchema, createAccountSchema, createCashbackSchema, domainErrorCodeSchema,
   createCategorySchema, createCreditPurchaseSchema, createExpenseForecastSchema, createExpenseSchema, createIncomeSchema,
   createInstitutionSchema, createRefundSchema, createTransferSchema, createdIdResponseSchemaEnvelope,
@@ -40,6 +41,12 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
     const route = path.join("/");
     const { service } = financeApplication();
     const url = new URL(request.url);
+    if (route === "investments/assets") return json(await service.investmentAssets(), 200, responseSchema(assetCatalogSchema));
+    if (route === "investments/lots") {
+      const query = investmentPositionQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!query.success) return validationError(query.error);
+      return json(await service.investmentLots(query.data.accountId), 200, responseSchema(lotBookSchema));
+    }
     if (route === "investments/positions") {
       const parsed = investmentPositionQuerySchema.safeParse(Object.fromEntries(url.searchParams));
       if (!parsed.success) return validationError(parsed.error);
@@ -131,6 +138,11 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       return json(preview, 200, previewTransactionResponseEnvelopeSchema);
     }
 
+    if (route === "investments/lots/preview") {
+      const parsed = lotCommandSchema.safeParse(raw);
+      if (!parsed.success) return validationError(parsed.error);
+      return json(await service.previewLot(parsed.data), 200, responseSchema(lotEffectSchema));
+    }
     const key = request.headers.get("idempotency-key")?.trim();
     if (!key || key.length > 200) return apiError("IDEMPOTENCY_KEY_REQUIRED", "Envie uma chave Idempotency-Key (até 200 caracteres).", 400);
     const guardedMutation = async <T>(input: PreviewTransactionInput, execute: (service: FinanceService) => Promise<T>) => {
@@ -139,6 +151,22 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       return result;
     };
 
+    if (route === "investments/assets") {
+      const parsed = assetInputSchema.safeParse(raw);
+      if (!parsed.success) return validationError(parsed.error);
+      return json({ id: await service.createInvestmentAsset(parsed.data, key, access.client === "mcp" ? "hermes" : "manual") }, 201, createdIdResponseSchemaEnvelope);
+    }
+    if (route === "investments/lots") {
+      const parsed = lotCommandSchema.safeParse(raw);
+      if (!parsed.success) return validationError(parsed.error);
+      return json({ id: await service.recordLot(parsed.data, key, access.client === "mcp" ? "hermes" : "manual") }, 201, createdIdResponseSchemaEnvelope);
+    }
+    if (route === "investments/reserve") {
+      const parsed = reserveSettingsSchema.safeParse(raw);
+      if (!parsed.success) return validationError(parsed.error);
+      const source = access.client === "mcp" ? "hermes" : "manual";
+      return json({ id: await service.configureReserve(parsed.data, key, source) }, 201, createdIdResponseSchemaEnvelope);
+    }
     if (route === "investments/positions") {
       const parsed = investmentPositionInputSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);

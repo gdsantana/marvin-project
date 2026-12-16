@@ -2,7 +2,8 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
-  investmentPositionHistorySchema, investmentPositionInputSchema, investmentPositionQuerySchema,
+  assetCatalogSchema, assetInputSchema, lotBookSchema, lotCommandSchema, lotEffectSchema,
+  investmentPositionHistorySchema, investmentPositionInputSchema, reserveSettingsSchema, investmentPositionQuerySchema,
   correctOpeningBalanceSchema, accountWithBalanceSchema, categorySchema, cardStatementSchema, createCashbackSchema, createCreditPurchaseSchema,
   allocateOpeningDebtSchema, createStatementAdjustmentSchema, creditCardSettingsSchema,
   createExpenseSchema, createIncomeSchema, createRefundSchema, createTransferSchema, idSchema,
@@ -56,6 +57,18 @@ export function createFinanceMcpServer(api: WebApiClient) {
   server.registerTool("get_accounts", {
     description: "Lista contas e saldos assinados. Em contas de investimento, balanceMinor representa caixa e openingInvestments traz os valores aplicados por classe na data de abertura. Em cartões, saldo negativo é dívida. hasUnallocatedOpeningDebt indica saldo inicial negativo sem vínculo a fatura; confirme quanto segue pendente antes de usar allocate_opening_debt.", inputSchema: {},
   }, () => apiToolResult(() => api.request("v1/accounts", accountOutputSchema)));
+  server.registerTool("get_investment_assets", {
+    description: "Consulta o catálogo por emissor, classe, série e código. Não presuma identidade apenas pelo nome.", inputSchema: {},
+  }, () => apiToolResult(() => api.request("v1/investments/assets", assetCatalogSchema)));
+  server.registerTool("get_investment_lots", {
+    description: "Consulta lotes, versão, saldo sem detalhamento, aportes disponíveis e histórico da corretora.", inputSchema: investmentPositionQuerySchema.shape,
+  }, ({ accountId }) => apiToolResult(() => api.request(`v1/investments/lots?accountId=${encodeURIComponent(accountId)}`, lotBookSchema)));
+  server.registerTool("preview_investment_operation", {
+    description: "Simula sem gravar. Confira conta, versão, data de liquidação, lotes, custos, impostos e efeito no caixa. Preços em reais decimais, totais em centavos.",
+    inputSchema: lotCommandSchema.shape,
+  }, input => apiToolResult(() => api.request("v1/investments/lots/preview", lotEffectSchema, {
+    method: "POST", body: lotCommandSchema.parse(input), allowWithoutIdempotency: true,
+  })));
   server.registerTool("get_investment_positions", {
     description: "Consulta o histórico da carteira por conta de investimento, com caixa de extrato, valores por categoria e diferenças para a referência anterior. Campos ausentes são desconhecidos. A diferença de valor não é rentabilidade.",
     inputSchema: investmentPositionQuerySchema.shape,
@@ -91,7 +104,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
     return api.request(`v1/transactions?from=${from}&to=${to}`, transactionOutputSchema);
   }));
   server.registerTool("get_monthly_summary", {
-    description: "Consulta resumo financeiro no período informado, incluindo caixa, aportes, devoluções e posições de abertura consolidados e por conta de investimento.", inputSchema: periodSchema.shape,
+    description: "Consulta resumo financeiro no período informado, incluindo caixa, aportes, devoluções e patrimônio, reserva de emergência, cobertura, meta e carteira estratégica, consolidados e por conta de investimento.", inputSchema: periodSchema.shape,
   }, input => apiToolResult(() => {
     const { from, to } = validatedPeriod(input);
     return api.request(`v1/reports/summary?from=${from}&to=${to}`, apiMonthlySummarySchema);
@@ -148,7 +161,10 @@ export function createFinanceMcpServer(api: WebApiClient) {
   }
 
   const setupWrites = [
-    ["record_investment_position", "Registra posição manual da carteira na conta e data confirmadas pelo usuário. Informe caixa do extrato e valores em centavos por categoria, sem duplicar o caixa. Omita valores desconhecidos e use 0 só quando confirmado. Para corrigir, consulte o histórico, confirme a substituição e envie replacesId com o ID atual. Reutilize a chave de idempotência ao repetir a requisição.", "investments/positions", investmentPositionInputSchema],
+    ["create_investment_asset", "Cadastre somente após consultar o catálogo e confirmar emissor, classe, tipo e emissão. A taxa da compra pertence ao lote.", "investments/assets", assetInputSchema],
+    ["record_investment_operation", "Simule e confirme antes de gravar. Na versão zero, copie basePositionId de get_investment_lots quando presente. O corte congela o extrato. Em opening só envie reconcileDebitMinor igual a reconciliation.debitMinor se o usuário confirmar que o excesso de caixa já estava aplicado. Amortização integral exige exit. opening detalha saldo anterior, buy usa caixa, transferId existente ou novo aporte de bankId. Taxas percentuais em decimal, preço unitário em reais, totais em centavos. Confirme useForWealth no reajuste. Nunca deduza preço, taxa, venda ou liquidez. Use lotes explícitos e repita a mesma chave em tentativas.", "investments/lots", lotCommandSchema],
+    ["configure_emergency_reserve", "Substitui a meta em centavos (null remove) e as categorias essenciais confirmadas. Consulte investments.reserve.settings em get_monthly_summary e envie a versão atual, inclusive null na primeira configuração.", "investments/reserve", reserveSettingsSchema],
+    ["record_investment_position", "Registra posição manual da carteira na conta e data confirmadas pelo usuário. Informe caixa do extrato e valores em centavos por categoria, sem duplicar o caixa. Em byCategory informe apenas a carteira estratégica. Em purpose.reserveByCategory informe separadamente a reserva por classe, e em liquidity o prazo confirmado por classe. Use reserveGainMinor e strategicGainMinor para ganhos acumulados ou reserveNetPrincipalMinor e strategicNetPrincipalMinor para principal líquido em posição completa. Confirme antes de zerar a reserva. Omita valores desconhecidos. Para corrigir, consulte o histórico, confirme a substituição e envie replacesId com o ID atual. Reutilize a chave de idempotência ao repetir a requisição.", "investments/positions", investmentPositionInputSchema],
     ["correct_opening_balance", "Corrige o saldo inicial da conta existente. Informe o saldo anterior exato, o novo saldo assinado e o motivo confirmado pelo usuário. Dívida de cartão é negativa. Altera saldos históricos desde a abertura, sem criar despesa nem itens de fatura.", "accounts/opening-balance", correctOpeningBalanceSchema],
     ["create_institution", "Cria uma instituição financeira.", "institutions", createInstitutionSchema],
     ["create_account", "Cria uma conta financeira. Para type investment, informe a instituição, a data de abertura e apenas o caixa em openingBalanceMinor. openingInvestments aceita valores positivos em centavos por classe de abertura confirmada. Para cartões, informe no saldo inicial negativo somente a dívida da fatura do ciclo de abertura, sem parcelas futuras.", "accounts", createAccountSchema],

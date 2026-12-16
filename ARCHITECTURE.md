@@ -158,6 +158,10 @@ A modelagem detalhada e os casos de aceite permanecem em [docs/data-model.md](do
 
 ## 10. Investimentos
 
+A migration 0013 registra a finalidade nas posições e versiona a configuração da reserva. O domínio separa a alocação estratégica, consolida o patrimônio e usa a projeção econômica das despesas essenciais para calcular a cobertura. Dashboard local e Hermes consomem o mesmo resumo HTTP. Ver modelo §23 e ADR 0001.
+
+A partir da 0014, Web e MCP usam a mesma API para catálogo, consulta, simulação e registro de operações por lote. O domínio reconstrói a posição até a data do relatório a partir da base agregada e dos eventos em ordem de versão. Simulação e gravação aplicam as mesmas regras. A gravação revalida a versão e persiste evento, aporte e lançamentos associados na mesma transação. A avaliação local independe da Pluggy. Ver modelo §24.
+
 A Web e o MCP usam os contratos de contas, transferências e resumo mensal da API. O domínio deriva o caixa e classifica aportes e devoluções pela direção das entradas. A migration 0009 adiciona a conta de investimento e os valores de abertura por classe. Home, Investimentos e Relatórios usam os dados persistidos. A migration 0011 adiciona posições manuais por conta e data. A Web e o MCP compartilham o histórico e a gravação idempotente pela API. O domínio compara referências consecutivas e mantém o caixa declarado no extrato independente do caixa calculado pelos lançamentos. Os fluxos por ativo e as políticas de custo e avaliação estão descritos como evolução no [modelo de dados, §17](docs/data-model.md#17-investimentos) e no [ADR 0001](docs/adr/0001-investment-accounting.md).
 
 ## Ajuste manual de fatura
