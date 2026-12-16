@@ -28,8 +28,8 @@ const incomeKinds = new Set(["income", "cashback", "refund"]);
 const expenseKinds = new Set(["expense"]);
 
 function kindLabel({ kind, investmentFlow }: TransactionOption) {
-  if (investmentFlow === "contribution") return "Aporte";
-  if (investmentFlow === "cash_return") return "Devolução de caixa";
+  if (investmentFlow === "contribution") return "Transferência para corretora";
+  if (investmentFlow === "cash_return") return "Transferência para o banco";
   const labels: Record<string, string> = {
     investment: "Investimento", income: "Receita", expense: "Despesa", transfer: "Transferência", purchase: "Compra parcelada",
     cashback: "Cashback", refund: "Reembolso", payment: "Pagamento de fatura", reversal: "Estorno",

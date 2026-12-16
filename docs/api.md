@@ -111,7 +111,8 @@ Retorna as configurações atuais do cartão: `accountId`, `creditLimitMinor`, d
 Resumo de saldos por moeda (até `to`) e receitas/despesas do intervalo. Campos: `from`, `to`, `balancesByCurrency`, `incomeMinorByCurrency`, `expenseMinorByCurrency`. O domínio exclui transferências próprias dos totais econômicos. Na presença de contas de investimento, o resumo inclui `investments` com:
 
 - `bankCashMinor`, o saldo de contas correntes e poupanças até `to`.
-- `consolidated` e `accounts`, com `cashMinor` até `to`, `contributionMinor`, `contributionCount`, `cashReturnMinor` e `cashReturnCount` no intervalo inclusivo.
+- `consolidated` e `accounts`, com `cashMinor` até `to`, `contributionMinor`, `contributionCount`, `cashReturnMinor` e `cashReturnCount` no intervalo inclusivo. Os campos `contribution*` medem transferências do banco para a corretora e `cashReturn*` medem o caminho inverso.
+- `activity` em cada escopo reúne operações de ativos liquidadas no intervalo. É `null` sem compras, saídas ou pagamentos registrados. Em centavos como texto, `purchasesMinor` soma custos de compra, `exitsMinor` soma valores líquidos de vendas, resgates e vencimentos, `incomeMinor` soma pagamentos líquidos descontado o principal amortizado e `realizedMinor` inclui esse rendimento e o resultado líquido das saídas após baixa do custo. Não some rendimento ao resultado.
 - `openingByCategory` em cada escopo, com valores por classe nas datas de abertura. Cada conta traz também `accountId`, `name` e `openingDate`.
 
 O histórico de transações expõe `investmentFlow` como `contribution` ou `cash_return` para transferências entre corretora e conta corrente ou poupança. Transferências entre corretoras entram no caixa e ficam fora das duas contagens.

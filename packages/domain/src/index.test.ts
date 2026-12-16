@@ -518,7 +518,7 @@ test("gastos por conta usam o vínculo atual do cartão e o consolidado conta ca
   assert.deepEqual(await report(), consolidated);
 });
 
-test("caixa, abertura, aportes e devoluções de corretoras reconciliam sem afetar o fluxo econômico", async () => {
+test("caixa, abertura e transferências de corretoras reconciliam sem afetar o fluxo econômico", async () => {
   const service = new FinanceService(new MemoryRepository());
   const institutionId = await service.createInstitution({ name: "Instituição" }, "investment-institution");
   const base = { institutionId, currency: "BRL", openingDate: "2026-10-01" };
@@ -535,8 +535,8 @@ test("caixa, abertura, aportes e devoluções de corretoras reconciliam sem afet
   const transfer = await service.createTransfer(contribution, "investment-contribution");
   assert.equal((await service.createTransfer(contribution, "investment-contribution")).replayed, true);
   await assert.rejects(service.createTransfer({ ...contribution, amountMinor: "3001" }, "investment-contribution"), { code: "IDEMPOTENCY_CONFLICT" });
-  await service.createTransfer({ ...metadata, fromAccountId: brokerA, toAccountId: brokerB, amountMinor: "1000" }, "investment-internal");
-  await service.createTransfer({ ...metadata, fromAccountId: brokerB, toAccountId: bank, amountMinor: "600" }, "investment-return");
+  const internal = await service.createTransfer({ ...metadata, fromAccountId: brokerA, toAccountId: brokerB, amountMinor: "1000" }, "investment-internal");
+  const returned = await service.createTransfer({ ...metadata, fromAccountId: brokerB, toAccountId: bank, amountMinor: "600" }, "investment-return");
   const from = "2026-10-01", to = "2026-10-31";
   const report = await service.monthlySummary(from, to);
   assert.deepEqual(report.balancesByCurrency, { BRL: "10500" });
@@ -544,7 +544,7 @@ test("caixa, abertura, aportes e devoluções de corretoras reconciliam sem afet
   assert.deepEqual(report.expenseMinorByCurrency, {});
   assert.equal(report.investments?.bankCashMinor, "7600");
   assert.deepEqual(report.investments?.consolidated, {
-    cashMinor: "2900", contributionCount: 1, contributionMinor: "3000", cashReturnCount: 1, cashReturnMinor: "600",
+    activity: null, cashMinor: "2900", contributionCount: 1, contributionMinor: "3000", cashReturnCount: 1, cashReturnMinor: "600",
     openingByCategory: { fixed_income: "300000", stocks: "10000" },
   });
   assert.deepEqual(report.investments?.accounts.find(account => account.accountId === brokerB), {
@@ -554,11 +554,14 @@ test("caixa, abertura, aportes e devoluções de corretoras reconciliam sem afet
       reserve: { amountMinor: "0", gainMinor: "0", byCategory: {} },
     },
     accountId: brokerB, name: "Corretora B", openingDate: "2026-10-02", cashMinor: "400", contributionCount: 0,
-    contributionMinor: "0", cashReturnCount: 1, cashReturnMinor: "600", openingByCategory: { fixed_income: "200000", stocks: "10000" },
+    activity: null, contributionMinor: "0", cashReturnCount: 1, cashReturnMinor: "600", openingByCategory: { fixed_income: "200000", stocks: "10000" },
   });
   assert.equal((await service.monthlySummary(from, "2026-10-24")).investments?.consolidated.cashMinor, "500");
   assert.equal((await service.monthlySummary("2026-10-26", to)).investments?.consolidated.contributionCount, 0);
-  assert.deepEqual((await service.transactionHistory(from, to)).map(item => item.investmentFlow), ["cash_return", undefined, "contribution"]);
+  const flows = new Map((await service.transactionHistory(from, to)).map(item => [item.id, item.investmentFlow]));
+  assert.deepEqual(flows, new Map([
+    [transfer.value.id, "contribution"], [internal.value.id, undefined], [returned.value.id, "cash_return"],
+  ]));
 
   await service.reverseTransaction({
     transactionId: transfer.value.id, occurredOn: "2026-10-26", reason: "Valor incorreto",
@@ -710,6 +713,36 @@ test("reserva sem corretora permite consultar a versão e atualizar a meta", asy
   assert.equal((await summary()).reserve.settings.goalMinor, "70000");
 });
 
+test("transferir 5000, comprar 4895 em FII e devolver 105 não gera rendimento", async () => {
+  const service = new FinanceService(new MemoryRepository());
+  const institutionId = await service.createInstitution({ name: "Corretora" }, "broker");
+  const on = "2025-01-10";
+  const base = { institutionId, currency: "BRL", openingDate: "2025-01-01" };
+  const bankId = await service.createAccount({ ...base, name: "Banco", type: "checking", openingBalanceMinor: 500000n }, "bank");
+  const accountId = await service.createAccount({ ...base, name: "Carteira", type: "investment", openingBalanceMinor: 0n }, "account");
+  const transfer = await service.createTransfer({ ...metadata, occurredOn: on, fromAccountId: bankId, toAccountId: accountId, amountMinor: "500000" }, "transfer");
+  const summary = async () => monthlySummarySchema.parse(await service.monthlySummary(on, on));
+  assert.equal((await summary()).investments?.consolidated.activity, null);
+  const assetId = await service.createInvestmentAsset({ name: "Fundo", type: "FII", category: "real_estate_funds" }, "asset", "manual");
+  const buy = { accountId, on, reference: "Nota", version: 0, action: { kind: "buy" as const, assetId, transferId: transfer.value.id,
+    purpose: "strategic" as const, contractedOn: on, quantity: "50", amountMinor: "489500", feeMinor: "0", liquidity: "D+2", immediate: false } };
+  const lot = await service.recordLot(buy, "buy", "hermes");
+  assert.equal(await service.recordLot(buy, "buy", "hermes"), lot);
+  const investments = (await summary()).investments!;
+  assert.equal(investments.consolidated.cashMinor, "10500");
+  assert.equal(investments.consolidated.contributionMinor, "500000");
+  assert.deepEqual(investments.consolidated.activity, { purchasesMinor: "489500", exitsMinor: "0", incomeMinor: "0", realizedMinor: "0" });
+  assert.deepEqual(investments.accounts[0].activity, investments.consolidated.activity);
+  await service.createTransfer({ ...metadata, occurredOn: on, fromAccountId: accountId, toAccountId: bankId, amountMinor: "10500" }, "return");
+  const after = await summary();
+  assert.equal(after.investments?.consolidated.cashMinor, "0");
+  assert.equal(after.investments?.consolidated.cashReturnMinor, "10500");
+  assert.deepEqual(after.investments?.consolidated.activity, investments.consolidated.activity);
+  assert.deepEqual(after.incomeMinorByCurrency, {});
+  assert.deepEqual(after.expenseMinorByCurrency, {});
+  assert.equal((await service.monthlySummary("2025-01-11", "2025-01-31")).investments?.consolidated.activity, null);
+});
+
 test("lotes preservam contrato, cotação, caixa, custo e resultado de venda parcial", async () => {
   const service = new FinanceService(new MemoryRepository());
   const institutionId = await service.createInstitution({ name: "Custódia" }, "custody");
@@ -757,6 +790,8 @@ test("lotes preservam contrato, cotação, caixa, custo e resultado de venda par
   await service.recordLot({ ...command, version: 4, action: { kind: "reclassify", lotId, quantity: "2", purpose: "reserve" } }, "split", "manual");
   assert.equal((await report()).investments?.portfolio.reserve.amountMinor, "204000");
   assert.equal((await report()).investments?.financialWealthMinor, "2016500");
+  assert.deepEqual((await report()).investments?.consolidated.activity,
+    { purchasesMinor: "1000000", exitsMinor: "404500", incomeMinor: "0", realizedMinor: "4500" });
   const next = { ...command, version: 5, action: { ...action, terms: { ...action.terms, rate: "7.15" } } };
   await service.recordLot(next, "purchase-2", "manual");
   assert.equal((await service.investmentLots(accountId)).lots[2].terms?.rate, "7.15");
@@ -803,6 +838,8 @@ test("saldo migrado, amortização, juros, perdas e centavos finais reconciliam"
   assert.equal(book.lots[0].realizedMinor, "-910");
   assert.equal(book.lots[0].interestMinor, "100");
   assert.equal((await report()).financialWealthMinor, "29090");
+  assert.deepEqual((await report()).consolidated.activity,
+    { purchasesMinor: "0", exitsMinor: "18000", incomeMinor: "90", realizedMinor: "-910" });
 });
 
 test("corte vincula a revisão do extrato e concilia o caixa de aportes antigos uma única vez", async () => {

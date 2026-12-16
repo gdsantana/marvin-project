@@ -224,6 +224,12 @@ export const spendingReportSchema = z.object({
 });
 export type SpendingReport = z.infer<typeof spendingReportSchema>;
 const investmentScopeSchema = z.object({
+  activity: z.object({
+    purchasesMinor: derivedMinorAmountSchema,
+    exitsMinor: derivedMinorAmountSchema,
+    incomeMinor: derivedMinorAmountSchema,
+    realizedMinor: derivedMinorAmountSchema,
+  }).nullable(),
   cashMinor: derivedMinorAmountSchema,
   contributionCount: z.number().int().nonnegative(), contributionMinor: derivedMinorAmountSchema,
   cashReturnCount: z.number().int().nonnegative(), cashReturnMinor: derivedMinorAmountSchema,

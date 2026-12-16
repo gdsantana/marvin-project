@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { InvestmentAllocationCard, InvestmentOverview } from "../components/investment-overview";
+import { InvestmentAllocationCard, InvestmentCashSummary, InvestmentOverview } from "../components/investment-overview";
 
 test("investment accounts with the same name identify the broker and disambiguate repeated labels", () => {
   Object.assign(globalThis, { React });
-  const scope = { cashMinor: "0", contributionCount: 0, contributionMinor: "0", cashReturnCount: 0, cashReturnMinor: "0", openingByCategory: {} };
+  const scope = { activity: null, cashMinor: "0", contributionCount: 0, contributionMinor: "0", cashReturnCount: 0, cashReturnMinor: "0", openingByCategory: {} };
   const allocation = { byCategory: {}, amountMinor: "0", gainMinor: null };
   const portfolio = { strategic: allocation, reserve: allocation, incomplete: false, liquidity: [] };
   const reserve = { settings: { goalMinor: null, version: null, essentialCategoryIds: [] }, expensesFrom: "2025-07-01", expensesBefore: "2026-01-01",
@@ -67,4 +67,16 @@ test("distribuição estratégica usa as classes informadas no painel e na corre
   }
   const reserve = renderToStaticMarkup(createElement(InvestmentAllocationCard, { allocation, incomplete: true, purpose: "reserve" }));
   assert.match(reserve, /100%/);
+});
+
+test("resumo distingue transferência, caixa e compra registrada", () => {
+  Object.assign(globalThis, { React });
+  const scope = { cashMinor: "10500", contributionCount: 1, contributionMinor: "500000", cashReturnCount: 0, cashReturnMinor: "0", openingByCategory: {} };
+  const to = "2025-01-31";
+  const empty = renderToStaticMarkup(createElement(InvestmentCashSummary, { scope: { ...scope, activity: null }, to }));
+  assert.match(empty, /Sem operações de ativos/);
+  assert.doesNotMatch(empty, /Aportes em ativos/);
+  const activity = { purchasesMinor: "489500", exitsMinor: "0", incomeMinor: "0", realizedMinor: "0" };
+  const html = renderToStaticMarkup(createElement(InvestmentCashSummary, { scope: { ...scope, activity }, to }));
+  assert.match(html, /Caixa pelos lançamentos.*105,00.*Transferido para corretoras.*5\.000,00.*Aportes em ativos.*4\.895,00/);
 });

@@ -68,25 +68,42 @@ export function InvestmentAllocationCard({ allocation, incomplete = false, linke
   </Card>;
 }
 
+function InvestmentMetrics({ metrics }: { metrics: { label: string; amount: string; count?: number }[] }) {
+  return <dl className="grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-4">
+    {metrics.map(({ label, amount, count }) => <div key={label} className="min-w-0">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="font-mono text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(amount, "BRL")}</dd>
+      {count !== undefined && <dd className="text-xs text-muted-foreground">{count} {count === 1 ? "transferência" : "transferências"}</dd>}
+    </div>)}
+  </dl>;
+}
+
 export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: InvestmentScope; bankCashMinor?: string; to: string }) {
+  const { activity } = scope;
   const metrics = [
     ...(bankCashMinor === undefined ? [] : [{ label: "Saldo bancário", amount: bankCashMinor }]),
     { label: "Caixa pelos lançamentos", amount: scope.cashMinor },
-    { label: "Aportes no período", amount: scope.contributionMinor, count: scope.contributionCount },
-    { label: "Devoluções de caixa", amount: scope.cashReturnMinor, count: scope.cashReturnCount },
+    { label: "Transferido para corretoras", amount: scope.contributionMinor, count: scope.contributionCount },
+    { label: "Transferido para o banco", amount: scope.cashReturnMinor, count: scope.cashReturnCount },
   ];
   return <Card size="sm" className="gap-2">
     <CardHeader><CardTitle><h2>Caixa e movimentações</h2></CardTitle>
-      <CardDescription>Saldos em <time dateTime={to}>{formatDate(to)}</time>.</CardDescription>
+      <CardDescription>Saldos em <time dateTime={to}>{formatDate(to)}</time> e transferências do período.</CardDescription>
     </CardHeader>
     <CardContent>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-4">
-        {metrics.map(({ label, amount, count }) => <div key={label} className="min-w-0">
-          <dt className="text-sm text-muted-foreground">{label}</dt>
-          <dd className="font-mono text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(amount, "BRL")}</dd>
-          {count !== undefined && <dd className="text-xs text-muted-foreground">{count} {count === 1 ? "transferência" : "transferências"}</dd>}
-        </div>)}
-      </dl>
+      <InvestmentMetrics metrics={metrics} />
+      <div className="mt-4 grid gap-2 border-t pt-4">
+        <h3 className="text-sm font-medium">Investimentos no período</h3>
+        {activity ? <>
+          <InvestmentMetrics metrics={[
+            { label: "Aportes em ativos", amount: activity.purchasesMinor },
+            { label: "Vendas e resgates", amount: activity.exitsMinor },
+            { label: "Rendimentos líquidos", amount: activity.incomeMinor },
+            { label: "Resultado realizado", amount: activity.realizedMinor },
+          ]} />
+          <p className="text-xs text-muted-foreground">Os aportes incluem os custos de compra. O resultado realizado já inclui os rendimentos líquidos.</p>
+        </> : <p className="text-sm text-muted-foreground">Sem operações de ativos registradas neste período. Registre as compras para acompanhar os aportes.</p>}
+      </div>
     </CardContent>
   </Card>;
 }

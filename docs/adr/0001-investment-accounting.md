@@ -39,13 +39,14 @@ consultar cada uma delas.
 |---|---|---|
 | Caixa na corretora | Saldo inicial em dinheiro e movimentações da conta `investment` | Dinheiro disponível na corretora |
 | Valor já investido na abertura | Soma dos valores informados por categoria em cada conta de investimento | Total e distribuição de abertura, com consulta consolidada ou por conta |
-| Aportes do período | Transferências efetivas de contas bancárias para contas de investimento | Quantidade e soma dos aportes, com filtro por período e corretora |
-| Devoluções de caixa | Transferências efetivas de corretoras para contas bancárias | Saídas de investimento apresentadas separadamente |
+| Transferido para corretoras | Transferências efetivas do banco para a corretora | Quantidade e valor transferido no período |
+| Aportes em ativos | Compras liquidadas no período | Custo de aquisição incluindo taxas |
+| Transferido para o banco | Transferências efetivas de corretoras para contas bancárias | Saídas de investimento apresentadas separadamente |
 
-O registro de aporte reutiliza a transferência atômica e idempotente da API.
+A movimentação de caixa reutiliza a transferência atômica e idempotente da API.
 A origem perde e o destino recebe o mesmo valor em centavos de BRL. O tipo e
-a direção das contas identificam o aporte na interface e nos relatórios. A
-movimentação entre duas corretoras fica fora do total aportado. Correções
+a direção das contas identificam o sentido da transferência. A
+movimentação entre duas corretoras fica fora dos dois totais transferidos. Correções
 seguem o fluxo existente de reversão e substituição. O resumo mensal distingue
 saldo bancário disponível, caixa na corretora, aportes e despesas. A referência
 de abertura tem data própria e não entra no caixa, no fluxo do mês ou em
@@ -140,3 +141,7 @@ O valor informado vale até novo reajuste. A compra sem avaliação começa pelo
 O resultado realizado permanece na finalidade vigente no recebimento ou saída. A divisão de quantidades rateia rendimento fixo e projeção em reais com o resíduo na parcela original. A liquidação integral exige saída, inclusive quando o extrato a descreve como última amortização.
 
 A primeira operação congela a base agregada conciliada da conta. A abertura pode debitar a diferença integral de caixa atribuída pelo usuário a aplicações antigas, com confirmação explícita da versão do extrato e do valor. A partir do corte, usamos caixa contábil, saldo ainda sem identificação e lotes, conforme §24. Só aceitamos operações liquidadas em ordem cronológica. Não calculamos índices, tributos ou cotações automaticamente.
+
+### Aportes em ativos e movimentação de caixa
+
+Mantemos os nomes históricos `contributionMinor` e `cashReturnMinor` para compatibilidade com clientes de transferências. Na interface, o aporte em ativos corresponde ao custo das compras liquidadas, independentemente de terem usado caixa disponível ou transferência vinculada. A compra conta uma vez. Uma posição agregada não permite inferir esse custo. O resumo usa os efeitos registrados dos lotes e separa o valor líquido das vendas do resultado realizado, que já inclui os rendimentos líquidos dos pagamentos.

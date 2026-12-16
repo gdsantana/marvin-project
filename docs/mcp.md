@@ -86,7 +86,7 @@ Consultar contas novamente após conflito. Não excluir/recriar a conta.
 
 ### Investimentos
 
-Use `get_accounts` para resolver as contas antes de chamar `create_transfer`. Para aporte ou devolução de caixa, confirme origem, destino e valor quando houver dúvida. Preserve a chave de idempotência em repetições do mesmo pedido. `get_monthly_summary` retorna caixa, aportes, devoluções e valores de abertura por conta e no consolidado. O MCP delega a classificação à API.
+Use `get_accounts` para resolver as contas antes de chamar `create_transfer`. Para transferências entre banco e corretora, confirme origem, destino e valor quando houver dúvida. Preserve a chave de idempotência em repetições do mesmo pedido. Em `get_monthly_summary`, consulte `investments.consolidated` ou `investments.accounts[]`. Use `activity.purchasesMinor` para aportes em ativos. Se `activity` for nulo, informe que faltam operações registradas. Nunca deduza compras de extratos ou de `contributionMinor` (transferências para a corretora). O retorno ao banco (`cashReturnMinor`) não é rendimento. O resultado realizado já inclui rendimentos líquidos. O MCP delega a classificação à API.
 
 ## Posições de investimento
 

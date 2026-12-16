@@ -241,9 +241,9 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
               </NativeSelect></label>
               {mode === "buy" ? <label className="sm:col-span-2">Origem do dinheiro<NativeSelect name="funding" className="w-full">
                 <option value="">Caixa disponível · {money(book.cashMinor)}</option>
-                {book.transfers.map(row => <option key={row.id} value={"link:" + row.id}>Vincular aporte · {formatDate(row.on)} · {money(row.availableMinor)} · {row.id.slice(0, 8)}</option>)}
+                {book.transfers.map(row => <option key={row.id} value={"link:" + row.id}>Vincular transferência · {formatDate(row.on)} · {money(row.availableMinor)} · {row.id.slice(0, 8)}</option>)}
                 {references.accounts.filter(row => !row.isArchived && ["checking","savings"].includes(row.type)).map(row =>
-                  <option key={row.id} value={"bank:" + row.id}>Novo aporte · {row.name} · {row.id.slice(0, 8)}</option>)}
+                  <option key={row.id} value={"bank:" + row.id}>Nova transferência · {row.name} · {row.id.slice(0, 8)}</option>)}
               </NativeSelect></label> : <div className="sm:col-span-2">
                 <p>O valor atual será retirado do saldo agregado da mesma classe e finalidade.</p>
                 {book.reconciliation && BigInt(book.reconciliation.debitMinor) > 0n && <label className="flex min-h-11 items-center gap-2">
@@ -314,7 +314,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
         {preview && <div role="status" className="grid gap-1 rounded-lg bg-muted p-3">
           {!book.version && <p>A primeira operação fixa a data de corte. Novos extratos servirão apenas para conferência.</p>}
           {mode === "opening" && book.reconciliation && <p>Conciliação do caixa da conta · Débito de {money(book.reconciliation.debitMinor)} sem novo aporte.</p>}
-          <p>Aporte {money(preview.effect.contributionMinor)} · Movimento da operação {money(preview.effect.cashMinor)}</p>
+          <p>Transferência bancária {money(preview.effect.contributionMinor)} · Movimento da operação {money(preview.effect.cashMinor)}</p>
           <p>Custo liberado {money(preview.effect.releasedMinor)} · Resultado líquido {money(preview.effect.realizedMinor)}</p>
           {preview.effect.allocations.map(row => <p key={row.lotId}>Lote {row.lotId.slice(0, 8)} · Custo {money(row.costMinor)} · Líquido {money(row.netMinor)}</p>)}
         </div>}

@@ -61,7 +61,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
     description: "Consulta o catálogo por emissor, classe, série e código. Não presuma identidade apenas pelo nome.", inputSchema: {},
   }, () => apiToolResult(() => api.request("v1/investments/assets", assetCatalogSchema)));
   server.registerTool("get_investment_lots", {
-    description: "Consulta lotes, versão, saldo sem detalhamento, aportes disponíveis e histórico da corretora.", inputSchema: investmentPositionQuerySchema.shape,
+    description: "Consulta lotes, versão, saldo sem detalhamento, transferências disponíveis e histórico da corretora.", inputSchema: investmentPositionQuerySchema.shape,
   }, ({ accountId }) => apiToolResult(() => api.request(`v1/investments/lots?accountId=${encodeURIComponent(accountId)}`, lotBookSchema)));
   server.registerTool("preview_investment_operation", {
     description: "Simula sem gravar. Confira conta, versão, data de liquidação, lotes, custos, impostos e efeito no caixa. Preços em reais decimais, totais em centavos.",
@@ -104,7 +104,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
     return api.request(`v1/transactions?from=${from}&to=${to}`, transactionOutputSchema);
   }));
   server.registerTool("get_monthly_summary", {
-    description: "Consulta resumo financeiro no período informado, incluindo caixa, aportes, devoluções e patrimônio, reserva de emergência, cobertura, meta e carteira estratégica, consolidados e por conta de investimento.", inputSchema: periodSchema.shape,
+    description: "Consulta resumo financeiro no período informado, incluindo caixa, transferências bancárias (contributionMinor e cashReturnMinor), aportes em ativos (activity.purchasesMinor), vendas, rendimentos, resultado realizado e patrimônio, reserva de emergência, cobertura, meta e carteira estratégica, consolidados e por conta de investimento.", inputSchema: periodSchema.shape,
   }, input => apiToolResult(() => {
     const { from, to } = validatedPeriod(input);
     return api.request(`v1/reports/summary?from=${from}&to=${to}`, apiMonthlySummarySchema);
@@ -145,7 +145,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
   const writes = [
     ["create_income", "Registra uma receita validada pela API financeira.", "transactions/income", createIncomeSchema, persistedTransactionSchema],
     ["create_expense", "Registra uma despesa validada pela API financeira.", "transactions/expense", createExpenseSchema, persistedTransactionSchema],
-    ["create_transfer", "Registra transferência entre contas próprias pela API. Para aportes e devoluções, consulte get_accounts e confirme origem, destino e valor quando houver dúvida. Reuse a chave de idempotência ao repetir a requisição.", "transactions/transfer", createTransferSchema, persistedTransactionSchema],
+    ["create_transfer", "Registra transferência entre contas próprias pela API. Para transferências com corretoras, consulte get_accounts e confirme origem, destino e valor quando houver dúvida. Reuse a chave de idempotência ao repetir a requisição.", "transactions/transfer", createTransferSchema, persistedTransactionSchema],
     ["create_credit_purchase", "Registra compra no cartão com total positivo em centavos e quantidade de parcelas. A entrada no saldo do cartão é negativa; os itens da fatura são cobranças positivas.", "transactions/credit-purchase", createCreditPurchaseSchema, purchaseDataSchema],
     ["create_cashback", "Registra cashback validado pela API financeira.", "transactions/cashback", createCashbackSchema, persistedTransactionSchema],
     ["create_refund", "Registra estorno vinculado à transação original.", "transactions/refund", createRefundSchema, persistedTransactionSchema],
@@ -162,7 +162,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
 
   const setupWrites = [
     ["create_investment_asset", "Cadastre somente após consultar o catálogo e confirmar emissor, classe, tipo e emissão. A taxa da compra pertence ao lote.", "investments/assets", assetInputSchema],
-    ["record_investment_operation", "Simule e confirme antes de gravar. Na versão zero, copie basePositionId de get_investment_lots quando presente. O corte congela o extrato. Em opening só envie reconcileDebitMinor igual a reconciliation.debitMinor se o usuário confirmar que o excesso de caixa já estava aplicado. Amortização integral exige exit. opening detalha saldo anterior, buy usa caixa, transferId existente ou novo aporte de bankId. Taxas percentuais em decimal, preço unitário em reais, totais em centavos. Confirme useForWealth no reajuste. Nunca deduza preço, taxa, venda ou liquidez. Use lotes explícitos e repita a mesma chave em tentativas.", "investments/lots", lotCommandSchema],
+    ["record_investment_operation", "Simule e confirme antes de gravar. Na versão zero, copie basePositionId de get_investment_lots quando presente. O corte congela o extrato. Em opening só envie reconcileDebitMinor igual a reconciliation.debitMinor se o usuário confirmar que o excesso de caixa já estava aplicado. Amortização integral exige exit. opening detalha saldo anterior, buy usa caixa, transferId existente ou nova transferência de bankId. Taxas percentuais em decimal, preço unitário em reais, totais em centavos. Confirme useForWealth no reajuste. Nunca deduza preço, taxa, venda ou liquidez. Use lotes explícitos e repita a mesma chave em tentativas.", "investments/lots", lotCommandSchema],
     ["configure_emergency_reserve", "Substitui a meta em centavos (null remove) e as categorias essenciais confirmadas. Consulte investments.reserve.settings em get_monthly_summary e envie a versão atual, inclusive null na primeira configuração.", "investments/reserve", reserveSettingsSchema],
     ["record_investment_position", "Registra posição manual da carteira na conta e data confirmadas pelo usuário. Informe caixa do extrato e valores em centavos por categoria, sem duplicar o caixa. Em byCategory informe apenas a carteira estratégica. Em purpose.reserveByCategory informe separadamente a reserva por classe, e em liquidity o prazo confirmado por classe. Use reserveGainMinor e strategicGainMinor para ganhos acumulados ou reserveNetPrincipalMinor e strategicNetPrincipalMinor para principal líquido em posição completa. Confirme antes de zerar a reserva. Omita valores desconhecidos. Para corrigir, consulte o histórico, confirme a substituição e envie replacesId com o ID atual. Reutilize a chave de idempotência ao repetir a requisição.", "investments/positions", investmentPositionInputSchema],
     ["correct_opening_balance", "Corrige o saldo inicial da conta existente. Informe o saldo anterior exato, o novo saldo assinado e o motivo confirmado pelo usuário. Dívida de cartão é negativa. Altera saldos históricos desde a abertura, sem criar despesa nem itens de fatura.", "accounts/opening-balance", correctOpeningBalanceSchema],

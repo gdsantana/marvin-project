@@ -6,7 +6,7 @@ import { assetInputSchema, lotCommandSchema, type InvestmentAsset, type LotComma
 export type { InvestmentAsset, LotEvent } from "@finance/contracts";
 import { allocateOpeningDebtSchema, correctOpeningBalanceSchema, financialCycleAt, investmentCategorySchema, investmentPositionInputSchema, openingInvestmentsSchema, reserveSettingsSchema, type ReserveSettings } from "@finance/contracts";
 import type {
-  AccountType, InvestmentFlow, InvestmentPosition, InvestmentPositionInput, Portfolio, InvestmentSummary, CreateAccountInput,
+  AccountType, InvestmentFlow, InvestmentPosition, InvestmentPositionInput, Portfolio, InvestmentScope, InvestmentSummary, CreateAccountInput,
   CreateStatementAdjustmentInput, CreateCashbackInput, CreateCreditPurchaseInput, CreateExpenseInput, CreateIncomeInput, CreateRefundInput,
   AllocateOpeningDebtInput, CreateStatementInput, CreateTransferInput, DomainErrorCode, PayStatementInput,
   PreviewTransactionInput, PreviewTransactionOutput, CreateExpenseForecastInput, CategoryReport, SpendingReport,
@@ -285,17 +285,17 @@ export class FinanceService {
     if (book.reconciliation && BigInt(book.reconciliation.debitMinor) < 0n)
       fail("CONFLICT", "Caixa contábil abaixo do extrato. Confira os lançamentos antes do corte.");
     if (book.reconciliation?.debitMinor !== debit)
-      fail("CONFLICT", "Confira o caixa do extrato. Para conciliar aportes já aplicados, confirme a diferença em Detalhar saldo anterior.");
+      fail("CONFLICT", "Confira o caixa do extrato. Para conciliar valores já aplicados, confirme a diferença em Detalhar saldo anterior.");
     if (action.kind === "buy" && action.bankId) {
       const bank = await this.requireAccount(tx, action.bankId);
-      if (!isBank(bank.type)) fail("INVALID_ACCOUNT_TYPE", "A origem do aporte deve ser conta corrente ou poupança.");
+      if (!isBank(bank.type)) fail("INVALID_ACCOUNT_TYPE", "A origem da transferência deve ser conta corrente ou poupança.");
       this.assertAfterOpening(bank, on);
     }
     const eventId = id();
     const effect = applyLot(book, assets, input, eventId);
     if (action.kind === "buy" && action.transferId && !book.transfers.some(row =>
       row.id === action.transferId && BigInt(row.availableMinor) >= -BigInt(effect.cashMinor))) {
-      fail("CONFLICT", "Aporte indisponível ou já utilizado.");
+      fail("CONFLICT", "Transferência indisponível ou já utilizada.");
     }
     return { input, effect, eventId };
   }
@@ -310,7 +310,7 @@ export class FinanceService {
       const { accountId, on: occurredOn, action } = input;
       let transferId = action.kind === "buy" ? action.transferId ?? null : null;
       if (action.kind === "buy" && action.bankId) {
-        const transfer = await this.persistTransfer(tx, { occurredOn, source, description: "Aporte para compra",
+        const transfer = await this.persistTransfer(tx, { occurredOn, source, description: "Transferência para compra",
           fromAccountId: action.bankId, toAccountId: accountId, amountMinor: effect.contributionMinor, reviewStatus: "confirmed" }, key);
         transferId = transfer.id;
       }
@@ -622,7 +622,7 @@ export class FinanceService {
       if ((await tx.payments.findByTransfer(original.id)).length) return fail("CONFLICT", "Pagamento de fatura não pode ser revertido por esta operação");
       const allTransactions = await tx.transactions.list("0001-01-01", "9999-12-31");
       if (original.kind === "transfer" && (await tx.investments.events()).some(row => row.transferId === original.id))
-        fail("CONFLICT", "Aporte vinculado a uma compra.");
+        fail("CONFLICT", "Transferência vinculada a uma compra.");
       const existingReverse = allTransactions.find(item => item.kind === "adjustment" && item.relatedTransactionId === original.id);
       if (existingReverse) return fail("CONFLICT", "Transação já possui reversão");
       const originalEntries = await tx.entries.listByTransaction(original.id);
@@ -976,6 +976,7 @@ export class FinanceService {
     const settings = await tx.reserveSettings.get();
     if (!brokers.length && !settings.version) return;
     const emptyScope = () => ({
+      hasActivity: false, purchases: 0n, exits: 0n, income: 0n, realized: 0n,
       cashMinor: 0n, contributionCount: 0, contributionMinor: 0n, cashReturnCount: 0, cashReturnMinor: 0n,
       openingByCategory: {} as Partial<Record<keyof NonNullable<Account["openingInvestments"]>, bigint>>,
     });
@@ -1028,14 +1029,29 @@ export class FinanceService {
       }
     }
     for (const scope of scopes.values()) consolidated.cashMinor += scope.cashMinor;
-    const serialize = (scope: ReturnType<typeof emptyScope>) => ({
-      ...scope, cashMinor: scope.cashMinor.toString(), contributionMinor: scope.contributionMinor.toString(),
+    const events = await tx.investments.events(undefined, to);
+    for (const { accountId, on, action, effect } of events) {
+      if (on < from || (action.kind !== "buy" && action.kind !== "exit" && action.kind !== "payment")) continue;
+      for (const scope of [scopes.get(accountId)!, consolidated]) {
+        scope.hasActivity = true;
+        if (action.kind === "buy") scope.purchases -= BigInt(effect.cashMinor);
+        if (action.kind === "exit") scope.exits += BigInt(effect.cashMinor);
+        if (action.kind === "payment") scope.income += BigInt(effect.realizedMinor);
+        scope.realized += BigInt(effect.realizedMinor);
+      }
+    }
+    const serialize = (scope: ReturnType<typeof emptyScope>): InvestmentScope => ({
+      activity: scope.hasActivity ? {
+        purchasesMinor: scope.purchases.toString(), exitsMinor: scope.exits.toString(),
+        incomeMinor: scope.income.toString(), realizedMinor: scope.realized.toString(),
+      } : null,
+      contributionCount: scope.contributionCount, cashReturnCount: scope.cashReturnCount,
+      cashMinor: scope.cashMinor.toString(), contributionMinor: scope.contributionMinor.toString(),
       cashReturnMinor: scope.cashReturnMinor.toString(),
       openingByCategory: Object.fromEntries(Object.entries(scope.openingByCategory).map(([category, amount]) => [category, amount.toString()])),
     });
     const portfolio = emptyPortfolio();
     const positions = new Map((await tx.investmentPositions.latest(to)).map(row => [row.accountId, row]));
-    const events = await tx.investments.events(undefined, to);
     const assets = events.length ? await tx.investments.assets() : [];
     const detailed = new Set(events.map(row => row.accountId));
     for (const accountId of detailed) {

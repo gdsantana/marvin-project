@@ -92,7 +92,7 @@ export function applyLot(book: LotBook, assets: InvestmentAsset[], command: LotC
       if (!rest || BigInt(rest.amountMinor) < BigInt(value)) return invalid("Valor superior ao saldo sem detalhamento nesta classe e finalidade.");
       rest.amountMinor = (BigInt(rest.amountMinor) - BigInt(value)).toString();
     } else {
-      if (a.bankId && a.transferId) invalid("Escolha uma única origem de aporte.");
+      if (a.bankId && a.transferId) invalid("Escolha uma única origem de recursos.");
       cash = -cost;
       if (a.bankId) contribution = cost;
       if (!replay && BigInt(book.cashMinor) + contribution < cost) invalid("Caixa insuficiente para a compra e seus custos.");
