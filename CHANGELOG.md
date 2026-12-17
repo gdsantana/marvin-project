@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.0](https://github.com/gdsantana/marvin-project/compare/v0.12.0...v0.13.0) (2026-12-17)
+
+
+### Features
+
+* **investments:** redesign dashboard and share portfolio and reserve cards with home ([549962f](https://github.com/gdsantana/marvin-project/commit/549962f203f0c9eac651e5d5dc93a4ff391617ec))
+* **web:** standardize controls, animated tabs and dropdown menus ([e2b8e6d](https://github.com/gdsantana/marvin-project/commit/e2b8e6ddf72fd1cd11b074d0e84727fe701816d8))
+
 ## [0.12.0](https://github.com/gdsantana/marvin-project/compare/v0.11.1...v0.12.0) (2026-12-16)
 
 
