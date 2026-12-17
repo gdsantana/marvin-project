@@ -28,7 +28,7 @@ const mobileNavigation = navigation.filter(item => ["overview", "entries", "repo
 const mobileNew = { id: "new", icon: PlusCircleIcon } as const;
 const moreNavigation = navigation.filter(item => !mobileNavigation.some(link => link.id === item.id));
 
-export function AppShell({ section, title, description, compact = false, headerControl, beforeTitle, titleAction, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, children }: { section: Section; title: string; description: string; compact?: boolean; headerControl?: ReactNode; beforeTitle?: ReactNode; titleAction?: ReactNode; showOperations?: boolean; onCreate: (action: Action) => void; onSignOut: () => void; createDisabled?: boolean; newTransactionDisabled?: boolean; children: ReactNode }) {
+export function AppShell({ section, title, description, compact = false, headerControl, accountControl, beforeTitle, titleAction, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, children }: { section: Section; title: string; description: string; compact?: boolean; headerControl?: ReactNode; accountControl?: ReactNode; beforeTitle?: ReactNode; titleAction?: ReactNode; showOperations?: boolean; onCreate: (action: Action) => void; onSignOut: () => void; createDisabled?: boolean; newTransactionDisabled?: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const isOverview = section === "overview";
   const compactContent = compact || section === "reports" || section === "investments";
@@ -49,7 +49,7 @@ export function AppShell({ section, title, description, compact = false, headerC
     </aside>
     <div className="min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-0">
       <header className="sticky top-0 z-20 bg-sidebar/95 backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-sidebar-border">
-        <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-6">
+        <div className={cn("mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-6", accountControl && "flex-wrap gap-y-1 py-2 xl:flex-nowrap")}>
           <Link href="/" aria-label="Marvin, início" className="flex min-w-0 items-center gap-2 md:hidden">
             {section === "entries" ? <span className="hidden min-[360px]:contents"><Brand /></span> : section === "investments" ? <span className="hidden min-[440px]:contents"><Brand /></span> : <Brand />}
             {isOverview ? <span className="text-sm font-semibold">Marvin Finanças</span> : <span className="min-w-0">
@@ -58,14 +58,19 @@ export function AppShell({ section, title, description, compact = false, headerC
             </span>}
           </Link>
           {headerControl}
-          <div className="ml-auto hidden min-w-0 items-center gap-2 md:flex">
-            {showOperations && <NativeSelect disabled={createDisabled} aria-label="Outras operações" value="" onChange={event => { if (event.target.value) onCreate(event.target.value as Action); }} className="w-40 [&>select]:border-sidebar-border [&>select]:bg-transparent [&>select]:text-sm [&>select:hover]:bg-muted pointer-fine:[&>select]:min-h-9">
+          <div className={cn("ml-auto min-w-0 items-center gap-2", accountControl ? "flex w-full lg:w-auto" : "hidden md:flex")}>
+            {accountControl}
+            {showOperations && <NativeSelect disabled={createDisabled} aria-label="Outras operações" value="" onChange={event => { if (event.target.value) onCreate(event.target.value as Action); }} className="w-40 max-[360px]:w-36 max-[360px]:[&>select]:pl-1.5 max-[360px]:[&>select]:text-xs [&>select]:border-sidebar-border [&>select]:bg-transparent [&>select]:text-sm [&>select:hover]:bg-muted pointer-fine:[&>select]:min-h-9">
               <NativeSelectOption value="" disabled>Outras operações</NativeSelectOption>
+              {accountControl && <NativeSelectOptGroup label="Investimentos">
+                <NativeSelectOption value="account">Cadastrar conta</NativeSelectOption>
+                <NativeSelectOption value="transfer">Transferir entre contas</NativeSelectOption>
+              </NativeSelectOptGroup>}
               {primaryActionGroups.map(group => <NativeSelectOptGroup key={group.label} label={group.label}>
-                {group.actions.map(action => <NativeSelectOption key={action} value={action}>{actionLabels[action]}</NativeSelectOption>)}
+                {group.actions.filter(action => !accountControl || action !== "transfer").map(action => <NativeSelectOption key={action} value={action}>{actionLabels[action]}</NativeSelectOption>)}
               </NativeSelectOptGroup>)}
             </NativeSelect>}
-            <Button type="button" aria-haspopup="dialog" disabled={newTransactionDisabled} onClick={event => { event.currentTarget.focus(); onCreate("expense"); }} className="gap-1.5 px-3 pointer-fine:min-h-9"><PlusIcon className="size-3.5" aria-hidden="true" />Nova transação</Button>
+            <Button type="button" aria-haspopup="dialog" disabled={newTransactionDisabled} onClick={event => { event.currentTarget.focus(); onCreate("expense"); }} className="hidden gap-1.5 px-3 md:inline-flex pointer-fine:min-h-9"><PlusIcon className="size-3.5" aria-hidden="true" />Nova transação</Button>
           </div>
         </div>
       </header>

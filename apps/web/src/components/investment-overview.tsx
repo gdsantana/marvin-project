@@ -1,15 +1,14 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ArrowRightIcon } from "lucide-react";
-import Link from "next/link";
+import { BriefcaseBusinessIcon, LandmarkIcon, LayersIcon, type LucideIcon } from "lucide-react";
 import { investmentCategorySchema, type InvestmentScope, type InvestmentSummary } from "@finance/contracts";
-import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrencyMinor, formatDate } from "./finance-format";
+import { DistributionDonut } from "./finance-charts";
 import { EmergencyReserve } from "./emergency-reserve";
 import { InvestmentLots } from "./investment-lots";
 import { InvestmentPositions } from "./investment-positions";
@@ -17,19 +16,9 @@ import { investmentCategoryLabels } from "./investment-categories";
 import type { References } from "./workspace-types";
 
 const colors = ["var(--chart-income)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
-const percentFormat = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
-
 const brl = (minor: string | bigint) => formatCurrencyMinor(String(minor), "BRL");
 
-function proportion(amount: bigint, total: bigint) {
-  const tenths = (amount * 1000n + total / 2n) / total;
-  return {
-    label: amount > 0n && tenths === 0n ? "<0,1%" : percentFormat.format(Number(tenths) / 1000),
-    width: Number((amount * 100000n + total / 2n) / total) / 1000,
-  };
-}
-
-export function WealthComposition({ investment, to, linked }: { investment: InvestmentSummary; to: string; linked?: boolean }) {
+export function WealthComposition({ investment, to }: { investment: InvestmentSummary; to: string }) {
   const { portfolio, checkingCashMinor, knownFinancialWealthMinor } = investment;
   const parts = [
     { label: "Carteira estratégica", amount: BigInt(portfolio.strategic.amountMinor), fill: colors[0] },
@@ -39,37 +28,33 @@ export function WealthComposition({ investment, to, linked }: { investment: Inve
   const total = parts.reduce((sum, part) => sum + part.amount, 0n);
   const showShares = total > 0n && parts.every(part => part.amount >= 0n);
   const other = BigInt(knownFinancialWealthMinor) - total;
+  const totalLabel = portfolio.incomplete ? "Total parcial" : "Total líquido";
   return <Card className="min-w-0 gap-3">
     <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
-      <CardTitle><h2>{checkingCashMinor === undefined ? "Total aplicado" : "Investimentos e conta corrente"}</h2></CardTitle>
-      {linked ? <Link href="/investments" className="inline-flex min-h-11 items-center gap-1 font-medium text-primary hover:underline">
-        Ver investimentos<ArrowRightIcon aria-hidden="true" className="size-4" />
-      </Link> : <time className="text-muted-foreground" dateTime={to}>{formatDate(to)}</time>}
+      <CardTitle><h2>Patrimônio total</h2></CardTitle>
+      <time className="text-muted-foreground" dateTime={to}>{formatDate(to)}</time>
     </CardHeader>
-    <CardContent className="@container grid min-w-0 gap-3 tabular-nums [overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <strong className="text-2xl font-semibold tracking-tight">{brl(total)}</strong>
-        {portfolio.incomplete && <span className="text-muted-foreground">Total parcial</span>}
-      </div>
-      {showShares && <div aria-hidden="true" className="flex h-3 overflow-hidden rounded-sm">
-        {parts.map(({ label, amount, fill }) => <span key={label} style={{ background: fill, flexGrow: proportion(amount, total).width }} />)}
-      </div>}
-      <dl className="divide-y">
-        {parts.map(({ label, amount, fill }) => <div key={label} className="grid items-baseline gap-x-3 gap-y-1 py-2 @sm:flex @sm:flex-wrap @sm:justify-between">
-          <dt className="flex items-center gap-2"><span aria-hidden="true" className="size-2.5 shrink-0 rounded-sm" style={{ background: fill }} />{label}</dt>
-          <dd className="flex flex-wrap justify-between gap-x-3 font-medium @sm:ml-auto">
-            {brl(amount)}{showShares && <span className="w-14 text-right text-muted-foreground">{proportion(amount, total).label}</span>}
-          </dd>
-        </div>)}
-      </dl>
-      <div className="grid gap-2 border-t pt-3">
-        {other !== 0n && <div className="flex flex-wrap justify-between gap-x-2 text-muted-foreground">
-          <span>Demais saldos líquidos</span><span>{brl(other)}</span>
-        </div>}
-        <div className="flex flex-wrap justify-between gap-x-2 font-medium">
-          <span>{portfolio.incomplete ? "Patrimônio conhecido" : "Patrimônio financeiro"}</span><span>{brl(knownFinancialWealthMinor)}</span>
+    <CardContent className="@container grid min-w-0 gap-4 tabular-nums [overflow-wrap:anywhere]">
+      {showShares ? <DistributionDonut currency="BRL" totalLabel={totalLabel} centerMinor={knownFinancialWealthMinor}
+        ariaLabel={checkingCashMinor === undefined ? "Distribuição das aplicações" : "Distribuição das aplicações e da conta corrente"}
+        rows={parts.map(({ label, amount, fill }) => ({ id: label, label, amountMinor: amount.toString(), fill }))} />
+        : <>
+          <p>{totalLabel} <strong className="font-mono">{brl(knownFinancialWealthMinor)}</strong></p>
+          <dl className="divide-y">
+            {parts.map(({ label, amount }) => <div key={label} className="flex flex-wrap justify-between gap-x-2 py-1.5 text-xs">
+              <dt>{label}</dt><dd className="font-mono">{brl(amount)}</dd>
+            </div>)}
+          </dl>
+        </>}
+      {other !== 0n && <dl className="grid gap-1 text-xs text-muted-foreground">
+        <div className="flex flex-wrap justify-between gap-x-2">
+          <dt>{checkingCashMinor === undefined ? "Aplicações" : "Aplicações e conta corrente"}{showShares && " (base dos percentuais)"}</dt>
+          <dd className="font-mono">{brl(total)}</dd>
         </div>
-      </div>
+        <div className="flex flex-wrap justify-between gap-x-2">
+          <dt>Demais saldos líquidos</dt><dd className="font-mono">{brl(other)}</dd>
+        </div>
+      </dl>}
     </CardContent>
   </Card>;
 }
@@ -84,36 +69,18 @@ export function InvestmentAllocationCard({ allocation, incomplete = false, purpo
   });
   const total = rows.reduce((sum, row) => sum + row.amount, 0n);
   const showGain = gainMinor != null && (total > 0n || gainMinor !== "0");
-  return <Card className="min-w-0 gap-3">
+  return <Card className="min-w-0 gap-2 [--card-spacing:1.25rem]">
     <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-      <CardTitle><h2>{control ? "Distribuição por classe" : purpose === "strategic" ? "Carteira estratégica" : "Reserva de emergência"}</h2></CardTitle>
-      {control}
+      <CardTitle className="min-w-0 max-w-full">{control ? <><h2 className="sr-only">Distribuição por classe</h2>{control}</>
+        : <h2>{purpose === "strategic" ? "Carteira estratégica" : "Reserva de emergência"}</h2>}</CardTitle>
+      {referenceOn && <time className="text-muted-foreground" dateTime={referenceOn}>{formatDate(referenceOn)}</time>}
+      {incomplete && <span className="text-muted-foreground">Parcial<span className="sr-only">, apenas as classes informadas</span></span>}
     </CardHeader>
-    <CardContent className="grid gap-3 tabular-nums [overflow-wrap:anywhere]">
-      {total === 0n ? <p className="text-muted-foreground">{showGain ? "Sem saldo aplicado no momento." : "Nenhum valor aplicado foi informado para esta finalidade."}</p> : <>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-          <strong className="text-xl font-semibold">{brl(total)}</strong>
-          {referenceOn && <time className="text-muted-foreground" dateTime={referenceOn}>{formatDate(referenceOn)}</time>}
-          {incomplete && <span className="text-muted-foreground">Parcial<span className="sr-only">, apenas as classes informadas</span></span>}
-        </div>
-        <ul className="grid gap-3" aria-label="Alocação por classe">
-          {rows.map(({ label, fill, amount }) => {
-            const share = proportion(amount, total);
-            return <li key={label} className="grid gap-1.5">
-              <div className="flex flex-wrap justify-between gap-x-2">
-                <span>{label}</span>
-                <span className="flex flex-wrap justify-between gap-x-3 font-medium @sm:ml-auto">
-                  {brl(amount)}<span className="w-14 text-right text-muted-foreground">{share.label}</span>
-                </span>
-              </div>
-              <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-sm bg-muted">
-                <div className="h-full rounded-sm" style={{ background: fill, width: `${share.width}%` }} />
-              </div>
-            </li>;
-          })}
-        </ul>
-      </>}
-      {showGain && <p className="flex flex-wrap justify-between gap-2 border-t pt-3">Rendimento acumulado <span>{brl(gainMinor)}</span></p>}
+    <CardContent className="@container grid flex-1 content-center gap-2">
+      {total > 0n ? <DistributionDonut portfolio rows={rows.map(row => ({ ...row, id: row.label, amountMinor: row.amount.toString() }))}
+        currency="BRL" totalLabel={incomplete ? "Total parcial" : "Total"} ariaLabel="Distribuição por classe" />
+        : <p className="text-muted-foreground">Nenhum valor aplicado foi informado para esta finalidade.</p>}
+      {showGain && <p className="flex flex-wrap justify-between gap-2 text-muted-foreground">Rendimento acumulado <span className="tabular-nums">{brl(gainMinor)}</span></p>}
     </CardContent>
   </Card>;
 }
@@ -128,15 +95,15 @@ function InvestmentMetrics({ metrics }: { metrics: { label: string; amount: stri
   </dl>;
 }
 
-export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: InvestmentScope; bankCashMinor?: string; to: string }) {
+export function InvestmentCashSummary({ scope, bankCashMinor, to, embedded }: { embedded?: boolean; scope: InvestmentScope; bankCashMinor?: string; to: string }) {
   const { activity } = scope;
   const metrics = [
     ...(bankCashMinor === undefined ? [] : [{ label: "Corrente e poupança", amount: bankCashMinor }]),
-    { label: "Caixa pelos lançamentos", amount: scope.cashMinor },
+    { label: embedded ? "Caixa disponível pelos lançamentos" : "Caixa pelos lançamentos", amount: scope.cashMinor },
     { label: "Transferido para corretoras", amount: scope.contributionMinor, count: scope.contributionCount },
     { label: "Transferido para o banco", amount: scope.cashReturnMinor, count: scope.cashReturnCount },
   ];
-  return <Card className="min-w-0 gap-3">
+  return <Card className={embedded ? "min-w-0 rounded-none py-0 ring-0 [--card-spacing:0px] gap-3" : "min-w-0 gap-3"}>
     <CardHeader><CardTitle><h2>Caixa e movimentações</h2></CardTitle>
       <CardDescription>Saldos em <time dateTime={to}>{formatDate(to)}</time> · Transferências do período</CardDescription>
     </CardHeader>
@@ -146,7 +113,7 @@ export function InvestmentCashSummary({ scope, bankCashMinor, to }: { scope: Inv
         <h3 className="text-sm font-medium">Investimentos no período</h3>
         {activity ? <>
           <InvestmentMetrics metrics={[
-            { label: "Aportes em ativos", amount: activity.purchasesMinor },
+            { label: embedded ? "Compras de ativos" : "Aportes em ativos", amount: activity.purchasesMinor },
             { label: "Vendas e resgates", amount: activity.exitsMinor },
             { label: "Rendimentos líquidos", amount: activity.incomeMinor },
             { label: "Resultado realizado", amount: activity.realizedMinor },
@@ -170,54 +137,99 @@ export function investmentAccounts(investment: InvestmentSummary, references: Pi
   });
 }
 
-export function InvestmentOverview({ investment, references, to, loading, createDisabled, onCreate, onTransfer, refreshReport, csrf, reloadToken }: {
-  references: Pick<References, "accounts" | "institutions" | "categories">;
-  investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; onCreate: () => void; onTransfer: () => void; refreshReport: () => void; csrf: string; reloadToken: number;
+type InvestmentReferences = Pick<References, "accounts" | "institutions" | "categories">;
+
+export function InvestmentAccountFilter({ investment, references, value, onChange }: {
+  investment?: InvestmentSummary; references: InvestmentReferences; value: string; onChange: (id: string) => void;
+}) {
+  const accounts = investment ? investmentAccounts(investment, references) : [];
+  return <NativeSelect aria-label="Conta de investimento" value={value} disabled={!accounts.length}
+    className="min-w-0 flex-1 lg:w-44 lg:flex-none max-[360px]:[&>select]:pl-1.5 max-[360px]:[&>select]:text-xs [&>select]:bg-transparent [&>select]:text-sm pointer-fine:[&>select]:min-h-9"
+    onChange={event => onChange(event.target.value)}>
+    <option value="">Todas as contas</option>
+    {accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}
+  </NativeSelect>;
+}
+
+function Indicator({ title, amount, caption, icon: Icon, details }: {
+  title: string; amount: string; caption: string; icon: LucideIcon; details?: ReactNode;
+}) {
+  const content = <>
+    <span className="flex items-center justify-between gap-2 text-base font-medium">{title}<Icon aria-hidden className="size-5 text-primary" /></span>
+    <strong className="text-[clamp(1.75rem,2.2vw,2.25rem)] leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">{brl(amount)}</strong>
+    <span className="text-muted-foreground">{caption}</span>
+  </>;
+  return <Card className="min-w-0 gap-0 py-0">
+    {details ? <Dialog>
+      <DialogTrigger aria-label={`Consultar composição do patrimônio líquido, ${brl(amount)}, ${caption}`}
+        className="grid h-full cursor-pointer gap-2 p-5 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">{content}</DialogTrigger>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogTitle>Composição do patrimônio</DialogTitle>
+        {details}
+      </DialogContent>
+    </Dialog> : <div className="grid h-full gap-2 p-5">{content}</div>}
+  </Card>;
+}
+
+export function InvestmentSummaryCards({ investment, accounts, selected, categories, csrf, refreshReport }: {
+  investment: InvestmentSummary; accounts: InvestmentSummary["accounts"]; selected?: InvestmentSummary["accounts"][number];
+  categories: InvestmentReferences["categories"]; csrf?: string; refreshReport?: () => void;
 }) {
   const [purpose, setPurpose] = useState<"strategic" | "reserve">("strategic");
-  const [accountId, setAccountId] = useState("");
-  if (loading && !investment) return <Skeleton className="h-40 w-full" aria-label="Carregando investimentos" />;
-  const accounts = investment ? investmentAccounts(investment, references) : [];
-  const selected = accounts.find(account => account.accountId === accountId);
-  const scope = selected ?? investment?.consolidated;
-  const portfolio = (selected ?? investment)?.portfolio;
-
-  const historyAccount = selected ?? (accounts.length === 1 ? accounts[0] : undefined);
-
-  return <div className="@container grid min-w-0 gap-4 pb-6">
-    {investment && <div className="grid min-w-0 gap-4 @4xl:grid-cols-[1.15fr_1fr]">
-      <WealthComposition investment={investment} to={to} />
-      <EmergencyReserve selectedId={selected?.accountId} investment={investment} accounts={accounts} refreshReport={refreshReport}
-        categories={references.categories} csrf={createDisabled ? undefined : csrf} />
-    </div>}
-    <div className="flex flex-wrap items-end gap-2">
-      {accounts.length > 0 && <Field className="min-w-0 w-full sm:w-80">
-        <FieldLabel htmlFor="investment-account">Conta de investimento</FieldLabel>
-        <NativeSelect id="investment-account" className="w-full" value={selected?.accountId ?? ""} onChange={event => setAccountId(event.target.value)}>
-          <option value="">Todas as contas</option>
-          {accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}
-        </NativeSelect>
-      </Field>}
-      <Button type="button" disabled={createDisabled} onClick={onCreate}>Cadastrar conta</Button>
-      {accounts.length > 0 && <Button type="button" variant="outline" disabled={createDisabled} onClick={onTransfer}>Transferir entre contas</Button>}
-    </div>
-    <div className="grid min-w-0 gap-4 @4xl:grid-cols-2">
-      <InvestmentAllocationCard purpose={purpose} incomplete={portfolio?.incomplete} allocation={portfolio?.[purpose].byCategory}
-        referenceOn={selected?.referenceOn} gainMinor={portfolio?.[purpose].gainMinor}
-        control={accounts.length > 0 && <NativeSelect aria-label="Finalidade da distribuição" className="max-w-full" value={purpose}
+  const portfolio = (selected ?? investment).portfolio;
+  return <div className="@container min-w-0">
+    <div className="grid min-w-0 gap-4 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <InvestmentAllocationCard incomplete={portfolio.incomplete} allocation={portfolio[purpose].byCategory}
+        gainMinor={portfolio[purpose].gainMinor}
+        control={<NativeSelect aria-label="Finalidade da distribuição" value={purpose}
+          className="-my-1.5 -ml-2.5 max-w-full [&>select]:border-transparent [&>select]:bg-transparent [&>select]:text-base [&>select]:font-medium"
           onChange={event => setPurpose(event.target.value === "reserve" ? "reserve" : "strategic")}>
           <option value="strategic">Carteira estratégica</option>
           <option value="reserve">Reserva de emergência</option>
         </NativeSelect>} />
-      {accounts.length > 0 && scope && <InvestmentCashSummary scope={scope} bankCashMinor={selected ? undefined : investment?.bankCashMinor} to={to} />}
+      <EmergencyReserve selectedId={selected?.accountId} investment={investment} accounts={accounts} refreshReport={refreshReport}
+        categories={categories} csrf={csrf} />
     </div>
-    {historyAccount?.lastOperationOn && <p className="text-sm text-muted-foreground">
-      {historyAccount.name} · Última avaliação em {formatDate(historyAccount.referenceOn)} · Última operação em {formatDate(historyAccount.lastOperationOn)}
-    </p>}
-    {historyAccount && <InvestmentLots key={"lots-" + historyAccount.accountId} accountId={historyAccount.accountId} references={references}
-      csrf={createDisabled ? undefined : csrf} reloadToken={reloadToken} refreshReport={refreshReport} />}
-    {historyAccount
-      ? <InvestmentPositions key={historyAccount.accountId} account={historyAccount} refreshReport={refreshReport} csrf={createDisabled ? undefined : csrf} reloadToken={reloadToken} />
-      : null}
+  </div>;
+}
+
+export function InvestmentOverview({ investment, references, from, to, loading, createDisabled, accountId, refreshReport, csrf, reloadToken }: {
+  references: InvestmentReferences; accountId: string; from: string;
+  investment?: InvestmentSummary; to: string; loading: boolean; createDisabled: boolean; refreshReport: () => void; csrf: string; reloadToken: number;
+}) {
+  const [tab, setTab] = useState("positions");
+  const [historyId, setHistoryId] = useState("");
+  if (loading && !investment) return <div role="status" aria-label="Carregando investimentos" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+    {[0, 1, 2].map(i => <Skeleton key={i} className="h-36" />)}
+    <Skeleton className="col-span-full h-72" /><Skeleton className="col-span-full h-56" />
+  </div>;
+  if (!investment) return <p className="text-muted-foreground">Sem investimentos neste período. Para cadastrar uma conta, abra Outras operações.</p>;
+  const accounts = investmentAccounts(investment, references);
+  const selected = accounts.find(account => account.accountId === accountId);
+  const history = selected ?? accounts.find(account => account.accountId === historyId) ?? accounts[0];
+  const portfolio = (selected ?? investment).portfolio;
+  const invested = BigInt(portfolio.strategic.amountMinor) + BigInt(portfolio.reserve.amountMinor);
+  const writeToken = createDisabled ? undefined : csrf;
+  return <div className="@container grid min-w-0 gap-4 pb-6">
+    <div className="grid auto-rows-fr gap-4 @lg:grid-cols-2 @lg:[&>*:last-child]:col-span-2 @4xl:grid-cols-3 @4xl:[&>*:last-child]:col-span-1">
+      <Indicator title="Patrimônio líquido" amount={investment.knownFinancialWealthMinor} icon={LayersIcon}
+        caption={`${investment.portfolio.incomplete ? "Parcial · " : ""}Em ${formatDate(to)}`}
+        details={<WealthComposition investment={investment} to={to} />} />
+      <Indicator title="Total investido" amount={invested.toString()} icon={BriefcaseBusinessIcon}
+        caption={`${portfolio.incomplete ? "Parcial · " : ""}Carteira + reserva${selected ? " na conta selecionada" : ""}`} />
+      <Indicator title="Conta corrente" amount={investment.bankCashMinor} icon={LandmarkIcon} caption="Conta corrente e poupança" />
+    </div>
+    <InvestmentSummaryCards investment={investment} accounts={accounts} selected={selected}
+      categories={references.categories} csrf={writeToken} refreshReport={refreshReport} />
+    {history ? <InvestmentLots tab={tab} setTab={setTab} key={selected?.accountId ?? "all"} accounts={selected ? [selected] : accounts}
+      references={references} csrf={writeToken} reloadToken={reloadToken} refreshReport={refreshReport} from={from} to={to}
+      movements={<InvestmentCashSummary embedded scope={selected ?? investment.consolidated} bankCashMinor={selected ? undefined : investment.bankCashMinor} to={to} />}
+      history={<>
+        {!selected && accounts.length > 1 && <NativeSelect className="mb-4 max-w-full" aria-label="Conta do histórico" value={history.accountId} onChange={e => setHistoryId(e.target.value)}>
+          {accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}
+        </NativeSelect>}
+        {history.lastOperationOn && <p className="mb-3 text-muted-foreground">Última avaliação em {formatDate(history.referenceOn)} · Última operação em {formatDate(history.lastOperationOn)}</p>}
+        <InvestmentPositions key={history.accountId} account={history} refreshReport={refreshReport} csrf={writeToken} reloadToken={reloadToken} />
+      </>} /> : <p className="text-muted-foreground">Para começar, escolha Cadastrar conta em Outras operações.</p>}
   </div>;
 }

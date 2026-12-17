@@ -7,6 +7,7 @@ export async function seed(service: FinanceService, today: string) {
   const checking = await service.createAccount({ ...base, id: "00000000-0000-4000-8000-000000000001", name: "Conta Nubank", type: "checking", openingBalanceMinor: 284050n }, "checking");
   const investment = await service.createAccount({
     ...base, id: "00000000-0000-4000-8000-000000000002", name: "Carteira XP", type: "investment", institutionId: broker,
+    openingReserveByCategory: { fixed_income: "900000" },
     openingBalanceMinor: 42000n, openingInvestments: { fixed_income: "1450000", stocks: "480000", real_estate_funds: "325000" },
   }, "investment");
   const settings = { closingDay: 21, dueDay: 28, creditLimitMinor: 800000n, billingTimezone: "America/Sao_Paulo", billingMode: "automatic", reportingAccountId: checking } as const;
@@ -16,6 +17,7 @@ export async function seed(service: FinanceService, today: string) {
   const salary = await category("Salário", "income"), food = await category("Alimentação"), home = await category("Moradia");
   const transport = await category("Transporte"), leisure = await category("Lazer"), shopping = await category("Compras");
   const freelance = await category("Freelance", "income");
+  await service.configureReserve({ goalMinor: null, goalMonths: 6, version: null, essentialCategoryIds: [home, food, transport] }, "reserve", "manual");
   const pastPurchases = [
     ["Hospedagem", leisure, "98000"], ["Fones de ouvido", shopping, "35990"], ["Revisão do carro", transport, "146000"],
     ["Restaurante", food, "19860"], ["Estante", home, "87500"],

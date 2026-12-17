@@ -24,7 +24,7 @@ import { PluggyDashboard } from "./pluggy-dashboard";
 import { PluggyReview } from "./pluggy-review";
 import { useWorkspacePluggy } from "./workspace-pluggy";
 import { FinancialCycleSettings } from "./financial-cycle-settings";
-import { InvestmentOverview } from "./investment-overview";
+import { InvestmentAccountFilter, InvestmentOverview } from "./investment-overview";
 import { readCategoryAllocations } from "./transaction-form-data";
 import type { DateRange } from "./date-range-select";
 import { TransactionList } from "./transaction-list";
@@ -69,6 +69,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const [form, setForm] = useState<Action | null>(openNew ? "expense" : null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [investmentId, setInvestmentId] = useState("");
   const [range, setRange] = useState<ReportRange>("month");
   const [homeRange, setHomeRange] = useState<ReportRange>("month");
   const [preferences, setPreferences] = useState(defaultDashboardPreferences);
@@ -479,6 +480,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const historyLoading = loadedHistoryScope !== historyScope && !dataError;
 
   return <AppShell createDisabled={!authenticated || showingPluggy || dataLoading || Boolean(dataError)} newTransactionDisabled={!authenticated || showingPluggy || !hasData || Boolean(dataError)} section={section} title={selectedAccount?.name ?? current.title} description={accountId ? "" : current.intro} compact={Boolean(accountId) || section === "statements"} showOperations={!accountId}
+    accountControl={section === "investments" && <InvestmentAccountFilter investment={currentReport?.investments}
+      references={references} value={investmentId} onChange={setInvestmentId} />}
     beforeTitle={accountId ? <Link href="/accounts" className="inline-flex min-h-11 w-fit items-center gap-1.5 rounded-sm text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
       <ArrowLeftIcon aria-hidden="true" className="size-4 shrink-0" />Contas
     </Link> : undefined}
@@ -536,8 +539,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           refreshReport={() => setReportReload(value => value + 1)}
           investment={currentReport?.investments} references={references} csrf={csrf} reloadToken={reloadToken} to={currentReport?.to ?? reportPeriod(range).to}
           loading={!currentReport} createDisabled={!hasData || dataLoading || Boolean(dataError)}
-          onCreate={() => { setMessage(""); setForm("account"); }}
-          onTransfer={() => { setMessage(""); setForm("transfer"); }}
+          accountId={investmentId} from={currentReport?.from ?? reportPeriod(range).from}
         />}
         {section === "settings" && <FinancialCycleSettings key={preferences.cycleStartDay} startDay={preferences.cycleStartDay} accounts={references.accounts}
           disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
@@ -562,6 +564,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
               </AlertDescription>
             </Alert>}
           {section === "overview" && <DashboardOverview referencesLoading={referencesLoading} newTransactionIds={newTransactionIds}
+            csrf={authenticated && hasData && !dataLoading && !dataError && !dashboardStale && !reportError ? csrf : undefined}
+            refreshReport={() => setReportReload(value => value + 1)}
             series={dashboardAnalytics?.series ?? []} categories={dashboardAnalytics?.categories ?? []}
             analyticsLoading={!dashboardAnalytics && (analyticsLoading || !analyticsError)} analyticsUnavailable={Boolean(analyticsError && !dashboardAnalytics)}
             period={dashboardReport ?? { from: reportFrom, to: reportTo }} financial={dashboardFallback?.financial ?? financial}

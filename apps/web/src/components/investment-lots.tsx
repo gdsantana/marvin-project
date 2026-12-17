@@ -2,12 +2,14 @@
 
 import { useWorkspaceClient, useWorkspaceMutation } from "./workspace-client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Tabs } from "@base-ui/react/tabs";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { assetCatalogSchema, assetInputSchema, createdIdResponseSchema, investmentCategorySchema, lotBookSchema,
-  lotCommandSchema, lotEffectSchema, responseSchema, type InvestmentAsset, type InvestmentLot, type LotBook, type LotEffect } from "@finance/contracts";
+  lotCommandSchema, lotEffectSchema, responseSchema, type InvestmentSummary, type InvestmentAsset, type InvestmentLot, type LotBook, type LotEffect } from "@finance/contracts";
 import type { ZodType } from "zod";
 import { Button } from "./ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
+import { Card } from "./ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
@@ -30,111 +32,257 @@ async function investmentRequest<T>(request: ReturnType<typeof useWorkspaceClien
   return result.data;
 }
 
-export function InvestmentLots({ accountId, references, csrf, reloadToken, refreshReport }: {
-  accountId: string; references: Sources; csrf?: string; reloadToken: number; refreshReport: () => void;
-}) {
-  const { request, canWrite } = useWorkspaceMutation(csrf);
-  const [data, setData] = useState<{ assets: InvestmentAsset[]; book: LotBook }>();
-  const [draft, setDraft] = useState<{ mode: Mode; lot?: InvestmentLot; book: LotBook }>();
+type Accounts = InvestmentSummary["accounts"];
+type LoadedLots = { assets: InvestmentAsset[]; books: Map<string, LotBook> };
+
+function useLotBooks(accounts: Accounts, reloadToken: number) {
+  const { request } = useWorkspaceClient();
+  const [data, setData] = useState<LoadedLots>();
   const [refresh, setRefresh] = useState(0);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(false);
+  const ids = accounts.map(account => account.accountId).join(",");
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    async function load() {
+      const [assets, entries] = await Promise.all([
+        investmentRequest(request, "assets", assetCatalogSchema, options),
+        Promise.all(ids.split(",").map(async id => [id,
+          await investmentRequest(request, "lots?accountId=" + encodeURIComponent(id), lotBookSchema, options)] as const)),
+      ]);
+      if (!controller.signal.aborted) {
+        setData({ assets, books: new Map(entries) });
+        setError(false);
+      }
+    }
+    void load().catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  }, [ids, reloadToken, refresh, request]);
+  return { data, error, retry: () => setRefresh(n => n + 1) };
+}
+
+function OperationHistory({ accounts, books, from, to }: { accounts: Accounts; books: LoadedLots["books"]; from: string; to: string }) {
+  const events = accounts.flatMap(account => (books.get(account.accountId)?.history ?? [])
+    .map(event => ({ event, name: account.name }))).reverse().sort((a, b) => b.event.on.localeCompare(a.event.on));
+  const period = events.filter(({ event }) => event.on >= from && event.on <= to);
+  function list(rows: typeof events) {
+    return <ul className="divide-y">{rows.map(({ event, name }) => <li key={event.id} className="grid gap-1 py-3">
+      <div className="flex flex-wrap justify-between gap-2 font-medium">
+        <span>{formatDate(event.on)} · {names[event.action.kind]}</span>
+        <span className="tabular-nums">Caixa {money(event.effect.cashMinor)} · Resultado {money(event.effect.realizedMinor)}</span>
+      </div>
+      <p className="text-muted-foreground">{name} · {event.reference} · {event.source}</p>
+    </li>)}</ul>;
+  }
+  return <section className="mt-5 border-t pt-4">
+    <h3 className="font-medium">Histórico de operações do período</h3>
+    {period.length ? list(period) : <p className="mt-2 text-muted-foreground">Nenhuma operação de lote no período.</p>}
+    {period.length < events.length && <details><summary className="cursor-pointer py-3">Todas as operações</summary>{list(events)}</details>}
+  </section>;
+}
+
+function useTabBody(tab: string) {
+  const body = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const element = body.current;
+    const from = previousHeight.current;
+    previousHeight.current = null;
+    if (!element || from === null || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const to = element.offsetHeight;
+    if (from === to) return;
+    const animation = element.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 200, easing: "ease-out" });
+    return () => animation.cancel();
+  }, [tab]);
+  return { body, measure: () => { previousHeight.current = body.current?.getBoundingClientRect().height ?? null; } };
+}
+
+const panelMotion = "data-ending-style:hidden motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out data-starting-style:opacity-0 data-starting-style:translate-y-1";
+
+export function InvestmentLots({ accounts, references, csrf, reloadToken, refreshReport, movements, history, from, to, tab, setTab }: {
+  accounts: Accounts; references: Sources; csrf?: string; reloadToken: number; refreshReport: () => void;
+  tab: string; setTab: (tab: string) => void;
+  movements: ReactNode; history: ReactNode; from: string; to: string;
+}) {
+  const { body, measure } = useTabBody(tab);
+  const { canWrite } = useWorkspaceMutation(csrf);
+  const { data, error, retry } = useLotBooks(accounts, reloadToken);
+  const [draft, setDraft] = useState<{ accountId: string; mode: Mode; lot?: InvestmentLot; book: LotBook }>();
+  const [expanded, setExpanded] = useState<string[]>([]);
   const [issuer, setIssuer] = useState("");
   const [maturity, setMaturity] = useState("");
   const [purpose, setPurpose] = useState("");
   const [assetClass, setAssetClass] = useState("");
   const [assetFilter, setAssetFilter] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    const options = { signal: controller.signal };
-    Promise.all([investmentRequest(request, "assets", assetCatalogSchema, options), investmentRequest(request, "lots?accountId=" + encodeURIComponent(accountId), lotBookSchema, options)])
-      .then(([assets, book]) => {
-        if (controller.signal.aborted) return;
-        setData({ assets, book });
-        setError("");
-      }).catch(() => { if (!controller.signal.aborted) setError("Não foi possível consultar os lotes."); });
-    return () => controller.abort();
-  }, [accountId, reloadToken, refresh, request]);
-
   const institution = (id?: string | null) => references.institutions.find(row => row.id === id)?.name;
-  const broker = institution(references.accounts.find(row => row.id === accountId)?.institutionId);
   const assets = data?.assets ?? [];
-  const book = data?.book;
-  const remaining = book?.undisclosed.filter(row => row.amountMinor !== "0") ?? [];
-  const lots = book?.lots.filter(lot => lot.quantity !== "0" && (!purpose || purpose === lot.purpose)
-    && (!assetClass || assets.find(asset => asset.id === lot.assetId)?.category === assetClass)
-    && (!issuer || assets.find(asset => asset.id === lot.assetId)?.issuerId === issuer)
-    && (!maturity || (lot.terms && lot.terms.maturityOn <= maturity)) && (!assetFilter || lot.assetId === assetFilter)) ?? [];
-  const button = (mode: Mode, lot?: InvestmentLot) => <Button type="button" variant={mode === "buy" ? "default" : "outline"}
-    disabled={!book || !canWrite || !!error} onClick={() => book && setDraft({ mode, lot, book })}>{names[mode]}</Button>;
-  return <Card className="min-w-0">
-    <CardHeader>
-      <CardTitle><h2>Ativos e compras</h2></CardTitle>
-      <CardDescription>{broker} · Posição atual por lote. O valor informado permanece até o próximo reajuste.</CardDescription>
-    </CardHeader>
-    <CardContent className="grid min-w-0 gap-4 text-sm [overflow-wrap:anywhere]">
-      {error && <p role="alert">{error} <Button variant="outline" onClick={() => setRefresh(n => n + 1)}>Tentar novamente</Button></p>}
-      {!book && !error && <p role="status">Carregando lotes…</p>}
-      {book && <>
-        <div className="flex flex-wrap gap-2">{button("asset")}{assets.length > 0 && button("buy")}
-          {!!remaining.length && assets.length > 0 && button("opening")}</div>
-        {book.reconciliation && <p role="status">{BigInt(book.reconciliation.debitMinor) > 0n
-          ? <>O caixa contábil excede o extrato de {formatDate(book.reconciliation.on)} em {money(book.reconciliation.debitMinor)}. Se esse valor já estava aplicado, confirme a conciliação ao detalhar o saldo anterior.</>
-          : <>O caixa contábil está abaixo do extrato de {formatDate(book.reconciliation.on)}. Confira os lançamentos antes de iniciar os lotes.</>}</p>}
-        {!!remaining.length && <div><h3 className="font-medium">Saldo sem detalhamento</h3>
-          {remaining.map(row => <p key={row.category + row.purpose}>{purposes[row.purpose]} · {investmentCategoryLabels[row.category]} · {money(row.amountMinor)}</p>)}</div>}
-        {book.version > 0 && <p className="text-muted-foreground">Desde {formatDate(book.history[0].on)}, os novos extratos agregados servem para conferência. Atualize os valores diretamente nos lotes.</p>}
-        {book.lots.length > 0 && <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-          <label>Finalidade<NativeSelect className="w-full" value={purpose} onChange={e => setPurpose(e.target.value)}>
-            <option value="">Todas</option>{Object.entries(purposes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</NativeSelect></label>
-          <label>Classe<NativeSelect className="w-full" value={assetClass} onChange={e => setAssetClass(e.target.value)}>
-            <option value="">Todas</option>{investmentCategorySchema.options.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
-          <label>Ativo<NativeSelect className="w-full" value={assetFilter} onChange={e => setAssetFilter(e.target.value)}>
-            <option value="">Todos</option>{assets.map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {asset.code ?? asset.id.slice(0, 8)}</option>)}</NativeSelect></label>
-          <label>Emissor<NativeSelect className="w-full" value={issuer} onChange={e => setIssuer(e.target.value)}>
-            <option value="">Todos</option>{references.institutions.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</NativeSelect></label>
-          <label>Vencimento até<Input type="date" value={maturity} onChange={e => setMaturity(e.target.value)} /></label>
-        </div>}
-        {!lots.length && <p className="text-muted-foreground">Nenhum lote aberto nesta seleção.</p>}
-        {lots.map(lot => {
-          const asset = assets.find(row => row.id === lot.assetId);
-          if (!asset) return <p key={lot.id} role="alert">Catálogo desatualizado. <Button onClick={() => setRefresh(n => n + 1)}>Atualizar</Button></p>;
-          const terms = lot.terms;
-          return <article key={lot.id} className="grid min-w-0 gap-3 border-t pt-4">
-            <div className="flex flex-wrap justify-between gap-2">
-              <div><h3 className="font-medium">{asset.name} · {institution(asset.issuerId) ?? asset.type}</h3>
-                <p className="text-muted-foreground">{purposes[lot.purpose]} · {investmentCategoryLabels[asset.category]} · {formatDate(lot.contractedOn)} · {lot.id.slice(0, 8)}</p></div>
-              <strong className="font-mono text-base">{money(lot.valueMinor)}</strong>
-            </div>
-            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[["Quantidade", lot.quantity.replace(".", ",")], ["Custo restante", money(lot.costMinor)], ["Liquidez", lot.liquidity],
-                ["Último valor", formatDate(lot.valueOn)], ["Na curva", money(lot.curve?.valueMinor)], ["Mercado", money(lot.market?.valueMinor)],
-                ["Não realizado", money(lot.unrealizedMinor)], ["Realizado líquido", money(lot.realizedMinor)]].map(([label, value]) =>
-                <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
-            </dl>
-            {terms && <p>{terms.mode === "cdi_percent" ? terms.rate + "% do CDI" : modes[terms.mode] + " " + terms.rate + "% a.a."} · Vence em {formatDate(terms.maturityOn)}</p>}
-            <details><summary className="cursor-pointer py-2 font-medium">Condições e avaliações</summary>
-              <p>{[asset.type, asset.code, asset.series, asset.coupon].filter(Boolean).join(" · ")}</p>
-              {terms && <><p>Início {formatDate(terms.startsOn)} · {terms.convention} · {terms.payments}</p>
-                {terms.lockUntil && <p>Carência até {formatDate(terms.lockUntil)}</p>}
-                {terms.contract && <p>{terms.contract}</p>}
-                {terms.fixedReturnMinor && <p>Rendimento fixo contratado {money(terms.fixedReturnMinor)}</p>}
-                {terms.projection && <p>Projeção {money(terms.projection.amountMinor)} · {terms.projection.source} · {formatDate(terms.projection.on)} · {terms.projection.assumptions}</p>}</>}
-              <p>Principal restante {money(lot.principalMinor)}</p>
-              <p>Juros brutos recebidos {money(lot.interestMinor)}</p>
-              {([lot.market, lot.curve]).map((quote, index) => quote && <p key={index}>{index ? "Curva" : "Mercado"} · {formatDate(quote.on)} · {quote.reference} · {quote.net ? "Líquido" : "Bruto"} · {quote.executable ? "Oferta" : "Indicativo"} {quote.rate && "· " + quote.rate + "%"}</p>)}
-            </details>
-            <div className="flex flex-wrap gap-2">{button("valuation", lot)}{button("payment", lot)}{button("exit", lot)}{button("reclassify", lot)}{terms && button("terms", lot)}</div>
-          </article>;
-        })}
-        {book.history.length > 0 && <details><summary className="cursor-pointer py-2 font-medium">Histórico de operações</summary>
-          {[...book.history].reverse().map(event => <div key={event.id} className="border-t py-2">
-            {formatDate(event.on)} · {names[event.action.kind]} · {event.reference} · {event.source}
-            <p>Caixa {money(event.effect.cashMinor)} · Resultado {money(event.effect.realizedMinor)}</p>
-          </div>)}</details>}
-      </>}
-    </CardContent>
-    {draft && <LotDialog {...draft} assets={assets} accountId={accountId} references={references} csrf={csrf ?? ""}
-      close={() => setDraft(undefined)} saved={() => { setDraft(undefined); setRefresh(n => n + 1); refreshReport(); }} />}
+  const catalog = new Map(assets.map(asset => [asset.id, asset]));
+  const missingAssets = accounts.some(account => data?.books.get(account.accountId)?.lots.some(lot => !catalog.has(lot.assetId)));
+  const hasLots = accounts.some(account => data?.books.get(account.accountId)?.lots.length);
+  const single = accounts.length === 1 ? accounts[0] : undefined;
+  const button = (accountId: string, mode: Mode, lot?: InvestmentLot) => {
+    const book = data?.books.get(accountId);
+    return <Button type="button" size={mode === "asset" ? "sm" : "default"}
+      className={mode === "asset" ? "pointer-fine:min-h-8" : undefined} variant={mode === "buy" ? "default" : "outline"}
+      disabled={!book || !canWrite || error} onClick={() => book && setDraft({ accountId, mode, lot, book })}>
+      {mode === "asset" && <PlusIcon aria-hidden />}{names[mode]}
+    </Button>;
+  };
+  function tradeActions(id: string) {
+    return assets.length > 0 && <>
+      {button(id, "buy")}
+      {data?.books.get(id)?.undisclosed.some(row => row.amountMinor !== "0") && button(id, "opening")}
+    </>;
+  }
+  function renderLot(lot: InvestmentLot, accountId: string) {
+    const asset = catalog.get(lot.assetId);
+    if (!asset) return null;
+    const terms = lot.terms;
+    return <article key={lot.id} className="grid min-w-0 gap-3 border-t pt-4">
+      <div className="flex flex-wrap justify-between gap-2">
+        <div><h3 className="font-medium">{asset.name} · {institution(asset.issuerId) ?? asset.type}</h3>
+          <p className="text-muted-foreground">{purposes[lot.purpose]} · {investmentCategoryLabels[asset.category]} · {formatDate(lot.contractedOn)} · {lot.id.slice(0, 8)}</p></div>
+        <strong className="font-mono text-base">{money(lot.valueMinor)}</strong>
+      </div>
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[["Quantidade", lot.quantity.replace(".", ",")], ["Custo restante", money(lot.costMinor)], ["Liquidez", lot.liquidity],
+          ["Último valor", formatDate(lot.valueOn)], ["Na curva", money(lot.curve?.valueMinor)], ["Mercado", money(lot.market?.valueMinor)],
+          ["Não realizado", money(lot.unrealizedMinor)], ["Realizado líquido", money(lot.realizedMinor)]].map(([label, value]) =>
+          <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {terms && <p>{terms.mode === "cdi_percent" ? terms.rate + "% do CDI" : modes[terms.mode] + " " + terms.rate + "% a.a."} · Vence em {formatDate(terms.maturityOn)}</p>}
+      <details><summary className="cursor-pointer py-2 font-medium">Condições e avaliações</summary>
+        <p>{[asset.type, asset.code, asset.series, asset.coupon].filter(Boolean).join(" · ")}</p>
+        {terms && <><p>Início {formatDate(terms.startsOn)} · {terms.convention} · {terms.payments}</p>
+          {terms.lockUntil && <p>Carência até {formatDate(terms.lockUntil)}</p>}
+          {terms.contract && <p>{terms.contract}</p>}
+          {terms.fixedReturnMinor && <p>Rendimento fixo contratado {money(terms.fixedReturnMinor)}</p>}
+          {terms.projection && <p>Projeção {money(terms.projection.amountMinor)} · {terms.projection.source} · {formatDate(terms.projection.on)} · {terms.projection.assumptions}</p>}</>}
+        <p>Principal restante {money(lot.principalMinor)}</p>
+        <p>Juros brutos recebidos {money(lot.interestMinor)}</p>
+        {([lot.market, lot.curve]).map((quote, index) => quote && <p key={index}>{index ? "Curva" : "Mercado"} · {formatDate(quote.on)} · {quote.reference} · {quote.net ? "Líquido" : "Bruto"} · {quote.executable ? "Oferta" : "Indicativo"} {quote.rate && "· " + quote.rate + "%"}</p>)}
+      </details>
+      <div className="flex flex-wrap gap-2">{button(accountId, "valuation", lot)}{button(accountId, "payment", lot)}{button(accountId, "exit", lot)}{button(accountId, "reclassify", lot)}{terms && button(accountId, "terms", lot)}</div>
+    </article>;
+  }
+  const historical = to < todayCivil();
+  const rows = accounts.flatMap(account => {
+    const book = data?.books.get(account.accountId);
+    return investmentCategorySchema.options.flatMap(category => {
+      const { strategic, reserve, incomplete } = account.portfolio;
+      const main = strategic.byCategory[category];
+      const saved = reserve.byCategory[category];
+      const total = BigInt(main ?? 0) + BigInt(saved ?? 0);
+      const lots = (book?.lots ?? []).filter(lot => {
+        const asset = catalog.get(lot.assetId);
+        return lot.quantity !== "0" && asset?.category === category && (!purpose || purpose === lot.purpose)
+          && (!issuer || asset.issuerId === issuer) && (!maturity || (lot.terms && lot.terms.maturityOn <= maturity))
+          && (!assetFilter || lot.assetId === assetFilter);
+      });
+      const remaining = book?.undisclosed.filter(item => item.category === category && item.amountMinor !== "0") ?? [];
+      if ((assetClass && assetClass !== category) || ((purpose || issuer || maturity || assetFilter) && !lots.length)) return [];
+      if (!total && (historical || (!lots.length && !remaining.length))) return [];
+      return [{ id: account.accountId + category, account, category, main, saved, total, incomplete, lots, remaining }];
+    });
+  });
+  const status = error ? <p role="alert">Não foi possível consultar os lotes. <Button variant="outline" onClick={retry}>Tentar novamente</Button></p>
+    : !data ? <p role="status">Carregando lotes…</p> : null;
+  return <Card className="@container min-w-0 gap-0 px-5 pt-2 pb-4 [overflow-wrap:anywhere]">
+    <Tabs.Root value={tab} onValueChange={value => { measure(); setTab(String(value)); }}>
+      <div className="flex h-12 items-center justify-between gap-3 border-b">
+        <Tabs.List aria-label="Investimentos" className="relative flex h-full w-full justify-between gap-1 @xl:w-auto @xl:gap-6">
+          {[["positions", "Posições"], ["movements", "Movimentações"], ["history", "Histórico"]].map(([id, label]) =>
+            <Tabs.Tab key={id} value={id} className="text-xs font-medium text-muted-foreground outline-offset-2 motion-safe:transition-colors data-active:text-foreground @sm:px-2 @sm:text-sm">
+              {label}
+            </Tabs.Tab>)}
+          <Tabs.Indicator className="absolute bottom-0 left-0 h-0.5 w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)] rounded-full bg-primary motion-safe:transition-[translate,width] motion-safe:duration-200 motion-safe:ease-out" />
+        </Tabs.List>
+        {tab === "positions" && <div className="hidden @xl:block">{button(accounts[0].accountId, "asset")}</div>}
+      </div>
+      <div ref={body} className="overflow-clip [overflow-clip-margin:5px]">
+        <Tabs.Panel value="positions" keepMounted className={panelMotion}>
+          <div className="flex flex-wrap gap-2 [&>button]:my-2">
+            <div className="my-2 @xl:hidden">{button(accounts[0].accountId, "asset")}</div>
+            {single && tradeActions(single.accountId)}
+          </div>
+          {status}
+          {missingAssets && <p role="alert">Catálogo desatualizado. <Button onClick={retry}>Atualizar</Button></p>}
+          {accounts.map(({ accountId, name }) => {
+            const book = data?.books.get(accountId);
+            if (!book || (!book.version && !book.reconciliation)) return null;
+            return <div key={accountId} className="my-3 text-muted-foreground">
+              {!single && <strong>{name}</strong>}
+              {book.reconciliation && <p role="status">{BigInt(book.reconciliation.debitMinor) > 0n
+                ? <>O caixa contábil excede o extrato de {formatDate(book.reconciliation.on)} em {money(book.reconciliation.debitMinor)}. Se esse valor já estava aplicado, confirme a conciliação ao detalhar o saldo anterior.</>
+                : <>O caixa contábil está abaixo do extrato de {formatDate(book.reconciliation.on)}. Confira os lançamentos antes de iniciar os lotes.</>}</p>}
+              {book.version > 0 && <p>Desde {formatDate(book.history[0].on)}, os novos extratos agregados servem para conferência. Atualize os valores diretamente nos lotes.</p>}
+            </div>;
+          })}
+          {hasLots && <div className="grid gap-2 mb-3 @lg:grid-cols-2 @4xl:grid-cols-5 [&>label]:min-w-0">
+            <p className="col-span-full text-muted-foreground">Os filtros selecionam lotes atuais. Os totais são da classe inteira na data do relatório.</p>
+            <label>Finalidade<NativeSelect className="w-full" value={purpose} onChange={e => setPurpose(e.target.value)}>
+              <option value="">Todas</option>{Object.entries(purposes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</NativeSelect></label>
+            <label>Classe<NativeSelect className="w-full" value={assetClass} onChange={e => setAssetClass(e.target.value)}>
+              <option value="">Todas</option>{investmentCategorySchema.options.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
+            <label>Ativo<NativeSelect className="w-full" value={assetFilter} onChange={e => setAssetFilter(e.target.value)}>
+              <option value="">Todos</option>{assets.map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {asset.code ?? asset.id.slice(0, 8)}</option>)}</NativeSelect></label>
+            <label>Emissor<NativeSelect className="w-full" value={issuer} onChange={e => setIssuer(e.target.value)}>
+              <option value="">Todos</option>{references.institutions.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</NativeSelect></label>
+            <label>Vencimento até<Input type="date" value={maturity} onChange={e => setMaturity(e.target.value)} /></label>
+          </div>}
+          {!single && assets.length > 0 && <p className="py-3 text-muted-foreground">Selecione uma conta no cabeçalho para registrar compras ou detalhar o saldo anterior.</p>}
+          {rows.length ? <table className="block w-full table-fixed text-left tabular-nums @3xl:table">
+            <caption className="sr-only">Posições em {formatDate(to)} por classe e conta</caption>
+            <thead className="hidden text-muted-foreground @3xl:table-header-group">
+              <tr className="border-b [&>th]:py-3 [&>th]:pr-2 [&>th]:font-medium">
+                <th className="w-[25%]">Classe</th><th>Conta</th><th className="w-[22%]">Carteira estratégica</th><th>Reserva</th><th>Total</th>
+              </tr>
+            </thead>
+            <tbody className="block @3xl:table-row-group">
+              {rows.map(({ id, account, category, main, saved, total, incomplete, lots, remaining }) => {
+                const open = expanded.includes(id);
+                return <Fragment key={id}>
+                  <tr className="grid grid-cols-2 items-center gap-x-2 gap-y-2 border-b py-3 @3xl:table-row @3xl:[&>td]:py-3 @3xl:[&>td]:pr-2">
+                    <th scope="row" className="font-medium">
+                      <button type="button" aria-expanded={open} onClick={() => setExpanded(prev => open ? prev.filter(key => key !== id) : [...prev, id])}
+                        className="flex min-h-11 w-full items-center gap-2 text-left hover:text-primary">
+                        <ChevronDownIcon className={`size-4 shrink-0 text-muted-foreground ${open ? "" : "-rotate-90"}`} aria-hidden />
+                        {investmentCategoryLabels[category]}
+                      </button>
+                    </th>
+                    <td className="text-right text-muted-foreground @3xl:text-left @3xl:text-foreground">{account.name}</td>
+                    <td><span className="block text-xs text-muted-foreground @3xl:hidden">Carteira estratégica</span>{main && main !== "0" ? money(main) : "—"}</td>
+                    <td className="text-right @3xl:text-left"><span className="block text-xs text-muted-foreground @3xl:hidden">Reserva</span>{saved && saved !== "0" ? money(saved) : "—"}</td>
+                    <td className="col-span-2 font-semibold"><span className="text-muted-foreground @3xl:hidden">Total </span>{money(total.toString())}{incomplete && <span className="ml-1 text-xs font-normal text-muted-foreground">Parcial</span>}</td>
+                  </tr>
+                  {open && <tr className="block bg-muted/30 @3xl:table-row">
+                    <td colSpan={5} className="block p-4 @3xl:table-cell">
+                      <div className="grid min-w-0 gap-2">
+                        <p className="text-muted-foreground">{account.name} · Posição em {formatDate(account.referenceOn)}</p>
+                        {historical && <p>Os detalhes abaixo mostram os lotes e saldos atuais.</p>}
+                        {!!remaining.length && <h3 className="font-medium">Saldo sem detalhamento</h3>}
+                        {remaining.map(item => <p key={item.purpose} className="flex flex-wrap justify-between gap-2">{purposes[item.purpose]}<span>{money(item.amountMinor)}</span></p>)}
+                        {!lots.length && data && <p className="text-muted-foreground">Nenhum lote aberto nesta seleção.</p>}
+                        {lots.length > 0 && <p className="text-muted-foreground">O valor informado permanece até o próximo reajuste.</p>}
+                        {lots.map(lot => renderLot(lot, account.accountId))}
+                      </div>
+                    </td>
+                  </tr>}
+                </Fragment>;
+              })}
+            </tbody>
+          </table> : <p className="py-4 text-muted-foreground">Nenhuma posição nesta seleção.</p>}
+        </Tabs.Panel>
+        <Tabs.Panel value="movements" className={`pt-5 ${panelMotion}`}>
+          {movements}
+          {status}
+          {data && <OperationHistory accounts={accounts} books={data.books} from={from} to={to} />}
+        </Tabs.Panel>
+        <Tabs.Panel value="history" className={`pt-5 ${panelMotion}`} keepMounted>{history}</Tabs.Panel>
+      </div>
+    </Tabs.Root>
+    {draft && <LotDialog {...draft} assets={assets} references={references} csrf={csrf ?? ""}
+      close={() => setDraft(undefined)} saved={() => { setDraft(undefined); retry(); refreshReport(); }} />}
   </Card>;
 }
 

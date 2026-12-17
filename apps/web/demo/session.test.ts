@@ -36,8 +36,9 @@ test("as seis parcelas do Hermes aparecem nas faturas, inclusive no próximo ano
   assert.equal(installments.length, 6);
 });
 
-test("a interface valida escritas e o agente lê as alterações feitas pela interface", async () => {
-  const { client, ask } = await createDemo(new Date("2028-02-29T12:00:00Z"));
+test("a interface valida escritas e o agente lê as alterações feitas pela interface", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2028-02-29T12:00:00Z") });
+  const { client, ask } = await createDemo();
   const accounts = (await (await client.request("/api/v1/accounts")).json()).data;
   const categories = (await (await client.request("/api/v1/categories")).json()).data;
   const accountId = accounts.find((a: { type: string }) => a.type === "checking").id;
@@ -66,14 +67,17 @@ test("composição local exige nova versão após alterações concorrentes", as
     method: "POST", headers: { "idempotency-key": key }, body: JSON.stringify({ accountId, referenceOn, expectedPositionId,
       category: "fixed_income", fromPurpose: "strategic", toPurpose: "reserve", amountMinor: "10000" }),
   });
-  const results = await Promise.all([move("first", null), move("second", null)]);
+  assert.equal(before.portfolio.reserve.amountMinor, "900000");
+  assert.ok(before.reserve.coverageHundredths);
+  const positionId = before.accounts[0].positionId;
+  const results = await Promise.all([move("first", positionId), move("second", positionId)]);
   assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
   assert.equal(updates, 1);
   const updated = await load();
-  assert.equal(updated.portfolio.reserve.amountMinor, "10000");
+  assert.equal(updated.portfolio.reserve.amountMinor, "910000");
   assert.equal((await move("reviewed", updated.accounts[0].positionId)).status, 201);
   unsubscribe();
   const after = await load();
-  assert.equal(after.portfolio.reserve.amountMinor, "20000");
+  assert.equal(after.portfolio.reserve.amountMinor, "920000");
   assert.equal(after.knownFinancialWealthMinor, before.knownFinancialWealthMinor);
 });

@@ -4,19 +4,16 @@ import { useListArrival } from "@/hooks/use-list-arrival";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
-import { AnimatedPercentage } from "./animated-percentage";
-import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
-import { ExpenseDonutChart, MonthlyFinanceChart } from "./finance-charts";
-import { EmergencyReserve } from "./emergency-reserve";
-import { investmentAccounts, InvestmentAllocationCard, InvestmentCashSummary, WealthComposition } from "./investment-overview";
+import { DistributionDonut, MonthlyFinanceChart } from "./finance-charts";
+import { investmentAccounts, InvestmentSummaryCards } from "./investment-overview";
 import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { visibleTransactions } from "./transaction-list";
-import { chartCoordinate, magnitude } from "./finance-chart-data";
+import { magnitude } from "./finance-chart-data";
 import { DateRangeDialog, type DateRange } from "./date-range-select";
 import { financialReportPeriod, formatDate, formatCurrencyMinor, formatReportMonth, offsetReportMonth, reportPeriod, todayCivil, type ReportMonth, type ReportRange } from "@/components/finance-format";
 import type { CategoryReport } from "@finance/contracts";
@@ -26,6 +23,8 @@ export type DashboardSeriesPoint = Pick<ReportData, "from" | "to" | "incomeMinor
 export type DashboardCategory = Pick<CategoryReport, "currency" | "categoryId" | "categoryName" | "expenseMinor">;
 
 export type DashboardOverviewProps = {
+  csrf?: string;
+  refreshReport?: () => void;
   referencesLoading?: boolean;
   references: References;
   newTransactionIds?: string[];
@@ -40,7 +39,7 @@ export type DashboardOverviewProps = {
   financial?: boolean;
 };
 
-export function DashboardOverview({ referencesLoading = false, newTransactionIds = [], references, report, reportError, series, categories, analyticsLoading, analyticsUnavailable, period, periodStatus, financial = false }: DashboardOverviewProps) {
+export function DashboardOverview({ csrf, refreshReport, referencesLoading = false, newTransactionIds = [], references, report, reportError, series, categories, analyticsLoading, analyticsUnavailable, period, periodStatus, financial = false }: DashboardOverviewProps) {
   const listRoot = useListArrival(newTransactionIds);
   const balances = Object.entries(report?.balancesByCurrency ?? {});
   const incomes = Object.entries(report?.incomeMinorByCurrency ?? {});
@@ -74,18 +73,9 @@ export function DashboardOverview({ referencesLoading = false, newTransactionIds
     <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
       analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
 
-    {report?.investments && <div className="@container">
-      <div className="grid min-w-0 gap-4 @4xl:grid-cols-[1.15fr_1fr]">
-        <WealthComposition investment={report.investments} to={report.to} linked />
-        <EmergencyReserve investment={report.investments} accounts={investmentAccounts(report.investments, references)} />
-      </div>
-    </div>}
-    {report?.investments && report.investments.accounts.length > 0 && <div className="@container">
-      <div className="grid min-w-0 gap-4 @4xl:grid-cols-2">
-        <InvestmentAllocationCard incomplete={report.investments.portfolio.incomplete} allocation={report.investments.portfolio.strategic.byCategory} gainMinor={report.investments.portfolio.strategic.gainMinor} />
-        <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />
-      </div>
-    </div>}
+    {report?.investments && <InvestmentSummaryCards investment={report.investments}
+      accounts={investmentAccounts(report.investments, references)} categories={references.categories}
+      csrf={csrf} refreshReport={refreshReport} />}
 
     <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
       <Card className="gap-1">
@@ -250,33 +240,16 @@ function CategoryDistribution({ categories }: { categories: DashboardCategory[] 
 }
 
 function CategoryDistributionChart({ rows, currency, showCurrency }: { rows: (DashboardCategory & { amount: bigint })[]; currency: string; showCurrency: boolean }) {
-  const highlight = useChartHighlight();
-  const total = rows.reduce((sum, item) => sum + magnitude(item.amount), 0n);
-  const segments = useMemo(() => rows.map((item, index) => ({
+  const segments = rows.map((item, index) => ({
+    id: item.categoryId ?? JSON.stringify(item.categoryName),
     label: item.categoryName ?? "Sem categoria",
     amountMinor: item.expenseMinor,
     fill: categoryColors[index % categoryColors.length]!,
-  })), [rows]);
+  }));
 
   return <section aria-label={`Gastos por categoria em ${currency}`}>
     {showCurrency && <p className="mb-2 text-xs text-muted-foreground">{currency}</p>}
-    <div className="grid items-center gap-2 @min-[22rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <ExpenseDonutChart highlight={highlight} currency={currency} rows={segments} totalLabel="Total líquido" compact />
-      <ul className="divide-y divide-border">
-        {rows.map((item, index) => {
-          const segment = segments[index]!;
-          const textOpacity = chartTextOpacity(highlight.isDimmed(index));
-
-          return <li key={item.categoryId ?? JSON.stringify(item.categoryName)} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1.5 text-xs">
-            <span className="flex min-w-0 items-baseline gap-1.5"><span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: segment.fill }} /><span className={`min-w-0 break-words ${textOpacity}`}>{segment.label}</span></span>
-            <span className={`ml-auto flex min-w-0 flex-wrap justify-end gap-x-2 text-right font-mono tabular-nums ${textOpacity}`}>
-              <span className={item.amount < 0n ? "text-success" : "text-muted-foreground"}>{formatCurrencyMinor(item.expenseMinor, currency)}</span>
-              <AnimatedPercentage value={chartCoordinate(magnitude(item.amount), total)} />
-            </span>
-          </li>;
-        })}
-      </ul>
-    </div>
+    <DistributionDonut rows={segments} currency={currency} totalLabel="Total líquido" />
     {rows.some(item => item.amount < 0n) && <p className="mt-2 text-xs text-muted-foreground">Os percentuais usam valores absolutos quando há categorias com saldo negativo por reembolsos.</p>}
   </section>;
 }

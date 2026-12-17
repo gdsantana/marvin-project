@@ -62,7 +62,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
 
   const position = referenceOn ? history.find(row => row.referenceOn === referenceOn) : history[0];
   const previous = history.find(row => row.referenceOn === position?.previousOn);
-  return <Card>
+  return <Card className="rounded-none py-0 ring-0 [--card-spacing:0px]">
     <CardHeader className="flex flex-wrap items-start justify-between gap-3">
       <div className="grid gap-1">
         <CardTitle><h2>Histórico da carteira</h2></CardTitle>
