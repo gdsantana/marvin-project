@@ -1,0 +1,44 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "apps/landing/404.html"
+        ],
+        "createdAt": "2026-12-17T00:43:21.371Z",
+        "reason": "Codex verified in Chrome that the 404 text is #afb4bc on #09090b. The detector assumed white."
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "apps/landing/404.html"
+        ],
+        "createdAt": "2026-12-17T00:43:21.395Z",
+        "reason": "Codex verified that the shared h1 span gradient matches no elements on the 404 page."
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "apps/landing/index.html"
+        ],
+        "createdAt": "2026-12-17T00:43:21.418Z",
+        "reason": "Codex measured #instalar with at least 56px block padding and 16px inline inset from .wrap at 320px."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "apps/landing/index.html"
+        ],
+        "createdAt": "2026-12-17T00:43:21.442Z",
+        "reason": "Codex identified the colored .receipt edge as the embedded message in the simulated Discord conversation."
+      }
+    ]
+  }
+}
