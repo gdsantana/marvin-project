@@ -101,49 +101,49 @@ jobs:
           gh release upload "$RELEASE_TAG" install.sh --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload "$RELEASE_TAG" marvin-deploy.tar.gz --repo "$GITHUB_REPOSITORY"
 
-  deploy-public-site:
-    needs: release
-    if: needs.release.outputs.site_release == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout published release
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ needs.release.outputs.site_tag }}
-          persist-credentials: false
-      - name: Check Azion deployment state
-        env:
-          AZION_STATE: ${{ secrets.AZION_STATE }}
-          AZION_TOKEN: ${{ secrets.AZION_TOKEN }}
-        run: |
-          test -n "$AZION_TOKEN" || { echo 'Missing AZION_TOKEN secret' >&2; exit 1; }
-          test -n "$AZION_STATE" || { echo 'Missing AZION_STATE secret; recover the existing v6 state before deploying' >&2; exit 1; }
-          mkdir -p infra/azion/azion
-          printf '%s' "$AZION_STATE" > infra/azion/azion/azion.json
-          node -e 'const s=require("./infra/azion/azion/azion.json"); if (s.name!=="marvin-project" || !s["not-first-run"] || !s.deployments?.some(x=>x.id>0) || !s.environments?.some(x=>x.id>0) || !s.workloads?.some(x=>x.id>0)) { console.error("Incomplete Azion v6 state; refusing to create resources"); process.exit(1) }'
-      - name: Set up pnpm
-        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build:demo
-      - name: Prepare static site
-        run: cp -R apps/web/demo/.next/site infra/azion/www
-      - name: Install Azion CLI
-        env:
-          AZION_VERSION: 4.29.0
-          AZION_INSTALL_DIR: ${{ runner.temp }}/azion-bin
-        run: |
-          curl -fsSL https://cli.azion.app/install.sh -o "$RUNNER_TEMP/install-azion.sh"
-          bash "$RUNNER_TEMP/install-azion.sh"
-          echo "$AZION_INSTALL_DIR" >> "$GITHUB_PATH"
-      - name: Deploy to Azion
-        working-directory: infra/azion
-        env:
-          AZION_TOKEN: ${{ secrets.AZION_TOKEN }}
-        run: azion deploy --local --auto --no-prompt --no-color --timeout 5m --token "$AZION_TOKEN"
+#  deploy-public-site:
+#    needs: release
+#    if: needs.release.outputs.site_release == 'true'
+#    runs-on: ubuntu-latest
+#    permissions:
+#      contents: read
+#    steps:
+#      - name: Checkout published release
+#        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+#        with:
+#          ref: ${{ needs.release.outputs.site_tag }}
+#          persist-credentials: false
+#      - name: Check Azion deployment state
+#        env:
+#          AZION_STATE: ${{ secrets.AZION_STATE }}
+#          AZION_TOKEN: ${{ secrets.AZION_TOKEN }}
+#        run: |
+#          test -n "$AZION_TOKEN" || { echo 'Missing AZION_TOKEN secret' >&2; exit 1; }
+#          test -n "$AZION_STATE" || { echo 'Missing AZION_STATE secret; recover the existing v6 state before deploying' >&2; exit 1; }
+#          mkdir -p infra/azion/azion
+#          printf '%s' "$AZION_STATE" > infra/azion/azion/azion.json
+#          node -e 'const s=require("./infra/azion/azion/azion.json"); if (s.name!=="marvin-project" || !s["not-first-run"] || !s.deployments?.some(x=>x.id>0) || !s.environments?.some(x=>x.id>0) || !s.workloads?.some(x=>x.id>0)) { console.error("Incomplete Azion v6 state; refusing to create resources"); process.exit(1) }'
+#      - name: Set up pnpm
+#        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+#      - name: Set up Node.js
+#        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+#        with:
+#          node-version: 22
+#          cache: pnpm
+#      - run: pnpm install --frozen-lockfile
+#      - run: pnpm build:demo
+#      - name: Prepare static site
+#        run: cp -R apps/web/demo/.next/site infra/azion/www
+#      - name: Install Azion CLI
+#        env:
+#          AZION_VERSION: 4.29.0
+#          AZION_INSTALL_DIR: ${{ runner.temp }}/azion-bin
+#        run: |
+#          curl -fsSL https://cli.azion.app/install.sh -o "$RUNNER_TEMP/install-azion.sh"
+#          bash "$RUNNER_TEMP/install-azion.sh"
+#          echo "$AZION_INSTALL_DIR" >> "$GITHUB_PATH"
+#      - name: Deploy to Azion
+#        working-directory: infra/azion
+#        env:
+#          AZION_TOKEN: ${{ secrets.AZION_TOKEN }}
+#        run: azion deploy --local --auto --no-prompt --no-color --timeout 5m --token "$AZION_TOKEN"
