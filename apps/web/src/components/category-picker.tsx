@@ -57,7 +57,7 @@ export function CategoryPicker({ categories, type, name = "categoryId", label = 
     </Field>
     {(createCategory || action) && <div className="flex flex-wrap items-center gap-x-2">
     {createCategory && <Dialog open={open} onOpenChange={next => { if (!inFlight.current) { setOpen(next); if (next) setError(""); } }}>
-      <Button type="button" variant="ghost" disabled={disabled} className="min-h-11 self-start" onClick={() => { setError(""); setOpen(true); }}>Criar categoria</Button>
+      <Button type="button" variant="ghost" disabled={disabled} className="self-start" onClick={() => { setError(""); setOpen(true); }}>Criar categoria</Button>
       <DialogContent showCloseButton={false} initialFocus={nameRef} finalFocus={selectRef}>
         <DialogHeader><DialogTitle>Criar categoria</DialogTitle><DialogDescription>A categoria será salva mesmo se você cancelar a transação. Selecione uma categoria superior para criar uma subcategoria.</DialogDescription></DialogHeader>
         <form onSubmit={save} onChange={event => event.stopPropagation()} aria-busy={busy}>

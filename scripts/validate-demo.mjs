@@ -7,7 +7,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXE
 const origin = "http://127.0.0.1:8058";
 try {
   for (const width of [390, 1440]) {
-    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
+    const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width === 390, reducedMotion: "reduce" });
     page.setDefaultTimeout(8000);
     await page.clock.install({ time: new Date("2026-12-14T15:00:00Z") });
     const errors = [];
@@ -56,6 +56,22 @@ try {
     await page.getByText("Supermercado", { exact: true }).filter({ visible: true }).first().waitFor();
     await page.getByText("Compra parcelada", { exact: true }).filter({ visible: true }).first().waitFor();
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+    const checkHeight = async locator => {
+      await locator.waitFor();
+      assert.equal((await locator.boundingBox()).height, width === 390 ? 44 : 36, locator.toString());
+    };
+    const types = page.getByRole("group", { name: "Filtrar transações por tipo" });
+    const filters = button(/^Filtros/);
+    await checkHeight(page.getByPlaceholder("Descrição, categoria ou valor"));
+    await checkHeight(types);
+    for (const option of await types.getByRole("button").all()) await checkHeight(option);
+    await types.getByRole("button", { name: /^Despesas/ }).click();
+    await types.getByRole("button", { name: /^Despesas/, pressed: true }).waitFor();
+    await types.getByRole("button", { name: /^Todas/ }).click();
+    await checkHeight(filters);
+    await filters.click();
+    await checkHeight(page.getByLabel("Filtrar por conta"));
+    await page.keyboard.press("Escape");
     if (width > 1000) {
       const nav = page.getByRole("navigation", { name: "Navegação principal", exact: true });
       await nav.getByText("Contas").click();
@@ -78,7 +94,7 @@ try {
     await initial.waitFor();
     assert.equal(page.url(), origin + "/demo/");
     for (const [path, title] of [
-      ["investments", "Distribuição da carteira na abertura"], ["cards", "Seus cartões"],
+      ["investments", "Total investido"], ["cards", "Seus cartões"],
       ["statements", "Faturas dos cartões"], ["reports", "Evolução mensal"], ["settings", "Cadastros e configurações"],
     ]) {
       await page.goto(origin + "/demo/" + path + "/");

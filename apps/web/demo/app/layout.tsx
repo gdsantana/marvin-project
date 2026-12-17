@@ -7,7 +7,7 @@ import { DemoWorkspace } from "./demo-workspace";
 export const metadata = {
   title: "Demonstração | Marvin Finanças",
   description: "Explore o Marvin com dados fictícios e simule uma conversa com o Hermes.",
-  icons: { icon: "/favicon.svg" },
+  icons: { icon: "/marvin.webp", apple: "/marvin.webp" },
 };
 
 export default function Layout({ children }: { children: ReactNode }) {

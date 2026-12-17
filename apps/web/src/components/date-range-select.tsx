@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type RefObject } from "react";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -35,10 +36,10 @@ function DateRangeForm({ value, onChange, close }: { value: DateRange; onChange:
     </DialogHeader>
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="grid min-w-0 gap-2 text-sm">Data de início
-        <input required type="date" lang="pt-BR" value={draft.from} max={draft.to || undefined} onChange={event => setDraft(current => ({ ...current, from: event.target.value }))} className="min-h-11 min-w-0 w-full rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring" />
+        <Input required type="date" lang="pt-BR" value={draft.from} max={draft.to || undefined} onChange={event => setDraft(current => ({ ...current, from: event.target.value }))} />
       </label>
       <label className="grid min-w-0 gap-2 text-sm">Data de fim
-        <input required type="date" lang="pt-BR" value={draft.to} min={draft.from || undefined} onChange={event => setDraft(current => ({ ...current, to: event.target.value }))} className="min-h-11 min-w-0 w-full rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring" />
+        <Input required type="date" lang="pt-BR" value={draft.to} min={draft.from || undefined} onChange={event => setDraft(current => ({ ...current, to: event.target.value }))} />
       </label>
     </div>
     <DialogFooter>

@@ -4,12 +4,13 @@ import { WorkspaceLoadAlert, type LoadError } from "./workspace-load-alert";
 import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
-import { ArrowDownIcon, ArrowLeftIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { SegmentedControl } from "./ui/segmented-control";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
@@ -35,17 +36,6 @@ import { ActionDialog, type PluggyDuplicateMatch } from "./action-dialog";
 import { settingsActions, actionLabels, canPayStatement, openingDebtCards, statementStatusLabel, type Section, type Action, type AccountOption, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
 import { useRouter } from "next/navigation";
 import { financialReportPeriod, formatCurrencyMinor, formatDate, formatMinor, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
-
-const titles: Record<Section, { title: string; intro: string }> = {
-  settings: { title: "Configurações", intro: "Gerencie instituições, contas, cartões e categorias da plataforma." },
-  overview: { title: "Visão geral", intro: "" },
-  accounts: { title: "Contas", intro: "Instituições e contas que fazem parte da sua vida financeira." },
-  investments: { title: "Investimentos", intro: "" },
-  cards: { title: "Cartões", intro: "Acompanhe os saldos e limites disponíveis dos seus cartões." },
-  entries: { title: "Transações", intro: "" },
-  statements: { title: "Faturas", intro: "" },
-  reports: { title: "Relatórios", intro: "" },
-};
 
 function transactionKindLabel(kind: string) {
   switch (kind) {
@@ -74,7 +64,6 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const [homeRange, setHomeRange] = useState<ReportRange>("month");
   const [preferences, setPreferences] = useState(defaultDashboardPreferences);
   const [savingPreferences, setSavingPreferences] = useState(false);
-  const [slideMode, setSlideMode] = useState(false);
   const cycleStartDay = section === "overview" && preferences.periodMode === "financial" ? preferences.cycleStartDay : undefined;
   const reportRange = section === "overview" ? homeRange : range;
   const { from: reportFrom, to: reportTo } = cycleStartDay === undefined
@@ -299,7 +288,6 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   }
 
   const selectedAccount = accountId ? references.accounts.find(account => account.id === accountId && account.type !== "credit_card") : undefined;
-  const current = titles[section];
   const openTransactionAction = (action: "correct" | "reverse", transaction: TransactionOption) => { setSelectedTransaction(transaction); setSelectedForecast(null); setPendingReverseReview(null); setPendingPreview(null); setForm(action); };
   const openForecastAction = (action: "realizeForecast" | "cancelForecast", forecast: ExpenseForecastOption) => { setSelectedForecast(forecast); setSelectedTransaction(null); setPendingPreview(null); setForm(action); };
   const openStatementAction = (action: "close" | "payment", statementId?: string) => {
@@ -479,7 +467,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const referencesLoading = !hasData && !dataError;
   const historyLoading = loadedHistoryScope !== historyScope && !dataError;
 
-  return <AppShell createDisabled={!authenticated || showingPluggy || dataLoading || Boolean(dataError)} newTransactionDisabled={!authenticated || showingPluggy || !hasData || Boolean(dataError)} section={section} title={selectedAccount?.name ?? current.title} description={accountId ? "" : current.intro} compact={Boolean(accountId) || section === "statements"} showOperations={!accountId}
+  return <AppShell createDisabled={!authenticated || showingPluggy || dataLoading || Boolean(dataError)} newTransactionDisabled={!authenticated || showingPluggy || !hasData || Boolean(dataError)} section={section} accountName={selectedAccount?.name} showOperations={!accountId}
     accountControl={section === "investments" && <InvestmentAccountFilter investment={currentReport?.investments}
       references={references} value={investmentId} onChange={setInvestmentId} />}
     beforeTitle={accountId ? <Link href="/accounts" className="inline-flex min-h-11 w-fit items-center gap-1.5 rounded-sm text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
@@ -490,34 +478,16 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       : section === "statements" ? <DashboardPeriodSelect allowCustom range={statementRange} setRange={setStatementRange} label="Período das faturas" />
       : section === "overview" ? <div className="grid shrink-0 justify-items-center gap-x-3 gap-y-1 py-2 sm:flex sm:items-center md:grid lg:flex">
         <DashboardPeriodSelect range={homeRange} setRange={setHomeRange} cycleStartDay={cycleStartDay} datesTooltip />
-        <div role="group" aria-label="Modo de visualização" aria-busy={savingPreferences} className="relative isolate grid grid-cols-2 rounded-full bg-muted p-0.5">
-          <span aria-hidden="true" className={`pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-0.125rem)] rounded-full bg-background ${financial ? "translate-x-full" : "translate-x-0"} ${slideMode ? "motion-safe:transition-[translate] motion-safe:duration-180 motion-safe:ease-[cubic-bezier(0.77,0,0.175,1)]" : ""}`} />
-          {([["calendar", "Calendário"], ["financial", "Financeiro"]] as const).map(([periodMode, label]) => {
-            const selected = preferences.periodMode === periodMode;
-            return <Button key={periodMode} type="button" variant="ghost" disabled={!authenticated}
-              aria-label={`Mês ${label.toLocaleLowerCase("pt-BR")}`} aria-pressed={selected} aria-disabled={savingPreferences || undefined}
-              onClick={event => {
-                if (selected || savingPreferences) return;
-                setSlideMode(event.detail > 0);
-                void savePreferences({ periodMode });
-              }}
-              className="relative rounded-full px-2.5 text-sm text-muted-foreground aria-pressed:text-foreground pointer-fine:min-h-8 hover:bg-transparent">
-              {label}
-            </Button>;
-          })}
-        </div>
-        {pluggy.configured && <div role="group" aria-label="Fonte dos dados" className="flex rounded-full bg-muted p-0.5">
-          {([["marvin", "Marvin"], ["pluggy", "Pluggy"]] as const).map(([value, label]) =>
-            <Button key={value} variant="ghost" type="button" aria-pressed={pluggy.source === value}
-              onClick={() => pluggy.setSource(value)}
-              className="min-h-11 rounded-full px-3 text-sm aria-pressed:bg-background pointer-fine:min-h-8">
-              {label}
-            </Button>
-          )}
-        </div>}
+        <SegmentedControl label="Modo de visualização" busy={savingPreferences} disabled={!authenticated}
+          value={preferences.periodMode} onChange={periodMode => void savePreferences({ periodMode })}
+          items={[
+            { value: "calendar", label: "Calendário", accessibleLabel: "Mês calendário" },
+            { value: "financial", label: "Financeiro", accessibleLabel: "Mês financeiro" },
+          ]} />
+        {pluggy.configured && <SegmentedControl label="Fonte dos dados" value={pluggy.source} onChange={pluggy.setSource}
+          items={[{ value: "marvin", label: "Marvin" }, { value: "pluggy", label: "Pluggy" }]} />}
       </div>
       : section === "reports" || section === "investments" ? <DashboardPeriodSelect range={range} setRange={setRange} label={section === "reports" ? "Período do relatório" : "Período dos investimentos"} /> : undefined}
-    titleAction={section === "entries" && (!dataError || hasData) ? <a href="#previsoes" className="ml-auto hidden min-h-11 items-center gap-1.5 rounded-sm text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:inline-flex">Ver previsões<ArrowDownIcon aria-hidden="true" className="size-4" /></a> : undefined}
     onCreate={action => { setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(""); setForm(action); }}
     onSignOut={async () => {
       if (exit) return exit();
@@ -560,7 +530,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
             <Alert className="mb-4">
               <AlertDescription className="flex flex-wrap items-center gap-2">
                 <span>Vincule a dívida inicial ou corrija a fatura associada.</span>
-                <Button className="min-h-11" variant="outline" onClick={() => setForm("allocateOpeningDebt")}>{actionLabels.allocateOpeningDebt}</Button>
+                <Button variant="outline" onClick={() => setForm("allocateOpeningDebt")}>{actionLabels.allocateOpeningDebt}</Button>
               </AlertDescription>
             </Alert>}
           {section === "overview" && <DashboardOverview referencesLoading={referencesLoading} newTransactionIds={newTransactionIds}

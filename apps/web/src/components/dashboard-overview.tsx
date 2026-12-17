@@ -152,7 +152,7 @@ export function DashboardPeriodSelect({ label = "Período do resumo", datesToolt
   const anchor = range === "year" ? currentMonth : financial ? to : from;
   const presets: ReportRange[] = financial ? ["month", "last-month"] : ["month", "last-month", "year"];
   const periods = range === "custom" || presets.includes(range) ? presets : [range, ...presets];
-  const arrowClass = "inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-35 disabled:hover:bg-transparent pointer-fine:size-8";
+  const arrowClass = "inline-flex size-(--control-height) shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-35 disabled:hover:bg-transparent";
 
   function selectMonth(month: ReportMonth) {
     if (month === offsetReportMonth(currentMonth, 0)) props.setRange("month");
@@ -160,11 +160,11 @@ export function DashboardPeriodSelect({ label = "Período do resumo", datesToolt
     else props.setRange(month);
   }
 
-  const navigation = <div role="group" aria-label="Navegação por período" className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5">
+  const navigation = <div role="group" aria-label="Navegação por período" className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted">
     <button type="button" aria-label={financial ? "Ciclo anterior" : "Mês anterior"} className={arrowClass} disabled={Boolean(custom) || anchor.slice(0, 7) <= "0001-01"} onClick={() => selectMonth(offsetReportMonth(anchor, -1))}>
-      <ChevronLeftIcon className="size-4" aria-hidden="true" />
+      <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
     </button>
-    <NativeSelect ref={selectRef} className={`${custom ? "w-24 min-[360px]:w-28" : "w-20 min-[360px]:w-24"} [&>svg]:hidden [&>select]:rounded-full [&>select]:border-transparent [&>select]:bg-transparent [&>select]:px-1 [&>select]:text-center [&>select]:text-sm [&>select]:font-medium [&>select:hover]:bg-background pointer-fine:[&>select]:min-h-8`} aria-label={label} aria-describedby={datesId} title={custom ? `${formatDate(from)} a ${formatDate(to)}` : undefined} value={range} onChange={event => {
+    <NativeSelect ref={selectRef} className={`${custom ? "w-24 min-[360px]:w-28" : "w-20 min-[360px]:w-24"} [&>svg]:hidden [&>select]:border-transparent [&>select]:bg-transparent [&>select]:px-1 [&>select]:text-center [&>select]:text-sm [&>select]:font-medium [&>select:hover]:bg-background`} aria-label={label} aria-describedby={datesId} title={custom ? `${formatDate(from)} a ${formatDate(to)}` : undefined} value={range} onChange={event => {
       const value = event.target.value;
       if (value === "edit-custom") setCustomOpen(true);
       else if (value !== "custom") props.setRange(value as ReportRange);
@@ -178,7 +178,7 @@ export function DashboardPeriodSelect({ label = "Período do resumo", datesToolt
       {props.allowCustom && <NativeSelectOption value="edit-custom">Período personalizado…</NativeSelectOption>}
     </NativeSelect>
     <button type="button" aria-label={financial ? "Próximo ciclo" : "Próximo mês"} className={arrowClass} disabled={Boolean(custom) || (financial ? anchor.slice(0, 7) >= "9999-12" : anchor >= currentMonth)} onClick={() => selectMonth(offsetReportMonth(anchor, 1))}>
-      <ChevronRightIcon className="size-4" aria-hidden="true" />
+      <ChevronRightIcon className="size-3.5" aria-hidden="true" />
     </button>
   </div>;
   return <>

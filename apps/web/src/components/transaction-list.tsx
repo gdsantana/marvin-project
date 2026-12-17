@@ -7,7 +7,9 @@ import { ArrowDownIcon, SearchIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "./ui/segmented-control";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { formatDate, formatMinor } from "@/components/finance-format";
 import type { TransactionOption } from "@/components/workspace-types";
@@ -96,24 +98,24 @@ export function TransactionList({ loading = false, rows, newTransactionIds = [],
   return <div ref={listRoot}><section aria-busy={loading} aria-label="Extrato de transações" className="flex flex-col gap-3">
     <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
       <label className="relative block min-w-0 flex-1">
-        <SearchIcon aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <span className="sr-only">Buscar transação, categoria ou valor</span>
-        <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Descrição, categoria ou valor" className="min-h-11 w-full rounded-lg border border-input bg-background pl-10 pr-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring" />
+        <Input value={query} onChange={event => setQuery(event.target.value)} placeholder="Descrição, categoria ou valor" className="pl-8" />
       </label>
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <div className="flex max-w-full flex-wrap gap-1 rounded-lg bg-muted p-0.5" role="group" aria-label="Filtrar transações por tipo">
-          {(["all", "income", "expense"] as const).map(value => <Button key={value} type="button" size="sm" variant={filter === value ? "secondary" : "ghost"} className={`gap-1.5 px-2 text-xs sm:px-3 ${filter === value ? "bg-background text-foreground" : "text-muted-foreground"}`} aria-pressed={filter === value} onClick={() => setFilter(value)}>
-            {value === "all" ? "Todas" : value === "income" ? "Receitas" : "Despesas"}
-            <span className="font-mono text-[10px] tabular-nums text-muted-foreground max-[379px]:hidden">{counts[value]}</span>
-          </Button>)}
-        </div>
+      <div className="flex items-center gap-2">
+        <SegmentedControl className="flex-1" label="Filtrar transações por tipo" value={filter} onChange={setFilter}
+          items={[
+            { value: "all", label: "Todas", count: counts.all },
+            { value: "income", label: "Receitas", count: counts.income },
+            { value: "expense", label: "Despesas", count: counts.expense },
+          ]} />
         <Popover.Root>
-          <Popover.Trigger render={<Button type="button" variant={extraFilterCount ? "secondary" : "outline"} className="gap-1.5 px-2.5 text-xs sm:px-3" />}>
-            <SlidersHorizontalIcon aria-hidden="true" className="size-3.5" />Filtros{extraFilterCount > 0 && <span className="font-mono tabular-nums">{extraFilterCount}</span>}
+          <Popover.Trigger render={<Button type="button" variant={extraFilterCount ? "secondary" : "outline"} />}>
+            <SlidersHorizontalIcon aria-hidden="true" className="size-3.5" /><span className="max-[409px]:sr-only">Filtros</span>{extraFilterCount > 0 && <span className="font-mono text-[10px] tabular-nums">{extraFilterCount}</span>}
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Positioner align="end" sideOffset={8} collisionPadding={12} className="z-30">
-              <Popover.Popup className="grid w-72 max-w-[calc(100vw-1.5rem)] gap-3 rounded-xl border border-border bg-popover p-3 text-popover-foreground">
+              <Popover.Popup className="menu-surface grid w-72 max-w-[calc(100vw-1.5rem)] gap-3 p-3">
                 <Popover.Title className="text-sm font-medium">Filtros de transações</Popover.Title>
                 <label className="grid gap-1 text-sm">Conta
                   <NativeSelect aria-label="Filtrar por conta" value={accountId} onChange={event => setAccountId(event.target.value)} className="w-full"><NativeSelectOption value="">Todas as contas</NativeSelectOption>{accounts.map(([id, name]) => <NativeSelectOption key={id} value={id}>{name}</NativeSelectOption>)}</NativeSelect>
@@ -137,7 +139,7 @@ export function TransactionList({ loading = false, rows, newTransactionIds = [],
           <h2 className="font-medium">Lançamentos</h2>
           <p className="text-xs tabular-nums text-muted-foreground" role="status">{loading ? "Carregando…" : `${filteredRows.length} ${filteredRows.length === 1 ? "transação" : "transações"}`}</p>
         </div>
-        <a href="#previsoes" className="ml-auto inline-flex min-h-11 items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:hidden">Ver previsões<ArrowDownIcon aria-hidden="true" className="size-3.5" /></a>
+        <a href="#previsoes" className="ml-auto inline-flex min-h-11 items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:text-sm">Ver previsões<ArrowDownIcon aria-hidden="true" className="size-3.5" /></a>
       </div>
 
     <div>{loading ? <ListSkeleton rows={3} rowClassName="min-h-28 xl:min-h-16" /> : !filteredRows.length ? <Empty><EmptyDescription>{rows.length ? "Nenhuma transação corresponde aos filtros." : empty}</EmptyDescription>{hasFilters && <Button type="button" variant="outline" onClick={clearFilters}>Limpar filtros</Button>}</Empty> : <>
@@ -189,5 +191,5 @@ function TransactionMeta({ row }: { row: TransactionOption }) {
 
 function ActionButtons({ row, rows: _rows, actions }: { row: TransactionOption; rows: TransactionOption[]; actions: NonNullable<Props["transactionActions"]> }) {
   if (row.kind === "investment") return null;
-  return <div className="mt-2 flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => actions.correct(row)}>Corrigir dados ou categoria</Button>{row.canReverse && <Button type="button" size="sm" variant="outline" onClick={() => actions.reverse(row)}>Cancelar lançamento</Button>}</div>;
+  return <div className="mt-2 flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={() => actions.correct(row)}>Corrigir dados ou categoria</Button>{row.canReverse && <Button type="button" variant="outline" onClick={() => actions.reverse(row)}>Cancelar lançamento</Button>}</div>;
 }

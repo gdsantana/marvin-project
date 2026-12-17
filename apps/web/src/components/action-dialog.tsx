@@ -9,6 +9,7 @@ import { ChevronDown, XIcon } from "lucide-react";
 import { type FormEvent, createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "./ui/segmented-control";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -77,7 +78,7 @@ function TransactionAmountField({ action }: { action: "income" | "expense" | "pu
 function TransactionCategory({ action, categories }: { action: "income" | "expense"; categories: CategoryOption[] }) {
   const [split, setSplit] = useState(false);
   const disabled = useContext(PendingContext);
-  const splitAction = action === "expense" && <Button type="button" variant="ghost" className="min-h-11" onClick={() => setSplit(!split)}>{split ? "Usar uma categoria" : "Dividir entre categorias"}</Button>;
+  const splitAction = action === "expense" && <Button type="button" variant="ghost" onClick={() => setSplit(!split)}>{split ? "Usar uma categoria" : "Dividir entre categorias"}</Button>;
   return <div className="grid gap-2 sm:col-span-2">
     <input type="hidden" name="allocationMode" value={action === "expense" && split ? "split" : "single"} />
     {action === "expense" && split ? <><CategorySplits categories={categories} type={action} /><div>{splitAction}</div></> : <CategoryPicker categories={categories} type={action} disabled={disabled} action={splitAction} />}
@@ -129,9 +130,10 @@ function TransactionKindPicker({ action, setAction, clearPreview, busy }: { acti
     clearPreview();
     setAction(next);
   };
-  return <div role="group" aria-label="Tipo de registro" className="grid grid-cols-2 gap-1 rounded-xl bg-background p-1 min-[375px]:grid-cols-[1fr_1fr_minmax(7rem,1.15fr)]">
-    {(["expense", "income"] as const).map(kind => <Button key={kind} type="button" disabled={busy} aria-pressed={action === kind || (action === "purchase" && kind === "expense")} onClick={() => choose(kind)} variant={action === kind || (action === "purchase" && kind === "expense") ? "secondary" : "ghost"} className={`min-h-11 ${(action === kind || action === "purchase") && kind === "expense" ? "text-destructive" : ""}`}>{kind === "expense" ? "Despesa" : "Receita"}</Button>)}
-    <NativeSelect aria-label="Outros tipos de registro" disabled={busy} value="" onChange={event => { if (event.target.value) { clearPreview(); setAction(event.target.value as Action); } }} className="col-span-2 min-h-11 w-full bg-background min-[375px]:col-span-1">
+  return <div className="grid gap-2 min-[375px]:grid-cols-[minmax(0,2fr)_minmax(6rem,1fr)]">
+    <SegmentedControl label="Tipo de registro" disabled={busy} value={action === "purchase" ? "expense" : action}
+      onChange={choose} items={[{ value: "expense", label: "Despesa", destructive: true }, { value: "income", label: "Receita" }]} />
+    <NativeSelect aria-label="Outros tipos de registro" disabled={busy} value="" onChange={event => { if (event.target.value) { clearPreview(); setAction(event.target.value as Action); } }} className="min-w-0 w-full">
       <option value="">Outros</option>
       {transactionActions.filter(kind => kind !== "income" && kind !== "expense").map(kind => <option key={kind} value={kind}>{actionLabels[kind]}</option>)}
     </NativeSelect>
@@ -249,7 +251,7 @@ function OpeningDebtUnavailable({ accounts, onCorrectBalance }: { accounts: Acco
     </ul>
     {hasNonnegativeBalance && <>
       <p className="text-muted-foreground">Se a dívida já existia na abertura e o saldo foi cadastrado incorretamente, corrija o saldo inicial e volte para vincular.</p>
-      <Button type="button" variant="outline" className="min-h-11 justify-self-start" onClick={onCorrectBalance}>{actionLabels.correctOpeningBalance}</Button>
+      <Button type="button" variant="outline" className="justify-self-start" onClick={onCorrectBalance}>{actionLabels.correctOpeningBalance}</Button>
     </>}
   </div>;
 }
@@ -285,7 +287,7 @@ function OpeningDebtFields({ references }: { references: References }) {
       <FormField key={source.id} label="Motivo da correção" name="reason" className="sm:col-span-2" />
     </> : <div className="grid min-w-0 gap-2 sm:col-span-2">
       <FormField label="Valor pendente" name="amountMinor" placeholder="800,00" value={amount} onChange={event => updateAmount(event.target.value)} />
-      <Button type="button" variant="outline" className="min-h-11 justify-self-start" disabled={busy || !fullAmount} onClick={() => updateAmount(fullAmount)}>Usar valor inicial inteiro</Button>
+      <Button type="button" variant="outline" className="justify-self-start" disabled={busy || !fullAmount} onClick={() => updateAmount(fullAmount)}>Usar valor inicial inteiro</Button>
     </div>}
     <Field orientation="horizontal" className="sm:col-span-2">
       <Input id="confirms-outstanding-debt" name="confirmsOutstandingDebt" type="checkbox" required className="size-5 min-h-5 w-5" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />

@@ -28,10 +28,13 @@ const mobileNavigation = navigation.filter(item => ["overview", "entries", "repo
 const mobileNew = { id: "new", icon: PlusCircleIcon } as const;
 const moreNavigation = navigation.filter(item => !mobileNavigation.some(link => link.id === item.id));
 
-export function AppShell({ section, title, description, compact = false, headerControl, accountControl, beforeTitle, titleAction, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, children }: { section: Section; title: string; description: string; compact?: boolean; headerControl?: ReactNode; accountControl?: ReactNode; beforeTitle?: ReactNode; titleAction?: ReactNode; showOperations?: boolean; onCreate: (action: Action) => void; onSignOut: () => void; createDisabled?: boolean; newTransactionDisabled?: boolean; children: ReactNode }) {
+export function AppShell({ section, accountName, headerControl, accountControl, beforeTitle, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, children }: {
+  section: Section; accountName?: string; headerControl?: ReactNode; accountControl?: ReactNode; beforeTitle?: ReactNode;
+  showOperations?: boolean; onCreate: (action: Action) => void; onSignOut: () => void; createDisabled?: boolean;
+  newTransactionDisabled?: boolean; children: ReactNode;
+}) {
   const pathname = usePathname();
-  const isOverview = section === "overview";
-  const compactContent = compact || section === "reports" || section === "investments";
+  const title = section === "overview" ? "Visão geral" : navigation.find(item => item.id === section)?.label;
   return <div className="min-h-dvh md:grid md:grid-cols-[12rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)]">
     <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:p-3 focus:text-primary-foreground">Ir para o conteúdo</a>
     <aside className="sticky top-0 hidden h-dvh flex-col border-r border-sidebar-border bg-sidebar md:flex">
@@ -44,23 +47,20 @@ export function AppShell({ section, title, description, compact = false, headerC
       </nav>
       <nav aria-label="Configurações e sessão" className="grid shrink-0 gap-1 px-3 py-2 xl:pb-4">
         <Link href={settingsNavigation.href} aria-current={section === settingsNavigation.id ? "page" : undefined} className={cn(sidebarLinkClass, "text-muted-foreground")}><SettingsIcon className="size-4 shrink-0" aria-hidden="true" />{settingsNavigation.label}</Link>
-        <Button variant="ghost" onClick={onSignOut} className="justify-start gap-2 px-2 font-normal text-muted-foreground xl:gap-3 xl:px-3"><LogOutIcon className="size-4" aria-hidden="true" />Sair</Button>
+        <Button variant="ghost" onClick={onSignOut} className="min-h-11 justify-start gap-2 px-2 text-sm font-normal text-muted-foreground xl:gap-3 xl:px-3"><LogOutIcon className="size-4" aria-hidden="true" />Sair</Button>
       </nav>
     </aside>
     <div className="min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-0">
       <header className="sticky top-0 z-20 bg-sidebar/95 backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-sidebar-border">
         <div className={cn("mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-6", accountControl && "flex-wrap gap-y-1 py-2 xl:flex-nowrap")}>
           <Link href="/" aria-label="Marvin, início" className="flex min-w-0 items-center gap-2 md:hidden">
-            {section === "entries" ? <span className="hidden min-[360px]:contents"><Brand /></span> : section === "investments" ? <span className="hidden min-[440px]:contents"><Brand /></span> : <Brand />}
-            {isOverview ? <span className="text-sm font-semibold">Marvin Finanças</span> : <span className="min-w-0">
-              <span className="block font-mono text-[10px] tracking-widest text-muted-foreground">MARVIN</span>
-              <span className={cn("block text-xl font-medium tracking-tight [overflow-wrap:anywhere]", section === "entries" && "max-[359px]:text-base", section === "investments" && "max-[359px]:text-sm")}>{title}</span>
-            </span>}
+            <Brand />
+            <span className="text-sm font-semibold">Marvin Finanças</span>
           </Link>
           {headerControl}
           <div className={cn("ml-auto min-w-0 items-center gap-2", accountControl ? "flex w-full lg:w-auto" : "hidden md:flex")}>
             {accountControl}
-            {showOperations && <NativeSelect disabled={createDisabled} aria-label="Outras operações" value="" onChange={event => { if (event.target.value) onCreate(event.target.value as Action); }} className="w-40 max-[360px]:w-36 max-[360px]:[&>select]:pl-1.5 max-[360px]:[&>select]:text-xs [&>select]:border-sidebar-border [&>select]:bg-transparent [&>select]:text-sm [&>select:hover]:bg-muted pointer-fine:[&>select]:min-h-9">
+            {showOperations && <NativeSelect disabled={createDisabled} aria-label="Outras operações" value="" onChange={event => { if (event.target.value) onCreate(event.target.value as Action); }} className="w-40 max-[360px]:w-36 max-[360px]:[&>select]:pl-1.5 max-[360px]:[&>select]:text-xs [&>select]:border-sidebar-border [&>select]:bg-transparent [&>select]:text-sm [&>select:hover]:bg-muted">
               <NativeSelectOption value="" disabled>Outras operações</NativeSelectOption>
               {accountControl && <NativeSelectOptGroup label="Investimentos">
                 <NativeSelectOption value="account">Cadastrar conta</NativeSelectOption>
@@ -70,19 +70,15 @@ export function AppShell({ section, title, description, compact = false, headerC
                 {group.actions.filter(action => !accountControl || action !== "transfer").map(action => <NativeSelectOption key={action} value={action}>{actionLabels[action]}</NativeSelectOption>)}
               </NativeSelectOptGroup>)}
             </NativeSelect>}
-            <Button type="button" aria-haspopup="dialog" disabled={newTransactionDisabled} onClick={event => { event.currentTarget.focus(); onCreate("expense"); }} className="hidden gap-1.5 px-3 md:inline-flex pointer-fine:min-h-9"><PlusIcon className="size-3.5" aria-hidden="true" />Nova transação</Button>
+            <Button type="button" aria-haspopup="dialog" disabled={newTransactionDisabled} onClick={event => { event.currentTarget.focus(); onCreate("expense"); }} className="hidden md:inline-flex"><PlusIcon className="size-3.5" aria-hidden="true" />Nova transação</Button>
           </div>
         </div>
       </header>
-      <main id="main-content" tabIndex={-1} className={cn("mx-auto max-w-7xl px-4 outline-none sm:px-6", isOverview || compactContent || section === "entries" ? "py-4" : "py-6")}>
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-7xl px-4 py-4 outline-none sm:px-6">
         {beforeTitle}
-        {isOverview ? <h1 className="sr-only">{title}</h1> : <div className={cn("flex flex-col gap-2", compactContent ? "md:mb-4" : section === "entries" ? "md:mb-3" : "mb-6")}>
-          <div className={titleAction ? "flex items-center justify-between gap-3" : undefined}>
-            <h1 className="sr-only text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] md:not-sr-only lg:text-3xl">{title}</h1>
-            {titleAction}
-          </div>
-          {description && <p className="hidden max-w-2xl text-sm leading-6 text-muted-foreground md:block">{description}</p>}
-        </div>}
+        <h1 className={accountName ? "mb-4 text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] lg:text-3xl" : "sr-only"}>
+          {accountName ?? title}
+        </h1>
         <div key={pathname} className="page-enter">{children}</div>
       </main>
     </div>

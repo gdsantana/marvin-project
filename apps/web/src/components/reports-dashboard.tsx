@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { CategorySpendingList } from "./category-spending-list";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "./ui/segmented-control";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ChartSkeleton, CategorySkeleton } from "./workspace-skeleton";
 import { InvestmentCashSummary } from "./investment-overview";
@@ -125,10 +126,8 @@ function CategoryBreakdown({ currency, categories, loading, range, from, to, rel
   return <Card id={`spending-by-category-${currency}`} className="min-w-0 scroll-mt-20">
     <CardHeader className="gap-2">
       <CardTitle><h3>Gastos por categoria</h3></CardTitle>
-      <div role="group" aria-label="Visualização dos gastos por categoria" className="inline-flex w-fit max-w-full flex-wrap gap-0.5 rounded-lg bg-muted p-0.5">
-        <Button variant="ghost" type="button" aria-pressed={mode === "distribution"} onClick={() => setMode("distribution")} className="pointer-fine:min-h-8 aria-pressed:bg-background">Distribuição</Button>
-        <Button variant="ghost" type="button" aria-pressed={mode === "comparison"} onClick={() => setMode("comparison")} className="pointer-fine:min-h-8 aria-pressed:bg-background">Comparação</Button>
-      </div>
+      <SegmentedControl label="Visualização dos gastos por categoria" value={mode} onChange={setMode}
+        items={[{ value: "distribution", label: "Distribuição" }, { value: "comparison", label: "Comparação" }]} />
     </CardHeader>
     <CardContent className="@container" aria-busy={loading}>
       {mode === "comparison" ? <CategoryComparison key={`${from}:${to}`} currency={currency} current={rows} range={range} from={from} to={to} loading={loading} reloadToken={reloadToken} /> : loading && rows.length === 0 ? <CategorySkeleton /> : <CategorySpendingList rows={rows} currency={currency} />}

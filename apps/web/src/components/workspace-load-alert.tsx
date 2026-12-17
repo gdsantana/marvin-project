@@ -34,7 +34,7 @@ export function WorkspaceLoadAlert({ resources, onRetry }: { resources: Resource
         </AlertDescription>
       </div>
     </div>
-    {failed.length > 0 && <Button type="button" variant="outline" className="w-full px-3 sm:w-auto" onClick={onRetry}>
+    {failed.length > 0 && <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={onRetry}>
       <RefreshCwIcon aria-hidden="true" />Tentar novamente
     </Button>}
   </Alert>;

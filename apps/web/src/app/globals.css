@@ -94,6 +94,18 @@
 
 }
 
+/* docs/adr/0021-control-sizing.md */
+:root {
+  --control-height: 2.75rem;
+  --control-font-size: 1rem;
+}
+@media (min-width: 64rem) and (pointer: fine) {
+  :root {
+    --control-height: 2.25rem;
+    --control-font-size: 0.875rem;
+  }
+}
+
 @layer base {
   * { @apply border-border; }
   input, textarea, select { font: inherit; font-size: 16px; }
@@ -130,4 +142,97 @@ button { user-select: none; -webkit-user-select: none; }
   .new-transaction { animation-name: page-enter; animation-duration: 150ms !important; }
   .page-enter { animation-duration: 150ms !important; }
   [data-slot="skeleton"] { animation: none; }
+}
+
+/* The filter popover and the native select picker share the same surface. */
+@utility menu-surface {
+  @apply rounded-xl border border-border bg-popover text-popover-foreground;
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select[data-slot="native-select"] {
+    &,
+    &::picker(select) {
+      appearance: base-select;
+    }
+
+    & {
+      field-sizing: fixed;
+      align-items: center;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    &::picker-icon {
+      display: none;
+    }
+
+    &::picker(select) {
+      @apply menu-surface;
+      margin-block: 0.5rem;
+      padding: 0.25rem;
+      width: max-content;
+      min-width: anchor-size(width);
+      max-width: calc(100vw - 1.5rem);
+      max-height: min(22rem, 45dvh);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      font: 400 0.875rem/1.4 var(--font-sans);
+      text-align: left;
+      white-space: normal;
+    }
+
+    & option {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: var(--control-height);
+      padding: 0.375rem 0.625rem;
+      border-radius: var(--radius);
+      overflow-wrap: anywhere;
+      background: transparent;
+      color: var(--popover-foreground);
+      font: inherit;
+      font-size: 0.875rem;
+    }
+
+    & option:checked:enabled {
+      background: color-mix(in oklab, var(--primary) 10%, transparent);
+      color: var(--primary);
+      font-weight: 500;
+    }
+
+    & option:is(:hover, :focus-visible):enabled {
+      background: color-mix(in oklab, var(--foreground) 10%, transparent);
+    }
+
+    & option:disabled {
+      color: var(--muted-foreground);
+    }
+
+    & option::checkmark {
+      order: 1;
+      margin-inline-start: auto;
+      color: var(--primary);
+    }
+
+    & option:disabled[value=""] {
+      display: none;
+    }
+
+    & optgroup {
+      padding: 0;
+      color: var(--muted-foreground);
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+
+    & optgroup + optgroup {
+      margin-top: 0.25rem;
+      border-top: 1px solid var(--border);
+      padding-top: 0.25rem;
+    }
+  }
 }

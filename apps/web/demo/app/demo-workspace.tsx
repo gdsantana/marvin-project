@@ -92,7 +92,7 @@ function Hermes({ demo }: { demo: Demo }) {
   }
 
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger render={<Button className="rounded-md bg-primary text-primary-foreground hover:bg-primary/90" />}>
+    <DialogTrigger render={<Button className="bg-primary text-primary-foreground hover:bg-primary/90" />}>
       <BotIcon /><span className="hidden sm:inline">Conversar com</span> Hermes
     </DialogTrigger>
     <DialogContent className="top-auto bottom-4 flex translate-y-0 flex-col gap-0 rounded-lg bg-card p-0 sm:right-6 sm:bottom-6 sm:left-auto sm:max-w-md sm:translate-x-0">
@@ -114,8 +114,8 @@ function Hermes({ demo }: { demo: Demo }) {
       </div>
       <div className="shrink-0 space-y-3 border-t bg-popover p-3">
         <div role="group" aria-label="Mensagens sugeridas" className="flex flex-wrap gap-1.5">
-          {suggestions.map(([prompt, label, Icon]) => <Button key={prompt} variant="outline" size="sm"
-            className="min-h-10 gap-1.5 rounded-full bg-transparent px-2.5 text-xs font-normal hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
+          {suggestions.map(([prompt, label, Icon]) => <Button key={prompt} variant="outline"
+            className="bg-transparent hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
             disabled={busy} title={prompts[prompt]} aria-pressed={draft === prompt}
             onClick={() => {
               setDraft(draft === prompt ? null : prompt);
@@ -136,7 +136,7 @@ function Hermes({ demo }: { demo: Demo }) {
               }
             }} />
           <Button type="submit" size="icon" aria-label="Enviar mensagem" disabled={!draft || busy}
-            className="rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100">
+            className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100">
             <ArrowUpIcon className="size-5" />
           </Button>
         </form>

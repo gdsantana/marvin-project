@@ -54,11 +54,11 @@ export function LoginForm() {
         <FieldGroup>
           <Field data-disabled={busy}>
             <FieldLabel htmlFor="username">Usuário</FieldLabel>
-            <Input id="username" name="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} className="h-12 px-3" required maxLength={64} disabled={busy} value={username} onChange={event => setUsername(event.target.value)} />
+            <Input id="username" name="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={64} disabled={busy} value={username} onChange={event => setUsername(event.target.value)} />
           </Field>
           <Field data-disabled={busy}>
             <FieldLabel htmlFor="password">Senha</FieldLabel>
-            <InputGroup className="h-12">
+            <InputGroup>
               <InputGroupInput
                 id="password"
                 name="password"
@@ -70,10 +70,10 @@ export function LoginForm() {
                 value={password}
                 onChange={event => setPassword(event.target.value)}
               />
-              <InputGroupAddon align="inline-end" className="py-0 pr-0.5">
+              <InputGroupAddon align="inline-end">
                 <InputGroupButton
-                  size="icon-sm"
-                  className="size-11 touch-manipulation text-muted-foreground hover:text-foreground focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-inset"
+                  size="icon"
+                  className="touch-manipulation text-muted-foreground hover:text-foreground focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-inset"
                   disabled={busy}
                   aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
                   aria-controls="password"
@@ -92,7 +92,7 @@ export function LoginForm() {
             </Alert>
           )}
           <Field>
-            <Button type="submit" disabled={busy} className="h-12 w-full touch-manipulation">
+            <Button type="submit" disabled={busy} className="w-full touch-manipulation">
               {busy ? "Verificando…" : "Entrar"}
               {!busy && <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />}
             </Button>

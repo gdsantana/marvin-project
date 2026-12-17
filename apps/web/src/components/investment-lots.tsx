@@ -8,6 +8,7 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState,
 import { assetCatalogSchema, assetInputSchema, createdIdResponseSchema, investmentCategorySchema, lotBookSchema,
   lotCommandSchema, lotEffectSchema, responseSchema, type InvestmentSummary, type InvestmentAsset, type InvestmentLot, type LotBook, type LotEffect } from "@finance/contracts";
 import type { ZodType } from "zod";
+import { SegmentedControl } from "./ui/segmented-control";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -122,8 +123,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
   const single = accounts.length === 1 ? accounts[0] : undefined;
   const button = (accountId: string, mode: Mode, lot?: InvestmentLot) => {
     const book = data?.books.get(accountId);
-    return <Button type="button" size={mode === "asset" ? "sm" : "default"}
-      className={mode === "asset" ? "pointer-fine:min-h-8" : undefined} variant={mode === "buy" ? "default" : "outline"}
+    return <Button type="button" variant={mode === "buy" ? "default" : "outline"}
       disabled={!book || !canWrite || error} onClick={() => book && setDraft({ accountId, mode, lot, book })}>
       {mode === "asset" && <PlusIcon aria-hidden />}{names[mode]}
     </Button>;
@@ -190,13 +190,12 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
   return <Card className="@container min-w-0 gap-0 px-5 pt-2 pb-4 [overflow-wrap:anywhere]">
     <Tabs.Root value={tab} onValueChange={value => { measure(); setTab(String(value)); }}>
       <div className="flex h-12 items-center justify-between gap-3 border-b">
-        <Tabs.List aria-label="Investimentos" className="relative flex h-full w-full justify-between gap-1 @xl:w-auto @xl:gap-6">
-          {[["positions", "Posições"], ["movements", "Movimentações"], ["history", "Histórico"]].map(([id, label]) =>
-            <Tabs.Tab key={id} value={id} className="text-xs font-medium text-muted-foreground outline-offset-2 motion-safe:transition-colors data-active:text-foreground @sm:px-2 @sm:text-sm">
-              {label}
-            </Tabs.Tab>)}
-          <Tabs.Indicator className="absolute bottom-0 left-0 h-0.5 w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)] rounded-full bg-primary motion-safe:transition-[translate,width] motion-safe:duration-200 motion-safe:ease-out" />
-        </Tabs.List>
+        <SegmentedControl tabs label="Investimentos" className="w-full @xl:w-auto" value={tab}
+          items={[
+            { value: "positions", label: "Posições" },
+            { value: "movements", label: "Movimentações" },
+            { value: "history", label: "Histórico" },
+          ]} />
         {tab === "positions" && <div className="hidden @xl:block">{button(accounts[0].accountId, "asset")}</div>}
       </div>
       <div ref={body} className="overflow-clip [overflow-clip-margin:5px]">
@@ -245,7 +244,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
                   <tr className="grid grid-cols-2 items-center gap-x-2 gap-y-2 border-b py-3 @3xl:table-row @3xl:[&>td]:py-3 @3xl:[&>td]:pr-2">
                     <th scope="row" className="font-medium">
                       <button type="button" aria-expanded={open} onClick={() => setExpanded(prev => open ? prev.filter(key => key !== id) : [...prev, id])}
-                        className="flex min-h-11 w-full items-center gap-2 text-left hover:text-primary">
+                        className="flex min-h-(--control-height) w-full items-center gap-2 text-left hover:text-primary">
                         <ChevronDownIcon className={`size-4 shrink-0 text-muted-foreground ${open ? "" : "-rotate-90"}`} aria-hidden />
                         {investmentCategoryLabels[category]}
                       </button>

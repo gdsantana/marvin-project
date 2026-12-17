@@ -21,6 +21,16 @@ Os tokens ficam em `apps/web/src/app/globals.css`. Os componentes de interface u
 
 Geist Variable é a fonte de interface; JetBrains Mono Variable é usada em valores e metadados. O raio base é 12 px. A ação padrão usa fundo claro, conforme as ações principais desktop no Figma.
 
+## Botões e seletores
+
+A [ADR 0021](../adr/0021-control-sizing.md) define a densidade dos controles. Use os componentes de `ui` sem sobrescrever altura, fonte ou preenchimento por tela. O token `--control-height` reserva 44 px por padrão e 36 px a partir de 64 rem com ponteiro preciso. Separe controles adjacentes com `gap-2`. Para opções exclusivas, use `SegmentedControl` de `ui/segmented-control`. Passe `label`, `value`, `onChange` e uma lista `items` com pelo menos duas opções. Cada opção recebe `value`, `label` e, se necessário, `count` ou `accessibleLabel`.
+
+Quando as opções alternam painéis, use `SegmentedControl tabs` dentro de `Tabs.Root` com o mesmo `value`. O controle de seleção fica no `Tabs.Root` e cada `Tabs.Panel` recebe o valor da opção correspondente.
+
+### Menus de seleção
+
+Use `NativeSelect` para listas de opções. O menu compartilha a classe `menu-surface` com o painel de filtros. Preserve a distância de 8 px do campo, a altura mínima de cada opção e a marca de seleção junto ao destaque verde. Listas longas rolam dentro do menu. O navegador mantém o menu do sistema quando não oferece suporte a `appearance: base-select` e `::picker(select)`.
+
 ## Adaptação aos recursos existentes
 
 A navegação mobile oferece Início, Nova, Transações, Relatórios e Mais. Mais preserva o acesso às contas, cartões, faturas e saída. O Figma usa Perfil, mas não existe essa rota na aplicação.
