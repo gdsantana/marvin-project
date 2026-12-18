@@ -40,6 +40,11 @@ try {
     };
     const initial = page.getByText("R$ 4.754,80", { exact: true }).filter({ visible: true }).first();
     await initial.waitFor();
+    const checkSegments = async locator => {
+      assert(await locator.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
+        && getComputedStyle(el).scrollbarWidth === "none"), locator.toString());
+    };
+    await checkSegments(page.getByRole("group", { name: "Modo de visualização" }));
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
     await button(/Hermes/).click();
     assert(await field.evaluate(node => node.readOnly));
@@ -64,6 +69,7 @@ try {
     const filters = button(/^Filtros/);
     await checkHeight(page.getByPlaceholder("Descrição, categoria ou valor"));
     await checkHeight(types);
+    await checkSegments(types);
     for (const option of await types.getByRole("button").all()) await checkHeight(option);
     await types.getByRole("button", { name: /^Despesas/ }).click();
     await types.getByRole("button", { name: /^Despesas/, pressed: true }).waitFor();
@@ -100,6 +106,18 @@ try {
       await page.goto(origin + "/demo/" + path + "/");
       await page.getByText(title, { exact: true }).filter({ visible: true }).first().waitFor();
       assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), path);
+      if (path === "investments") {
+        const tabs = page.getByRole("tablist", { name: "Investimentos" });
+        await checkHeight(tabs);
+        await checkSegments(tabs);
+        const month = page.getByRole("group", { name: "Navegação por período" }).getByRole("combobox");
+        assert.equal(await month.evaluate(el => getComputedStyle(el).justifyContent), "center");
+        const purpose = page.getByLabel("Finalidade da distribuição");
+        for (const value of ["strategic", "reserve"]) {
+          await purpose.selectOption(value);
+          assert(await purpose.evaluate(el => el.scrollWidth <= el.clientWidth), value);
+        }
+      }
       assert.equal(await page.getByText("Tentar novamente").count(), 0, path);
     }
     assert.deepEqual(errors, []);

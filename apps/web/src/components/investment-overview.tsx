@@ -182,7 +182,7 @@ export function InvestmentSummaryCards({ investment, accounts, selected, categor
       <InvestmentAllocationCard incomplete={portfolio.incomplete} allocation={portfolio[purpose].byCategory}
         gainMinor={portfolio[purpose].gainMinor}
         control={<NativeSelect aria-label="Finalidade da distribuição" value={purpose}
-          className="-my-1.5 -ml-2.5 max-w-full [&>select]:border-transparent [&>select]:bg-transparent [&>select]:text-base [&>select]:font-medium"
+          className="-my-1.5 -ml-2.5 max-w-[calc(100%+0.625rem)] [&>select]:border-transparent [&>select]:bg-transparent [&>select]:text-base [&>select]:font-medium"
           onChange={event => setPurpose(event.target.value === "reserve" ? "reserve" : "strategic")}>
           <option value="strategic">Carteira estratégica</option>
           <option value="reserve">Reserva de emergência</option>

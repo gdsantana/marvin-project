@@ -49,7 +49,7 @@ export function SegmentedControl<T extends string>({
     return () => observer.disconnect();
   }, [index, items.length]);
 
-  const style = cn("relative isolate inline-flex min-w-0 max-w-full overflow-x-auto rounded-lg bg-muted px-0.5", className);
+  const style = cn("relative isolate inline-flex min-w-0 max-w-full overflow-x-auto overflow-y-hidden [scrollbar-width:none] rounded-lg bg-muted px-0.5", className);
   const children = <>
     <span ref={marker} hidden aria-hidden="true"
       className="pointer-events-none absolute inset-y-0.5 left-0 rounded-md bg-background motion-safe:transition-[translate,width] motion-safe:duration-200 motion-safe:ease-out" />
@@ -59,7 +59,7 @@ export function SegmentedControl<T extends string>({
       const props = {
         disabled,
         "aria-label": item.accessibleLabel,
-        className: cn("relative min-w-max flex-auto gap-1 text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-inset max-[409px]:px-1.5",
+        className: cn("relative min-w-max flex-auto gap-1 text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-inset max-[409px]:px-1",
           item.value === value && (item.destructive ? "text-destructive" : "text-foreground")),
       };
       return tabs
