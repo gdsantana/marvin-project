@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/gdsantana/marvin-project/compare/v0.13.0...v0.13.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **web:** prevent segmented control scrollbars and align selectors ([e88f40d](https://github.com/gdsantana/marvin-project/commit/e88f40d4725cf4d5dad2a22ee2daf7157e30e983))
+
 ## [0.13.0](https://github.com/gdsantana/marvin-project/compare/v0.12.0...v0.13.0) (2026-12-17)
 
 
