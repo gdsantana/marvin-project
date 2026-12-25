@@ -138,6 +138,35 @@ test("monthly series validates dates and serializes its response", async () => {
   }
 });
 
+test("report trends and daily spending validate the period and serialize their responses", async () => {
+  const token = process.env.MCP_API_TOKEN;
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
+  process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long"; runtime.marvinRepository = {};
+  const trends = [{ from: "2026-10-01", to: "2026-10-31", categories: [{ currency: "BRL", categoryId: null, categoryName: null, incomeMinor: "0", expenseMinor: "1250", netMinor: "-1250" }] }];
+  const days = [{ date: "2026-10-05", expenseMinor: "1250" }];
+  runtime.marvinFinance = {
+    reportTrends: async (from: string, to: string) => { assert.deepEqual([from, to], ["2026-10-01", "2026-10-31"]); return trends; },
+    dailySpending: async (from: string, to: string) => { assert.deepEqual([from, to], ["2026-10-01", "2026-10-31"]); return days; },
+  };
+  try {
+    const headers = { authorization: `Bearer ${process.env.MCP_API_TOKEN}` };
+    const call = (path: string, query: string, init: RequestInit = { headers }) => GET(new Request(`http://localhost/api/v1/reports/${path}?${query}`, init), { params: Promise.resolve({ path: ["reports", path] }) });
+    for (const [path, data] of [["trends", trends], ["daily-spending", days]] as const) {
+      const response = await call(path, "from=2026-10-01&to=2026-10-31");
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { ok: true, data });
+      assert.equal((await call(path, "from=nope&to=2026-10-31")).status, 400);
+      assert.equal((await call(path, "from=2026-10-01&to=2026-10-31", {})).status, 401);
+    }
+    assert.equal((await call("trends", "from=2024-01-01&to=2026-10-31")).status, 400);
+  } finally {
+    if (token === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = token;
+    if (previousService === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previousService;
+    if (previousRepository === undefined) delete runtime.marvinRepository; else runtime.marvinRepository = previousRepository;
+  }
+});
+
 test("pending query validates booleans and account creation rejects non-BRL currency", async () => {
   const token = process.env.MCP_API_TOKEN;
   const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };

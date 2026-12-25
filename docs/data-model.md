@@ -93,6 +93,8 @@ Os relatórios devem nomear claramente sua perspectiva. Não somar os lançament
 
 O mês financeiro da Home aplica um intervalo inclusivo à mesma projeção de receitas e despesas. O dia de início é uma preferência do usuário, independente do fechamento de cada cartão. O resultado do período é receitas menos despesas líquidas. A posição patrimonial usa as movimentações registradas até o fim do intervalo.
 
+As tendências mensais por categoria e os gastos diários usam a mesma projeção de receitas e despesas. O patrimônio de cada mês considera a última posição de investimento registrada até o fim do mês, sem estimar valores entre registros. Aportes e resgates são transferências e ficam separados de receitas, despesas e rendimentos.
+
 O relatório de gastos por conta inclui lançamentos da própria conta e dos cartões vinculados a ela em `credit_card_settings`. Usa o vínculo atual em qualquer período, inclusive para compras anteriores à configuração. O consolidado inclui também cartões sem vínculo. Os totais por categoria são líquidos de estornos. A distribuição percentual por meio de pagamento usa despesas brutas do período e agrupa os demais meios em Outros.
 
 ## 3. Modelo entidade-relacionamento

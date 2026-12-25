@@ -148,6 +148,20 @@ Relatório de gastos em BRL para o intervalo inclusivo pela data da transação.
 
 Valores são strings em centavos. Compras parceladas entram uma vez pelo valor integral. Transferências, pagamentos de fatura e transações canceladas ficam fora das despesas.
 
+### `GET /v1/reports/trends?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Um item por mês civil no intervalo inclusivo, com limite de 24 meses. Intervalos maiores ou datas inválidas retornam `400`.
+
+- `from` e `to` são os limites do mês dentro do intervalo solicitado.
+- `categories` tem o mesmo formato e as mesmas regras de `GET /v1/reports/categories`, aplicadas ao mês.
+- `investments` aparece quando há contas de investimento. `knownFinancialWealthMinor` é o patrimônio conhecido em `to` e `investedMinor` soma as aplicações estratégicas e da reserva pela última posição registrada até essa data. `incomplete` indica posições ausentes ou parciais. `contributionMinor` e `cashReturnMinor` são as transferências para corretoras e de volta ao banco no mês. `realizedMinor` é o resultado realizado e já contém os rendimentos de `incomeMinor`.
+
+### `GET /v1/reports/daily-spending?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Despesas líquidas em BRL por data da transação no intervalo inclusivo. Cada item tem `date` e `expenseMinor`. Dias sem despesas são omitidos e um dia com mais estornos do que gastos tem valor negativo. A soma dos dias é igual à despesa de `GET /v1/reports/summary` no mesmo intervalo.
+
+Os dois endpoints são somente leitura e ainda não têm ferramenta MCP correspondente.
+
 ## Escritas e preview
 
 Todas as escritas exigem sessão + CSRF ou bearer MCP e um cabeçalho `Idempotency-Key` com 1–200 caracteres. Reutilizar uma chave com o mesmo payload devolve o mesmo resultado; usar a chave para outro payload retorna `409 IDEMPOTENCY_CONFLICT`. O preview é somente leitura e não exige chave de idempotência.

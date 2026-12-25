@@ -6,6 +6,7 @@ import {
   createCategorySchema, createCreditPurchaseSchema, createExpenseForecastSchema, createExpenseSchema, createIncomeSchema,
   createInstitutionSchema, createRefundSchema, createTransferSchema, createdIdResponseSchemaEnvelope,
   creditPurchaseCreatedResponseSchema, institutionsResponseSchema, monthlySummaryResponseSchema, monthlySeriesResponseSchema, categoryReportResponseSchema,
+  dailySpendingResponseSchema, reportTrendsQuerySchema, reportTrendsResponseSchema,
   correctTransactionSchema, expenseForecastCreatedResponseSchema, expenseForecastResponseSchema, expenseForecastSchema,
   allocateOpeningDebtSchema, createStatementAdjustmentSchema, payStatementSchema, previewTransactionResponseEnvelopeSchema, previewTransactionSchema, realizeExpenseForecastSchema, responseSchema,
   financialCycleStartDaySchema, reportQuerySchema, spendingReportQuerySchema, spendingReportResponseSchema, reverseTransactionSchema, persistedResultSchema, statementCloseResponseSchema, statementPaymentCreatedResponseSchema,
@@ -89,6 +90,16 @@ export async function financeQuery(service: FinanceService, route: string, url: 
       const dates = parsePeriod(url);
       if (!dates.success) return dates.response;
       return json(await service.categoryReport(dates.from, dates.to), 200, categoryReportResponseSchema);
+    }
+    if (route === "reports/trends") {
+      const parsed = reportTrendsQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!parsed.success) return validationError(parsed.error);
+      return json(await service.reportTrends(parsed.data.from, parsed.data.to), 200, reportTrendsResponseSchema);
+    }
+    if (route === "reports/daily-spending") {
+      const dates = parsePeriod(url);
+      if (!dates.success) return dates.response;
+      return json(await service.dailySpending(dates.from, dates.to), 200, dailySpendingResponseSchema);
     }
     if (route === "reports/monthly-series") {
       const dates = parsePeriod(url);
