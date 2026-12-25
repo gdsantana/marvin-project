@@ -606,7 +606,7 @@ Evitar importar código de interface no serviço MCP e evitar lógica financeira
 7. **Previsões avulsas — implementadas no domínio/DB:** despesa não recorrente em conta não cartão, consultada por período/moeda. Projeção não afeta saldo nem relatório realizado; realização atômica reutiliza o fluxo da despesa e concilia uma única transação; cancelamento preserva a linha. Não há recorrência. Ver ADR 0006.
 8. **Correções — implementadas no domínio/DB:** metadados e categorias recebem revisões append-only com motivo, ator, origem e sequência; leitura efetiva aplica a revisão sem substituir a origem. `actor` e `source` são contexto confiável do caller, não campos públicos da requisição. Alterações de valor/conta/data exigem reversão compensatória vinculada, opcionalmente seguida de receita/despesa avulsa/transferência no mesmo commit. Reversões de pagamentos de fatura, qualquer conta de cartão, despesa reembolsada e estorno encadeado são recusadas; crédito de compra usa estorno vinculado, preservando parcelas. Ver ADR 0006.
 9. **Dashboards — definido:** totais em BRL; envelopes por moeda permanecem por compatibilidade, sem suporte a outras moedas.
-10. **Login web — definido:** uma senha local e sessão web, para uma pessoa usuária, sem cadastro multiusuário ou login complexo. Armazenar apenas hash da senha; autenticação MCP separada. Ver ADR 0004.
+10. **Login web — definido:** uma senha local e sessão web, para uma pessoa usuária, sem cadastro multiusuário ou login complexo. Armazenar apenas hash da senha; autenticação MCP separada. Ver ADR 0004. Superada em 25/12/2026 pelo ADR 0022: contas adicionais são criadas pelo operador e os dados são isolados por espaço.
 
 ---
 
@@ -708,7 +708,7 @@ A evolução para ativos exigirá revisão de schema, migrations, API, ferrament
 
 ## 18. Identidade local implementada
 
-`auth_users` guarda ID UUID estável, username normalizado único, hash scrypt e estado ativo. Uma constraint admite apenas a conta proprietária, sem associar dados financeiros ao usuário. `auth_sessions` vincula usuário, hash SHA-256 do token opaco, token CSRF e expiração. `auth_login_attempts` persiste o contador global com janela de 15 minutos. Essas entidades não alteram saldos ou histórico financeiro. Cadastro público, espaços e participação ficam para a [issue #9](https://github.com/gdsantana/marvin-project/issues/9). Ver ADR 0011.
+`auth_users` guarda ID UUID estável, username normalizado único, hash scrypt e estado ativo. Há uma única conta proprietária da instalação; as demais são criadas pelo operador. `auth_sessions` vincula usuário, hash SHA-256 do token opaco, token CSRF e expiração. `auth_login_attempts` persiste os contadores por usuário (identificado por hash) e global, com janela de 15 minutos. Essas entidades não alteram saldos ou histórico financeiro. Não há cadastro público. Espaços e participação estão em §25. Ver ADRs 0011 e 0022.
 
 ## 19. Ajuste manual de fatura implementado
 
@@ -758,7 +758,7 @@ quando a compra e a dívida de abertura pertencem ao mesmo ciclo.
 
 ## 22. Integração Meu Pluggy
 
-A Visão geral consulta o extrato externo em memória, com origem e cobertura próprias. A configuração por usuário persiste o client ID, o segredo cifrado, a revisão, a data inicial e a habilitação da conferência. A chave de cifragem pertence ao runtime Web.
+A Visão geral consulta o extrato externo em memória, com origem e cobertura próprias. A configuração por usuário e espaço persiste o client ID, o segredo cifrado, a revisão, a data inicial e a habilitação da conferência. A chave de cifragem pertence ao runtime Web.
 
 A conferência tem tabelas próprias para conexões, vínculos, checkpoints, rodadas, observações e previews. As observações guardam o mínimo para explicar uma diferença e manter a idempotência. O vínculo com um lançamento exige uma decisão Web e um preview versionado. A decisão e a gravação financeira usam a mesma transação PostgreSQL. Reset financeiro remove a conferência e seus vínculos com o ledger, preservando as credenciais e conexões cadastradas.
 
@@ -787,3 +787,21 @@ O resumo por conta e consolidado usa a data de liquidação dos eventos no inter
 O primeiro evento fixa o corte. Havendo extrato, use a última posição completa até o corte, com caixa conciliado. Na ausência dela e de outros extratos, use a abertura. Detalhar saldo consome o valor atual do agregado da mesma classe e finalidade. A primeira ação identifica a versão do extrato por ID quando disponível. Na primeira abertura, uma diferença positiva entre caixa contábil e extrato na data do extrato pode ser conciliada por débito explícito do total já aplicado na conta. O débito acontece na data do corte e integra a transação da abertura. Não altera o aporte original nem gera resultado. Uma compra consome caixa contábil. O aporte pode ser criado junto ou vinculado pelo saldo disponível de uma transferência. Movimentos de caixa do lote usam transação `investment`. Não entram como consumo. O resultado segue o ADR 0001.
 
 Após o corte, extratos posteriores servem para conferência. As avaliações dos lotes e o saldo restante sem detalhamento compõem a posição. Havendo ambos na mesma finalidade, o ganho agregado fica indisponível. A disponibilidade imediata da reserva considera somente lotes confirmados e fora da carência até a menor data entre hoje em São Paulo e o fim do relatório. Cada parcela da reserva indica sua própria data de avaliação quando há lotes.
+
+## 25. Espaços financeiros
+
+Implementados na migration 0017. Papéis, alternativas e consequências estão no [ADR 0022](adr/0022-financial-spaces.md).
+
+| Entidade | Conteúdo |
+| --- | --- |
+| `financial_spaces` | Nome do espaço. |
+| `space_members` | Pessoa, espaço e papel (`owner`, `editor` ou `viewer`), com um único `owner` por espaço. |
+| `space_invitations` | Username convidado, papel, autor e expiração. Um convite por username e espaço. |
+
+Toda tabela financeira tem `space_id`, preenchido pelo banco a partir da transação. Invariantes:
+
+1. Um registro pertence a um só espaço e nunca muda de espaço.
+2. Vínculos entre registros ficam dentro do mesmo espaço, garantidos por FKs compostas.
+3. Leituras e escritas exigem participação ativa, conferida na mesma transação. `viewer` não grava.
+4. Saldos, faturas, relatórios, reserva e idempotência são calculados por espaço. Não há total entre espaços.
+5. A saída de uma pessoa não altera lançamentos nem a autoria das revisões.

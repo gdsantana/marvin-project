@@ -75,7 +75,7 @@ run_quiet 'aplicação das migrations' bash -lc "cd '$repo_root' && pnpm --filte
 
 cat >"$fixture_file" <<'TS'
 import assert from "node:assert/strict";
-import { createDatabase, createFinanceRepository } from "@finance/db";
+import { createDatabase, createFinanceRepository, createSpaceRepository } from "@finance/db";
 import { FinanceService } from "@finance/domain";
 
 async function main() {
@@ -83,7 +83,8 @@ async function main() {
   if (!databaseUrl) throw new Error("DATABASE_URL ausente");
   const { db, pool } = createDatabase(databaseUrl);
   try {
-    const service = new FinanceService(createFinanceRepository(db));
+    const [spaceId] = await createSpaceRepository(db).allIds();
+    const service = new FinanceService(createFinanceRepository(db, { spaceId: spaceId!, actor: "system" }));
     const checking = await service.createAccount({ id: "10000000-0000-4000-8000-000000000001", name: "Recovery checking", type: "checking", currency: "BRL", openingBalanceMinor: 250000n, openingDate: "2026-01-01", institutionId: null }, "recovery-account-checking");
     const card = await service.createAccount({ id: "10000000-0000-4000-8000-000000000002", name: "Recovery card", type: "credit_card", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null, cardSettings: { creditLimitMinor: 500000n, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, "recovery-account-card");
     const category = await service.createCategory({ id: "10000000-0000-4000-8000-000000000003", name: "Recovery category", type: "expense", parentId: null }, "recovery-category");
@@ -130,6 +131,9 @@ snapshot() {
         SELECT 'statement_payments', count(*) FROM statement_payments UNION ALL
         SELECT 'transaction_revisions', count(*) FROM transaction_revisions UNION ALL
         SELECT 'transactions', count(*) FROM transactions
+        UNION ALL SELECT 'financial_spaces', count(*) FROM financial_spaces
+        UNION ALL SELECT 'space_members', count(*) FROM space_members
+        UNION ALL SELECT 'space_invitations', count(*) FROM space_invitations
         UNION ALL SELECT 'drizzle.__drizzle_migrations', count(*) FROM drizzle.__drizzle_migrations
       ) counts),
       'balances', (SELECT jsonb_agg(jsonb_build_array(a.id, a.opening_balance_minor + coalesce(e.amount, 0)) ORDER BY a.id)
@@ -139,6 +143,8 @@ snapshot() {
         WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped),
       'constraints', (SELECT jsonb_agg(jsonb_build_array(c.relname, con.conname, pg_get_constraintdef(con.oid)) ORDER BY c.relname, con.conname)
         FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid WHERE con.connamespace = 'public'::regnamespace),
+      'policies', (SELECT jsonb_agg(jsonb_build_array(tablename, policyname, qual, with_check) ORDER BY tablename, policyname)
+        FROM pg_policies WHERE schemaname = 'public'),
       'triggers', (SELECT jsonb_agg(jsonb_build_array(c.relname, t.tgname, pg_get_triggerdef(t.oid)) ORDER BY c.relname, t.tgname)
         FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
         WHERE NOT t.tgisinternal AND c.relnamespace = 'public'::regnamespace)

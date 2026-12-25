@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   assetCatalogSchema, assetInputSchema, lotBookSchema, lotCommandSchema, lotEffectSchema, reserveSettingsSchema, reclassifyPositionSchema,
   investmentPositionHistoryResponseSchema, investmentPositionInputSchema, investmentPositionQuerySchema,
-  correctOpeningBalanceSchema, accountsResponseSchema, categoriesResponseSchema, creditCardSettingsSchema, createAccountSchema, createCashbackSchema, domainErrorCodeSchema,
+  correctOpeningBalanceSchema, accountsResponseSchema, categoriesResponseSchema, creditCardSettingsSchema, createAccountSchema, createCashbackSchema,
   createCategorySchema, createCreditPurchaseSchema, createExpenseForecastSchema, createExpenseSchema, createIncomeSchema,
   createInstitutionSchema, createRefundSchema, createTransferSchema, createdIdResponseSchemaEnvelope,
   creditPurchaseCreatedResponseSchema, institutionsResponseSchema, monthlySummaryResponseSchema, monthlySeriesResponseSchema, categoryReportResponseSchema,
@@ -103,10 +103,10 @@ export async function financeQuery(service: FinanceService, route: string, url: 
       return json(await service.monthlySummary(dates.from, dates.to), 200, monthlySummaryResponseSchema);
     }
     return apiError("NOT_FOUND", "Rota da API não encontrada.", 404);
-  } catch (error) { return handleError(error); }
+  } catch (error) { return domainErrorResponse(error); }
 }
 
-export async function financeMutation(service: FinanceService, route: string, raw: unknown, headers: Headers, client: "web" | "mcp", guard?: <T>(input: PreviewTransactionInput, key: string | undefined, execute: (service: FinanceService) => Promise<T>) => Promise<T>, onError?: (error: unknown) => Response | undefined) {
+export async function financeMutation(service: FinanceService, route: string, raw: unknown, headers: Headers, client: "web" | "mcp", guard?: <T>(input: PreviewTransactionInput, key: string | undefined, execute: (service: FinanceService) => Promise<T>) => Promise<T>, onError?: (error: unknown) => Response | undefined, actor = client === "mcp" ? "hermes" : "local-user") {
   try {
     if (route === "transactions/preview") {
       const parsed = previewTransactionSchema.safeParse(raw);
@@ -259,7 +259,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
     if (route === "transactions/correct") {
       const parsed = correctTransactionSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      const audit = { actor: client === "mcp" ? "hermes" : "local-user", source: client === "mcp" ? "hermes" as const : "manual" as const };
+      const audit = { actor, source: client === "mcp" ? "hermes" as const : "manual" as const };
       const result = await service.correctTransaction(parsed.data, key, audit);
       const transaction = (await service.transactionHistory("0001-01-01", "9999-12-31")).find(item => item.id === parsed.data.transactionId);
       if (!transaction) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar o lançamento corrigido.", 500);
@@ -268,7 +268,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
     if (route === "transactions/reverse") {
       const parsed = reverseTransactionSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      const audit = { actor: client === "mcp" ? "hermes" : "local-user", source: client === "mcp" ? "hermes" as const : "manual" as const };
+      const audit = { actor, source: client === "mcp" ? "hermes" as const : "manual" as const };
       const result = await service.reverseTransaction(parsed.data, key, audit);
       const dates = [parsed.data.occurredOn, parsed.data.replacement?.occurredOn].filter((date): date is string => Boolean(date)).sort();
       const history = await service.transactionHistory(dates[0]!, dates.at(-1)!);
@@ -278,7 +278,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
       return json({ value: { reversal, replacement }, replayed: result.replayed }, 201, transactionReversedResponseSchema);
     }
     return apiError("NOT_FOUND", "Rota da API não encontrada.", 404);
-  } catch (error) { return onError?.(error) ?? handleError(error); }
+  } catch (error) { return onError?.(error) ?? domainErrorResponse(error); }
 }
 
 async function transactionResult(operation: Promise<{ value: { id: string }; replayed: boolean }>, history: (from: string, to: string) => Promise<Array<{ id: string } & Record<string, unknown>>>, date: string, status: number) {
@@ -295,17 +295,4 @@ function parsePeriod(url: URL): { success: true; from: string; to: string } | { 
 
 function validationError(error: z.ZodError) {
   return Response.json({ ok: false, error: { code: "VALIDATION_ERROR", message: "Confira os campos informados.", details: error.flatten() } }, { status: 400 });
-}
-
-function handleError(error: unknown) {
-  if (error && typeof error === "object") {
-    const candidate = error as { code?: unknown; message?: unknown; details?: unknown };
-    const code = domainErrorCodeSchema.safeParse(candidate.code);
-    if (code.success && typeof candidate.message === "string") {
-      const status = code.data === "NOT_FOUND" ? 404 : code.data === "CONFLICT" || code.data === "IDEMPOTENCY_CONFLICT" ? 409 : 422;
-      const details = candidate.details && typeof candidate.details === "object" && !Array.isArray(candidate.details) ? candidate.details : undefined;
-      return Response.json({ ok: false, error: { code: code.data, message: candidate.message, ...(details ? { details } : {}) } }, { status });
-    }
-  }
-  return domainErrorResponse(error);
 }

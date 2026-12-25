@@ -5,13 +5,14 @@ import {
   pluggyReviewPreviewSchema,
   previewTransactionResponseSchema,
 } from "@finance/contracts";
-import { DomainError, FinanceService } from "@finance/domain";
+import { FinanceService } from "@finance/domain";
+import { domainErrorOf, domainErrorStatus } from "../../../lib/api-errors";
 import { z } from "zod";
-import { pluggyApplication } from "../application";
+import type { PluggyApplication } from "../application";
 import { notifyFinanceChanges } from "../../finance-events";
 import { PluggyHttpError } from "../http";
 
-type Repository = ReturnType<typeof pluggyApplication>["repository"];
+type Repository = PluggyApplication["repository"];
 type Observation = NonNullable<Awaited<ReturnType<Repository["getObservation"]>>>;
 type ReviewInput = z.infer<typeof pluggyReviewPreviewInputSchema>;
 type Decision = ReviewInput["decision"];
@@ -42,10 +43,8 @@ function invalid(message: string) {
 }
 
 function domainFailure(error: unknown): never {
-  if (error instanceof DomainError) {
-    const status = error.code === "CONFLICT" || error.code === "IDEMPOTENCY_CONFLICT" ? 409 : 422;
-    throw new PluggyHttpError(error.code, error.message, status);
-  }
+  const known = domainErrorOf(error);
+  if (known) throw new PluggyHttpError(known.code, known.message, domainErrorStatus(known.code));
   throw error;
 }
 
@@ -155,7 +154,7 @@ export async function previewPluggyDecision(userId: string, input: ReviewInput, 
   }
 }
 
-export async function confirmPluggyDecision(userId: string, previewId: string, repository: Repository) {
+export async function confirmPluggyDecision(userId: string, previewId: string, { repository, spaceId, username }: { repository: Repository; spaceId: string; username: string }) {
   try {
     const result = await repository.commitPreview(userId, previewId, async (preview, observation, finance) => {
       const payload = storedPreviewSchema.safeParse(preview.payload);
@@ -169,7 +168,7 @@ export async function confirmPluggyDecision(userId: string, previewId: string, r
       const key = `pluggy-review:${previewId}`;
       if (decision.action === "link") return { value: false, transactionId: decision.transactionId };
       if (decision.action === "correct") {
-        await service.correctTransaction(decision.operation, key, { actor: "local-user", source: "import" });
+        await service.correctTransaction(decision.operation, key, { actor: username, source: "import" });
         return { value: true, transactionId: decision.operation.transactionId };
       }
       if (decision.action !== "create") return { value: false };
@@ -181,7 +180,7 @@ export async function confirmPluggyDecision(userId: string, previewId: string, r
       }
     });
     if (result.status === "stale") throw stale();
-    if (result.status === "applied" && result.value) notifyFinanceChanges();
+    if (result.status === "applied" && result.value) notifyFinanceChanges(spaceId);
     return { transactionId: result.transactionId };
   } catch (error) {
     return domainFailure(error);

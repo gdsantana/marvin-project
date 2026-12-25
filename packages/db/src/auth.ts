@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import { OwnerProvisionError } from "./provision-config.js";
+import { createOwnedSpace } from "./spaces.js";
 
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 7;
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -10,18 +11,37 @@ const dummyHash = `scrypt$32768$8$3$${"0".repeat(32)}$${"0".repeat(128)}`;
 type DashboardPreferences = { cycleStartDay: number; periodMode: "calendar" | "financial" };
 export type AuthSession = { userId: string; username: string; csrfToken: string; expiresAt: number; dashboardPreferences: DashboardPreferences };
 
+const usernameAttempts = 5;
+const globalAttempts = 30;
+// A bounded set of buckets, identical for known and unknown usernames, so limits reveal no account.
+const usernameBucket = (username: string) => `username:${digest(username).slice(0, 4)}`;
+
+async function reserveAttempt(db: Database, key: string, limit: number) {
+  const attempt = await db.execute(sql`
+    INSERT INTO auth_login_attempts (key, count, reset_at) VALUES (${key}, 1, now() + interval '15 minutes')
+    ON CONFLICT (key) DO UPDATE SET
+      count = CASE WHEN auth_login_attempts.reset_at <= now() THEN 1 ELSE auth_login_attempts.count + 1 END,
+      reset_at = CASE WHEN auth_login_attempts.reset_at <= now() THEN now() + interval '15 minutes' ELSE auth_login_attempts.reset_at END
+    WHERE auth_login_attempts.reset_at <= now() OR auth_login_attempts.count < ${limit}
+    RETURNING key`);
+  return Boolean(attempt.rowCount);
+}
+
+async function returnAttempt(db: Database, key: string) {
+  await db.execute(sql`UPDATE auth_login_attempts SET count = greatest(count - 1, 0) WHERE key = ${key}`);
+}
+
 export function createAuthRepository(db: Database) {
   return {
     async login(username: string, password: string) {
-      // A single fixed bucket bounds storage and expensive hashes, including unknown usernames.
-      const attempt = await db.execute(sql`
-        INSERT INTO auth_login_attempts (key, count, reset_at) VALUES ('owner', 1, now() + interval '15 minutes')
-        ON CONFLICT (key) DO UPDATE SET
-          count = CASE WHEN auth_login_attempts.reset_at <= now() THEN 1 ELSE auth_login_attempts.count + 1 END,
-          reset_at = CASE WHEN auth_login_attempts.reset_at <= now() THEN now() + interval '15 minutes' ELSE auth_login_attempts.reset_at END
-        WHERE auth_login_attempts.reset_at <= now() OR auth_login_attempts.count < 5
-        RETURNING key`);
-      if (!attempt.rowCount) return { status: "rate_limited" as const };
+      // Reserve before the expensive hash. The global bucket bounds hashing when usernames vary.
+      const bucket = usernameBucket(username);
+      if (!await reserveAttempt(db, bucket, usernameAttempts)) return { status: "rate_limited" as const };
+      if (!await reserveAttempt(db, "global", globalAttempts)) {
+        // No password was checked, so the attempt does not count against this username.
+        await returnAttempt(db, bucket);
+        return { status: "rate_limited" as const };
+      }
       const users = await db.execute<{ id: string; password_hash: string; is_active: boolean }>(sql`SELECT id, password_hash, is_active FROM auth_users WHERE username = ${username}`);
       const user = users.rows[0];
       const valid = await verifyPassword(password, user?.password_hash ?? dummyHash);
@@ -34,7 +54,9 @@ export function createAuthRepository(db: Database) {
         if (!current.rowCount) return false;
         await tx.execute(sql`DELETE FROM auth_sessions WHERE expires_at <= now()`);
         await tx.execute(sql`INSERT INTO auth_sessions (token_hash, user_id, csrf_token, expires_at) VALUES (${digest(token)}, ${user.id}, ${csrfToken}, now() + interval '7 days')`);
-        await tx.execute(sql`DELETE FROM auth_login_attempts WHERE key = 'owner'`);
+        // Clear only this username. Another account's success must not renew guesses against the owner.
+        await tx.execute(sql`DELETE FROM auth_login_attempts WHERE key = ${bucket} OR reset_at <= now()`);
+        await returnAttempt(tx, "global");
         return true;
       });
       return created ? { status: "authenticated" as const, token, csrfToken } : { status: "invalid" as const };
@@ -68,21 +90,68 @@ export function createAuthRepository(db: Database) {
   };
 }
 
-export async function provisionOwner(db: Database, username: string, password: string, resetPassword = false) {
+async function provisionCredentials(username: string, password: string) {
   if (!/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(username) || password.length < 12 || password.length > 1024) throw new OwnerProvisionError("Use usuário com 3 a 64 caracteres, letras minúsculas, números, ponto, sublinhado ou hífen, começando por letra ou número; senha de 12 a 1024 caracteres.");
-  const hash = await hashPassword(password);
+  return hashPassword(password);
+}
+
+async function resetCredentials(tx: Database, userId: string, username: string, hash: string) {
+  await tx.execute(sql`UPDATE auth_users SET password_hash = ${hash}, is_active = true WHERE id = ${userId}`);
+  await tx.execute(sql`DELETE FROM auth_sessions WHERE user_id = ${userId}`);
+  await tx.execute(sql`DELETE FROM auth_login_attempts WHERE key IN (${usernameBucket(username)}, 'global')`);
+}
+
+export async function provisionOwner(db: Database, username: string, password: string, resetPassword = false) {
+  const hash = await provisionCredentials(username, password);
   await db.transaction(async tx => {
     await tx.execute(sql`LOCK TABLE auth_users IN SHARE ROW EXCLUSIVE MODE`);
-    const existing = await tx.execute<{ id: string; username: string }>(sql`SELECT id, username FROM auth_users`);
+    const existing = await tx.execute<{ id: string; username: string }>(sql`SELECT id, username FROM auth_users WHERE owner`);
     const owner = existing.rows[0];
     if (owner) {
       if (!resetPassword || owner.username !== username) throw new OwnerProvisionError("Conta proprietária já existe. Para redefinir sua senha use --reset-password com o mesmo usuário.");
-      await tx.execute(sql`UPDATE auth_users SET password_hash = ${hash}, is_active = true WHERE id = ${owner.id}`);
-      await tx.execute(sql`DELETE FROM auth_sessions WHERE user_id = ${owner.id}`);
-    } else {
-      if (resetPassword) throw new OwnerProvisionError("Conta proprietária inexistente.");
-      await tx.execute(sql`INSERT INTO auth_users (username, password_hash) VALUES (${username}, ${hash})`);
+      await resetCredentials(tx, owner.id, username, hash);
+      return;
     }
-    await tx.execute(sql`DELETE FROM auth_login_attempts WHERE key = 'owner'`);
+    if (resetPassword) throw new OwnerProvisionError("Conta proprietária inexistente.");
+    const { rows: [created] } = await tx.execute<{ id: string }>(sql`
+      INSERT INTO auth_users (username, password_hash, owner) VALUES (${username}, ${hash}, true) RETURNING id`);
+    // The migration keeps earlier data in a space without participants until the owner exists.
+    const adopted = await tx.execute(sql`INSERT INTO space_members (space_id, user_id, role)
+      SELECT s.id, ${created!.id}, 'owner' FROM financial_spaces s
+      WHERE NOT EXISTS (SELECT 1 FROM space_members m WHERE m.space_id = s.id) ORDER BY s.created_at, s.id LIMIT 1`);
+    if (!adopted.rowCount) await createOwnedSpace(tx, created!.id, "Minhas finanças");
+  });
+}
+
+export type ParticipantAction = "create" | "reset-password" | "deactivate" | "reactivate";
+
+/** Accounts for other people. Each one starts with an empty space of its own and sees nothing else until it accepts an invitation. */
+export async function provisionParticipant(db: Database, username: string, password: string | null, action: ParticipantAction = "create") {
+  const hash = action === "deactivate" ? null : await provisionCredentials(username, password ?? "");
+  await db.transaction(async tx => {
+    await tx.execute(sql`LOCK TABLE auth_users IN SHARE ROW EXCLUSIVE MODE`);
+    const { rows } = await tx.execute<{ id: string; username: string; owner: boolean; is_active: boolean }>(sql`SELECT id, username, owner, is_active FROM auth_users WHERE owner OR username = ${username}`);
+    if (!rows.some(row => row.owner)) throw new OwnerProvisionError("Crie primeiro a conta proprietária com pnpm db:provision-owner.");
+    const account = rows.find(row => row.username === username);
+    if (account?.owner) throw new OwnerProvisionError("Esta é a conta proprietária. Use pnpm db:provision-owner.");
+    if (action === "create") {
+      // Revisions record the username next to these actors.
+      if (["hermes", "local-user"].includes(username)) throw new OwnerProvisionError("Este nome é reservado ao histórico do sistema. Escolha outro usuário.");
+      if (account) throw new OwnerProvisionError("Este usuário já existe. Para redefinir a senha use --reset-password.");
+      const { rows: [created] } = await tx.execute<{ id: string }>(sql`
+        INSERT INTO auth_users (username, password_hash) VALUES (${username}, ${hash}) RETURNING id`);
+      await createOwnedSpace(tx, created!.id, "Minhas finanças");
+      return;
+    }
+    if (!account) throw new OwnerProvisionError("Usuário inexistente.");
+    if (action === "reset-password" && !account.is_active) {
+      throw new OwnerProvisionError("Usuário desativado. Use --reactivate para definir uma nova senha e devolver o acesso aos espaços em que participa.");
+    }
+    if (hash) return resetCredentials(tx, account.id, username, hash);
+    await tx.execute(sql`UPDATE auth_users SET is_active = false WHERE id = ${account.id}`);
+    await tx.execute(sql`DELETE FROM auth_sessions WHERE user_id = ${account.id}`);
+    // Release the shared accounts this person followed, in every space, so the others can link them.
+    await tx.execute(sql`UPDATE pluggy_settings SET reconciliation_enabled = false, revision = revision + 1 WHERE user_id = ${account.id}`);
+    await tx.execute(sql`DELETE FROM pluggy_account_links WHERE user_id = ${account.id}`);
   });
 }

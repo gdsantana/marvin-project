@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import { FinanceService, type FinanceRepository } from "@finance/domain";
 import { createDatabase } from "./client.js";
 import { createFinanceRepository } from "./repositories.js";
+import { bindMigratedSpace } from "./test-space.js";
 
 const url = process.env.DATABASE_URL_TEST;
 
@@ -20,7 +21,7 @@ test("summary retains one PostgreSQL snapshot while a concurrent income commits"
     for (const file of (await readdir(dir)).filter(name => name.endsWith(".sql")).sort()) {
       for (const statement of (await readFile(`${dir}/${file}`, "utf8")).split("--> statement-breakpoint").map(value => value.trim()).filter(Boolean)) await pool.query(statement);
     }
-    const repository = createFinanceRepository(db);
+    const repository = createFinanceRepository(db, await bindMigratedSpace(pool));
     const writer = new FinanceService(repository);
     const accountId = await writer.createAccount({ name: "Snapshot", type: "checking", currency: "BRL", openingBalanceMinor: 1000n, openingDate: "2026-10-01", institutionId: null }, "snapshot-account");
     const income = { accountId, occurredOn: "2026-10-10", description: "Snapshot income", source: "manual" as const, reviewStatus: "confirmed" as const, categoryId: null };

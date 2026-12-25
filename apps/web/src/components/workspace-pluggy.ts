@@ -7,6 +7,7 @@ import {
   type PluggyConnection, type PluggySettings, type PluggySnapshot,
 } from "@finance/contracts";
 import { z } from "zod";
+import { scopedRequest } from "./active-space";
 
 const api = "/api/integrations/pluggy";
 const connectionsSchema = z.array(pluggyConnectionSchema);
@@ -14,7 +15,7 @@ type DashboardSource = "marvin" | "pluggy";
 type Value<T> = { data: T | null; loading: boolean; error: boolean };
 
 async function request(path: string, init?: RequestInit) {
-  const response = await fetch(api + path, { ...init, cache: "no-store" });
+  const response = await scopedRequest(api + path, { ...init, cache: "no-store" });
   if (!response.ok) throw new Error("Pluggy indisponível");
   return (await response.json() as { data: unknown }).data;
 }

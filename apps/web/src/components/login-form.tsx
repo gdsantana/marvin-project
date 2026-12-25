@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRightIcon, CircleAlertIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import { rememberUser } from "./active-space";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -37,6 +38,7 @@ export function LoginForm() {
             : "Não foi possível entrar agora. Tente novamente em instantes.");
         return;
       }
+      rememberUser(username);
       router.replace("/");
       router.refresh();
     } catch {

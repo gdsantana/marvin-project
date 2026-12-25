@@ -5,6 +5,7 @@ import type { createPluggyManualGuard, PluggyManualEvidence } from "@finance/db"
 import type { FinanceService, TransactionContext } from "@finance/domain";
 import { PluggyPossibleDuplicateError, withManualPluggyGuard } from "./manual";
 import { POST as post } from "../../app/api/v1/[...path]/route";
+import { useTestRuntime } from "../test-runtime";
 
 const account = "45b69850-aded-442f-a8b9-00000000000b";
 const transaction = "45b69850-aded-442f-a8b9-000000000015";
@@ -12,7 +13,7 @@ const input = previewTransactionSchema.parse({
   operation: "expense", occurredOn: "2026-12-04", description: "Nova compra", accountId: account,
   amountMinor: "2000", paymentMethod: "debit", allocations: [{ categoryId: null, amountMinor: "2000" }],
 });
-const web = { client: "web" as const, userId: "owner" };
+const web = { client: "web" as const };
 const service = {} as FinanceService;
 
 function request(csrf?: string, token?: string, key: string | null = "manual-write") {
@@ -26,7 +27,7 @@ function request(csrf?: string, token?: string, key: string | null = "manual-wri
 function harness() {
   let revision = 1;
   const evidence: PluggyManualEvidence = {
-    userId: web.userId,
+    userId: "another-participant",
     revision,
     matches: [{ transactionId: transaction, occurredOn: "2026-12-04", amountMinor: "-2000" }],
     observationVersions: [{ id: "observation", version: 1 }],
@@ -65,7 +66,7 @@ test("Web can confirm an unchanged duplicate warning from preview when committin
   assert.equal(committed, true);
   assert.equal(result, "written");
   assert.deepEqual(inputs[1], {
-    accountId: account, amountMinor: -2000n, kind: "expense", occurredOn: "2026-12-04", idempotencyKey: "manual-write", userId: web.userId,
+    accountId: account, amountMinor: -2000n, kind: "expense", occurredOn: "2026-12-04", idempotencyKey: "manual-write",
   });
 });
 
@@ -104,20 +105,12 @@ test("a preview without idempotency key exposes matches without a confirmation",
 
 test("the generic MCP write route returns a typed conflict without exposing an override", async () => {
   const { guard } = harness();
-  const runtime = globalThis as typeof globalThis & {
-    marvinFinance?: unknown;
-    marvinRepository?: unknown;
-    marvinPluggyManualGuard?: unknown;
-  };
-  const previous = [runtime.marvinFinance, runtime.marvinRepository, runtime.marvinPluggyManualGuard];
   const previousToken = process.env.MCP_API_TOKEN;
   process.env.MCP_API_TOKEN = "synthetic-mcp-token-for-duplicate-test";
-  runtime.marvinFinance = {
+  const restore = useTestRuntime({ pluggyManualGuard: guard, service: {
     createExpense() { throw new Error("must not mutate"); },
     transactionHistory() { throw new Error("must not read history for a conflict"); },
-  };
-  runtime.marvinRepository = {};
-  runtime.marvinPluggyManualGuard = guard;
+  } });
   try {
     const response = await post(new Request("http://localhost/api/v1/transactions/expense", {
       method: "POST",
@@ -130,7 +123,7 @@ test("the generic MCP write route returns a typed conflict without exposing an o
     assert.equal(body.error.details.confirmationToken, undefined);
     assert.deepEqual(body.error.details.matches, [{ transactionId: transaction, occurredOn: "2026-12-04", amountMinor: "-2000" }]);
   } finally {
-    [runtime.marvinFinance, runtime.marvinRepository, runtime.marvinPluggyManualGuard] = previous;
+    restore();
     if (previousToken === undefined) delete process.env.MCP_API_TOKEN;
     else process.env.MCP_API_TOKEN = previousToken;
   }

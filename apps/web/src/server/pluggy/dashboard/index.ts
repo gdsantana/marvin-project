@@ -114,8 +114,8 @@ export function createPluggyDashboardReader(client: Client, now: () => Date = ()
     return view;
   }
 
-  return async function read(userId: string, revision: number, credentials: PluggyCredentials, connections: readonly Connection[], range: Range): Promise<PluggySnapshot> {
-    const prefix = `${userId}:${revision}`;
+  return async function read({ spaceId, userId }: { spaceId: string; userId: string }, revision: number, credentials: PluggyCredentials, connections: readonly Connection[], range: Range): Promise<PluggySnapshot> {
+    const prefix = `${spaceId}:${userId}:${revision}`;
     const results = await Promise.all(connections.map(connection => {
       const key = `${prefix}:${connection.id}:${range.from}:${range.to}`;
       const existing = pending.get(key);

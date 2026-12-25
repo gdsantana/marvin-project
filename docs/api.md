@@ -10,7 +10,8 @@ Base local: `http://localhost:3000/api`. Em produção, use a origem HTTPS priva
 - **Escritas do navegador:** envie `X-CSRF-Token` com o valor retornado por `GET /auth/session`; o cookie CSRF também deve estar presente. `Origin` precisa corresponder exatamente à origem de `APP_ORIGIN`.
 - **MCP:** envie `Authorization: Bearer <MCP_API_TOKEN>`. Essa credencial é independente da sessão web e dispensa CSRF. Nunca a envie ao navegador.
 - Endpoints financeiros exigem sessão ou bearer. `GET /health` é público e não revela estado do banco nem dados privados.
-- O limitador global admite cinco tentativas por janela de 15 minutos, reservadas atomicamente no PostgreSQL antes do hash, inclusive para usuários desconhecidos. Sucesso limpa a janela; bloqueio retorna `429` com `Retry-After: 900`. O limite compartilhado pode bloquear temporariamente o proprietário sob abuso; não há confiança em headers de proxy.
+- O login admite cinco tentativas por usuário e trinta no total por janela de 15 minutos, reservadas atomicamente no PostgreSQL antes do hash, inclusive para usuários desconhecidos. O sucesso limpa a janela daquele usuário; o bloqueio retorna `429` com `Retry-After: 900`. Não há confiança em headers de proxy.
+- Toda rota financeira atua em um espaço. O navegador o indica em `X-Finance-Space: <uuid>`; sem o cabeçalho, vale o espaço próprio do usuário. O bearer usa sempre o espaço do serviço e ignora o cabeçalho. Veja [Espaços financeiros](#espaços-financeiros).
 
 ## Envelope e erros
 
@@ -35,6 +36,9 @@ Status usados: `400` JSON/validação/chave ausente, `401` sessão/bearer invál
 | `CONFLICT` | Estado atual não permite a operação. |
 | `IDEMPOTENCY_CONFLICT` | A chave já foi usada com outro payload. |
 | `INSUFFICIENT_STATEMENT_BALANCE` | Pagamento maior que o saldo a pagar. |
+| `SPACE_FORBIDDEN` | `403`. A sessão não participa do espaço, ele não existe ou a ação cabe só a quem o administra. |
+| `SPACE_READ_ONLY` | `403`. O participante tem acesso somente de leitura. |
+| `SPACE_UNAVAILABLE` | `503`. O espaço do token de serviço não foi encontrado ou `SERVICE_SPACE_ID` é inválido. |
 | `CURRENCY_MISMATCH` | Moedas incompatíveis; não há conversão automática. |
 | `INVALID_ACCOUNT_TYPE`, `INVALID_CATEGORY`, `INVALID_REFUND` | Regra de tipo, classificação ou vínculo violada. |
 
@@ -325,7 +329,7 @@ Exige `Idempotency-Key`. Entrada `correctTransactionSchema`:
 {"transactionId":"<uuid>","reason":"Corrigi o nome do estabelecimento","metadata":{"description":"Mercado do bairro"},"allocations":[{"categoryId":"<uuid>","amountMinor":"8500"}]}
 ```
 
-`metadata` aceita `description`, `counterpartyName`, `notes` e `reviewStatus`; datas, contas e valores não são editáveis por revisão. `allocations` é opcional e deve reconciliar com o valor/classificação original. Ator e origem não são aceitos do cliente: a API registra `local-user`/`manual` para sessão web e `hermes`/`hermes` para bearer de serviço. A rota relê o histórico e responde com a transação efetiva em `transactionCorrectionResponseSchema` (`200`). O histórico inclui número, motivo, ator, origem e data das revisões; esta versão não devolve o snapshot antigo dos valores de metadata/categorias.
+`metadata` aceita `description`, `counterpartyName`, `notes` e `reviewStatus`; datas, contas e valores não são editáveis por revisão. `allocations` é opcional e deve reconciliar com o valor/classificação original. Ator e origem não são aceitos do cliente: a API registra o username e `manual` para sessão web (`local-user` em revisões anteriores aos espaços) e `hermes`/`hermes` para bearer de serviço. A rota relê o histórico e responde com a transação efetiva em `transactionCorrectionResponseSchema` (`200`). O histórico inclui número, motivo, ator, origem e data das revisões; esta versão não devolve o snapshot antigo dos valores de metadata/categorias.
 
 #### `POST /v1/transactions/reverse`
 
@@ -380,7 +384,7 @@ de fatura. Dívida de cartão usa valor negativo. Ver ADR 0015.
 
 ### Atualização da interface por SSE
 
-`GET /api/events` abre um fluxo `text/event-stream` para uma sessão Web válida. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Comentários periódicos mantêm a conexão ativa e a sessão é revalidada. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
+`GET /api/events?space=<uuid>` abre um fluxo `text/event-stream` para uma sessão Web válida, com avisos de um único espaço. Sem `space`, vale o espaço próprio; quem não participa recebe `403`. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Comentários periódicos mantêm a conexão ativa e revalidam a sessão e a participação. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
 
 ## Histórico manual da carteira
 
@@ -390,7 +394,7 @@ de fatura. Dívida de cartão usa valor negativo. Ver ADR 0015.
 
 ## Meu Pluggy
 
-Rotas Web autenticadas em `/api/integrations/pluggy`. Escritas validam sessão, origem e CSRF. As respostas desativam cache HTTP.
+Rotas Web autenticadas em `/api/integrations/pluggy`. Configuração, conexões e fila são de cada pessoa dentro do espaço ativo; as escritas exigem `owner` ou `editor`. Escritas validam sessão, origem e CSRF. As respostas desativam cache HTTP.
 
 | Método e caminho relativo | Operação |
 | --- | --- |
@@ -404,7 +408,7 @@ O `PATCH /connections` aceita uma lista de alterações com `connectionId`, `ext
 
 O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
 
-As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.
+As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas e atuam no espaço do serviço. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.
 
 ### Reserva de emergência
 
@@ -443,3 +447,19 @@ Exemplo de compra com caixa disponível, com IDs fictícios e totais em centavos
 ```
 
 Use `bankId` para novo aporte ou `transferId` para vincular um existente. Para a reserva, use `purpose: "reserve"`. O primeiro comando fixa o corte descrito no modelo §24. Na versão zero, envie em `action.basePositionId` o ID retornado em `basePositionId` pela consulta dos lotes, se houver. Uma substituição do extrato invalida o comando. Se `reconciliation.debitMinor` for positivo e o usuário confirmar que a diferença inteira corresponde a aportes já aplicados, envie o mesmo valor em `action.reconcileDebitMinor` na primeira ação `opening`. O débito aparece em `cashMinor` na simulação. Uma diferença negativa exige conferência dos lançamentos. Nos extratos, `locked: true` indica somente leitura. No resumo, `referenceOn` indica a última avaliação das posições vigentes e `lastOperationOn` a última operação por lote. `opening` consome saldo anterior por `valueMinor`. `valuation` recebe preço unitário em reais ou valor total e a decisão `useForWealth`. `terms` corrige condições com motivo. `reclassify` move quantidade entre finalidades. `payment` exige principal amortizado e saldo após pagamento. `exit` exige lotes, quantidades e brutos individuais. Consulte o [contrato completo](../packages/contracts/src/investment-lots.ts).
+
+## Espaços financeiros
+
+Rotas exclusivas da sessão Web em `/api/spaces`. Bearers recebem `403`. Escritas validam origem e CSRF e não usam `Idempotency-Key`. As respostas não são armazenáveis em cache. Contratos em `packages/contracts/src/spaces.ts`; papéis e regras no [ADR 0022](adr/0022-financial-spaces.md).
+
+| Método e caminho | Quem pode | Operação |
+| --- | --- | --- |
+| `GET /spaces` | Usuário autenticado | `spaces` com `id`, `name`, `owner`, `role`, `memberCount` e `isDefault`, e `invitations` recebidos e válidos. |
+| `POST /spaces` | Usuário autenticado | Cria um espaço com `{ "name" }` e as categorias básicas. Retorna `id`. Limite de 20 por administrador. |
+| `PATCH /spaces/:spaceId` | `owner` | Altera `{ "name" }`. |
+| `GET /spaces/:spaceId/members` | Participante | `viewerId`, `members` e, para `owner`, `invitations` pendentes. |
+| `PATCH /spaces/:spaceId/members/:memberId` | `owner` | Altera `{ "role" }` para `editor` ou `viewer`. |
+| `DELETE /spaces/:spaceId/members/:memberId` | `owner` ou a própria pessoa | Remove o acesso. O administrador não pode sair. |
+| `POST /spaces/:spaceId/invitations` | `owner` | Convida `{ "username", "role" }` por sete dias. Repetir substitui o convite. A resposta não informa se o usuário existe. |
+| `DELETE /spaces/:spaceId/invitations/:invitationId` | `owner` | Cancela um convite. |
+| `POST /spaces/invitations/:invitationId` | Pessoa convidada | Responde com `{ "accept": true }` ou `false`. |

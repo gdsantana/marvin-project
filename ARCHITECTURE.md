@@ -36,7 +36,7 @@ O web compõe diretamente domínio e DB no servidor. MCP encaminha operações p
 
 Os limites descrevem a estrutura pretendida e a organização observada. Compilação, testes dos workspaces e fluxos HTTP/MCP de dev e produção passaram no gate local. Não há suíte de teste automatizada específica de fronteiras de importação.
 
-Web usa a role PostgreSQL `marvin_app`, sem DDL/ownership. Os jobs de migrations usam `marvin_migrator`, com `MIGRATION_DATABASE_URL`, e o provisionamento inicial de roles usa `DATABASE_ADMIN_URL` administrativa. Credenciais operacionais ficam em `.env.ops`, não carregado pela Web nem entregue ao MCP. Os grants por objeto são versionados e reaplicados pelo runner de migrations; novas tabelas ficam sem acesso runtime até revisão. Ver [ADR 0012](docs/adr/0012-database-runtime-and-migration-roles.md). A conta de login da interface permanece única e independente dessas identidades técnicas.
+Web usa a role PostgreSQL `marvin_app`, sem DDL/ownership. Os jobs de migrations usam `marvin_migrator`, com `MIGRATION_DATABASE_URL`, e o provisionamento inicial de roles usa `DATABASE_ADMIN_URL` administrativa. Credenciais operacionais ficam em `.env.ops`, não carregado pela Web nem entregue ao MCP. Os grants por objeto são versionados e reaplicados pelo runner de migrations; novas tabelas ficam sem acesso runtime até revisão. Ver [ADR 0012](docs/adr/0012-database-runtime-and-migration-roles.md). As contas de login da interface são independentes dessas identidades técnicas.
 
 ## 3. API, contratos e autenticação
 
@@ -49,7 +49,9 @@ Limites atuais da API:
 - Preview transacional está exposto em `POST /api/v1/transactions/preview`, sem gravar movimentações; previsões avulsas têm rotas de criar/listar/realizar/cancelar.
 - Correções não financeiras são revisões append-only; alterações financeiras usam reversão compensatória e substituição atômica. A rota de contas também retorna limite disponível do cartão quando configurado.
 
-Web valida usuário e hash scrypt no PostgreSQL. Cookie opaco identifica sessão revogável vinculada ao usuário; somente seu hash SHA-256 fica no banco. Sessões expiram em sete dias e exigem usuário ativo. CSRF e validação de origem são preservados. O limite global de cinco tentativas por 15 minutos é persistido atomicamente no PostgreSQL, compartilhado entre processos. MCP continua com bearer próprio e token de serviço distinto para a API. Ver [ADR 0011](docs/adr/0011-local-user-and-database-sessions.md).
+Web valida usuário e hash scrypt no PostgreSQL. Cookie opaco identifica sessão revogável vinculada ao usuário; somente seu hash SHA-256 fica no banco. Sessões expiram em sete dias e exigem usuário ativo. CSRF e validação de origem são preservados. Os limites de cinco tentativas por usuário e trinta no total por 15 minutos são persistidos atomicamente no PostgreSQL, compartilhados entre processos. MCP continua com bearer próprio e token de serviço distinto para a API. Ver [ADR 0011](docs/adr/0011-local-user-and-database-sessions.md).
+
+Autenticar não dá acesso a dados: cada requisição financeira é autorizada em um espaço, conforme §11.
 
 ## 4. Domínio financeiro e persistência
 
@@ -168,6 +170,16 @@ A partir da 0014, Web e MCP usam a mesma API para catálogo, consulta, simulaç�
 
 A Web e o MCP usam os contratos de contas, transferências e resumo mensal da API. O domínio deriva o caixa e classifica aportes e devoluções pela direção das entradas. A migration 0009 adiciona a conta de investimento e os valores de abertura por classe. Home, Investimentos e Relatórios usam os dados persistidos. A migration 0011 adiciona posições manuais por conta e data. A Web e o MCP compartilham o histórico e a gravação idempotente pela API. O domínio compara referências consecutivas e mantém o caixa declarado no extrato independente do caixa calculado pelos lançamentos. Os fluxos por ativo e as políticas de custo e avaliação estão descritos como evolução no [modelo de dados, §17](docs/data-model.md#17-investimentos) e no [ADR 0001](docs/adr/0001-investment-accounting.md).
 
+## 11. Espaços financeiros
+
+Todo dado financeiro pertence a um espaço, pessoal ou compartilhado. A autorização tem três camadas:
+
+1. **Web:** identifica a pessoa e o espaço pedido, ou o espaço fixo do token de serviço, e monta o `FinanceService` com um repositório restrito a ele.
+2. **`packages/db`:** `runInFinanceSpace` abre cada transação, define `app.space_id` e confere participação e papel. `viewer` recebe uma transação somente leitura.
+3. **PostgreSQL:** RLS e FKs compostas impedem ler ou vincular registros de outro espaço, mesmo com o identificador conhecido.
+
+Regras de administração de participantes ficam em `packages/domain/src/spaces.ts`. O fechamento automático percorre os espaços um a um; a falha em um não interrompe os demais. O MCP não conhece espaços. Ver [ADR 0022](docs/adr/0022-financial-spaces.md).
+
 ## Ajuste manual de fatura
 
 `FinanceService.createStatementAdjustment` registra diferença positiva ainda não
@@ -197,7 +209,7 @@ não cria despesa nem itens de fatura. Ver ADR 0015 e modelo §20.
 
 ## Atualização de dados em tempo real
 
-A Web oferece `GET /api/events`, um fluxo SSE autenticado pela sessão da interface. Após operações de escrita concluídas na API, inclusive chamadas pelo MCP, e após fechamento automático de faturas, a Web envia um aviso sem dados financeiros. A interface recarrega as consultas existentes ao receber o aviso, ao conectar e ao voltar ao primeiro plano; desconexões são recuperadas pelo EventSource e pela recarga na reconexão. Sessões são verificadas periodicamente. A entrega é eventual: avisos podem ser perdidos entre o commit e a notificação ou durante uma desconexão.
+A Web oferece `GET /api/events`, um fluxo SSE autenticado pela sessão da interface e restrito a um espaço. Após operações de escrita concluídas na API, inclusive chamadas pelo MCP, e após fechamento automático de faturas, a Web envia um aviso sem dados financeiros. A interface recarrega as consultas existentes ao receber o aviso, ao conectar e ao voltar ao primeiro plano; desconexões são recuperadas pelo EventSource e pela recarga na reconexão. Sessão e participação são verificadas periodicamente. A entrega é eventual: avisos podem ser perdidos entre o commit e a notificação ou durante uma desconexão.
 
 A distribuição é em memória, limitada ao processo Web: múltiplos processos ou réplicas exigem um mecanismo compartilhado e reconciliação. O SSE não é uma fila durável nem substitui o PostgreSQL como fonte dos dados. O proxy precisa encaminhar o fluxo sem buffering e permitir os heartbeats; a conexão não deve ser colocada em cache.
 

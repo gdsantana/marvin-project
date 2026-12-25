@@ -46,7 +46,7 @@ O preflight e a adição das constraints devem ser executados em uma transação
 
 ## Carga inicial de categorias
 
-Depois de aplicar as migrations, `pnpm db:bootstrap-categories` usa `DATABASE_URL` para cadastrar as 14 categorias básicas em uma transação. O comando pode rodar em produção e ser repetido; preserva registros existentes, incluindo categorias arquivadas, e não cria dados financeiros fictícios. A identificação considera nome sem diferença de caixa/espaços externos, tipo e categoria raiz. Um bloqueio da tabela serializa escritas durante a carga, sem nova constraint ou migration. Execução via Compose em [deployment.md](deployment.md). O teste de integração cobre replay concorrente, preservação de dados e rollback em PostgreSQL descartável.
+Depois de aplicar as migrations, `pnpm db:bootstrap-categories` usa `DATABASE_URL` para cadastrar as 14 categorias básicas em cada espaço financeiro. O comando pode rodar em produção e ser repetido; preserva registros existentes, incluindo categorias arquivadas, e não cria dados financeiros fictícios. A identificação considera nome sem diferença de caixa/espaços externos, tipo e categoria raiz. Um bloqueio da tabela serializa escritas durante a carga, sem nova constraint ou migration. Execução via Compose em [deployment.md](deployment.md). O teste de integração cobre replay concorrente, preservação de dados e rollback em PostgreSQL descartável.
 
 ### Categoria de ajuste de fatura
 
@@ -109,3 +109,13 @@ Acrescenta `purpose` opcional a `investment_positions` e cria `reserve_settings`
 ### 0016 · Caixa da abertura
 
 `0016_position_opening_cash` adiciona `investment_positions.uses_opening_cash` com padrão falso. Extratos existentes mantêm o comportamento anterior. Novas classificações de abertura acompanham o caixa inicial da conta e suas correções.
+
+### 0017 · Espaços financeiros
+
+`0017_financial_spaces` cria `financial_spaces`, `space_members` e `space_invitations` e acrescenta `space_id` às 25 tabelas financeiras e da Pluggy. Os registros existentes entram em um espaço chamado "Minhas finanças", administrado pela conta proprietária. Em uma base ainda sem essa conta, `db:provision-owner` assume o espaço.
+
+A coluna é preenchida por um valor padrão constante, sem `UPDATE`: triggers de histórico, saldos, vínculos e chaves de idempotência permanecem como estavam. As FKs entre essas tabelas são recriadas com `space_id` e validadas sobre os dados. A migration ativa RLS, troca a unicidade global de idempotência por unicidade por espaço e permite contas além da proprietária.
+
+A migration reconstrói índices e bloqueia as tabelas enquanto roda. Pare Web e MCP e faça backup antes. A versão anterior da Web não define o espaço e deixa de enxergar os dados depois dela; voltar exige restaurar o backup.
+
+Uma tabela financeira nova deve repetir o padrão: `space_id` com o mesmo valor padrão, RLS com policy, FKs `(space_id, ...)` e permissão em `database-roles.ts`.

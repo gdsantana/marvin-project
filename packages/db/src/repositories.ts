@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, isNotNull, isNull, lte, notExists, sql } from 
 import { alias } from "drizzle-orm/pg-core";
 import { DomainError, type ExpenseForecast, type FinanceRepository, type TransactionContext, type TransactionRevision } from "@finance/domain";
 import type { Database } from "./client.js";
+import { runInFinanceSpace, type FinanceScope } from "./scope.js";
 import {
   accounts,
   accountEntries,
@@ -53,24 +54,25 @@ const isRetryable = (error: unknown): boolean => {
   return false;
 };
 
-export async function serializableFinanceTransaction<T>(db: Database, work: (executor: Database) => Promise<T>, maxRetries = 3): Promise<T> {
+export async function serializableFinanceTransaction<T>(db: Database, scope: FinanceScope, work: (executor: Database) => Promise<T>, maxRetries = 3): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await db.transaction(work, { isolationLevel: "serializable" });
+      return await runInFinanceSpace(db, scope, work, { isolationLevel: "serializable" });
     } catch (error) {
       if (!isRetryable(error) || attempt >= maxRetries) throw error;
     }
   }
 }
 
-export function createFinanceRepository(db: Database, maxRetries = 3): FinanceRepository {
+export function createFinanceRepository(db: Database, scope: FinanceScope, maxRetries = 3): FinanceRepository {
   return {
     transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
-      return serializableFinanceTransaction(db, executor => work(createFinanceTransactionContext(executor)), maxRetries);
+      return serializableFinanceTransaction(db, scope, executor => work(createFinanceTransactionContext(executor)), maxRetries);
     },
   };
 }
 
+/** Expects a transaction already bound to a space by `serializableFinanceTransaction`. */
 export function createFinanceTransactionContext(db: Database): TransactionContext {
   let activePayloadHash: string | undefined;
   return {

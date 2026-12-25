@@ -9,7 +9,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { provisionDatabaseRoles } from "../packages/db/src/database-roles.ts";
-import { createDatabase, provisionOwner } from "../packages/db/src/index.ts";
+import { createDatabase, provisionOwner, provisionParticipant } from "../packages/db/src/index.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   accountsResponseSchema, categoriesResponseSchema, createdIdResponseSchemaEnvelope, creditCardSettingsSchema,
@@ -146,6 +146,74 @@ function cookiesFrom(response: Response) {
   return values;
 }
 
+/** Two people, one shared space: isolation by known identifiers, access by role and immediate revocation, over HTTP. */
+async function validateSpaces({ base, origin, password, owner, bearer, accountId, categoryId, statementId, transactionId }: {
+  base: string; origin: string; password: string; owner: Record<string, string>; bearer: Record<string, string>;
+  accountId: string; categoryId: string; statementId: string; transactionId: string;
+}) {
+  const login = await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ username: "guest", password }) });
+  assert.equal(login.status, 200, "guest login");
+  const cookie = cookiesFrom(login).join("; ");
+  const { csrfToken } = (await json(await fetch(`${base}/api/auth/session`, { headers: { cookie } }), "guest session")).data;
+  const guest: Record<string, string> = { cookie, origin, "x-csrf-token": csrfToken, "content-type": "application/json" };
+  const call = async (headers: Record<string, string>, route: string, method = "GET", body?: unknown, space?: string) => {
+    const response = await fetch(`${base}/api/${route}`, {
+      method, headers: { ...headers, "idempotency-key": randomUUID(), ...(space ? { "x-finance-space": space } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const value = await json(response, route);
+    return { status: response.status, code: value?.error?.code as string | undefined, data: value?.data, text: JSON.stringify(value) };
+  };
+  const expense = { occurredOn: "2026-10-25", description: "Shared expense", source: "manual", accountId, amountMinor: "100", paymentMethod: "pix", allocations: [{ categoryId, amountMinor: "100" }] };
+  const period = "from=2026-10-01&to=2027-12-31";
+
+  const ownerSpace = (await call(owner, "spaces")).data.spaces[0].id as string;
+  const guestOverview = (await call(guest, "spaces")).data;
+  check(guestOverview.spaces.length === 1 && guestOverview.spaces[0].id !== ownerSpace && guestOverview.spaces[0].isDefault, "cada pessoa deve começar somente com o próprio espaço");
+  for (const route of ["accounts", `transactions?${period}`, `statements?${period}`, `reports/summary?from=2026-10-01&to=2026-10-31`, `reports/categories?from=2026-10-01&to=2026-10-31`]) {
+    const own = await call(guest, `v1/${route}`);
+    check(own.status === 200 && ![accountId, statementId, transactionId, categoryId].some(id => own.text.includes(id)), `${route}: outro espaço não pode aparecer (HTTP ${own.status})`);
+    const foreign = await call(guest, `v1/${route}`, "GET", undefined, ownerSpace);
+    check(foreign.status === 403 && foreign.code === "SPACE_FORBIDDEN", `${route}: espaço alheio deve responder SPACE_FORBIDDEN, recebeu ${foreign.status} ${foreign.code}`);
+  }
+  const unknown = await call(guest, "v1/accounts", "GET", undefined, randomUUID());
+  check(unknown.status === 403 && unknown.code === "SPACE_FORBIDDEN", "espaço inexistente deve responder como espaço alheio");
+  for (const [route, body] of [
+    ["transactions/expense", expense], ["statements/close", { statementId }],
+    ["transactions/reverse", { transactionId, occurredOn: "2026-10-27", reason: "Known identifier" }],
+  ] as const) {
+    const refused = await call(guest, `v1/${route}`, "POST", body);
+    check(refused.status >= 400 && refused.status < 500, `${route}: identificador conhecido não pode ser escrito a partir de outro espaço (HTTP ${refused.status} ${refused.code})`);
+  }
+  check((await call(guest, `spaces/${ownerSpace}/members`)).status === 403, "não participante não pode listar participantes");
+  check((await call(guest, `spaces/${ownerSpace}/invitations`, "POST", { username: "guest", role: "editor" })).status === 403, "não participante não pode se convidar");
+  check((await fetch(`${base}/api/events?space=${ownerSpace}`, { headers: { cookie } })).status === 403, "não participante não pode acompanhar eventos");
+  check((await call(bearer, "spaces")).status === 403, "token de serviço não administra espaços");
+
+  await call(owner, `spaces/${ownerSpace}/invitations`, "POST", { username: "guest", role: "viewer" });
+  const invitation = (await call(guest, "spaces")).data.invitations[0];
+  check((await call(guest, `spaces/invitations/${invitation.id}`, "POST", { accept: true })).status === 200, "convidado deve aceitar o convite");
+  const shared = await call(guest, "v1/accounts", "GET", undefined, ownerSpace);
+  const mine = await call(owner, "v1/accounts");
+  check(shared.status === 200 && shared.text === mine.text, "participante deve ler as mesmas contas e saldos");
+  const readOnly = await call(guest, "v1/transactions/expense", "POST", expense, ownerSpace);
+  check(readOnly.status === 403 && readOnly.code === "SPACE_READ_ONLY", `leitura não pode escrever: HTTP ${readOnly.status} ${readOnly.code}`);
+  const guestId = (await call(owner, `spaces/${ownerSpace}/members`)).data.members.find((member: { username: string }) => member.username === "guest").userId;
+  check((await call(owner, `spaces/${ownerSpace}/members/${guestId}`, "PATCH", { role: "editor" })).status === 200, "administrador deve alterar a permissão");
+  const events = new AbortController();
+  const stream = await fetch(`${base}/api/events?space=${ownerSpace}`, { headers: { cookie: owner.cookie! }, signal: events.signal });
+  const reader = stream.body!.getReader();
+  await reader.read();
+  check((await call(guest, "v1/transactions/expense", "POST", expense, ownerSpace)).status === 201, "editor deve registrar no espaço compartilhado");
+  const event = await bounded(reader.read(), "evento do espaço compartilhado", 5000);
+  check(new TextDecoder().decode(event.value).includes("finance-changed"), "a escrita de um participante deve avisar os demais");
+  events.abort();
+
+  check((await call(guest, `spaces/${ownerSpace}/members/${guestId}`, "DELETE")).status === 200, "participante deve poder sair");
+  const revoked = await call(guest, "v1/accounts", "GET", undefined, ownerSpace);
+  check(revoked.status === 403 && revoked.code === "SPACE_FORBIDDEN", "a saída deve revogar o acesso imediatamente, com a mesma sessão");
+  check((await call(guest, "v1/accounts")).status === 200, "a sessão continua válida para o próprio espaço");
+}
+
 async function main() {
   const pgPort = await freePort();
   const webPort = await freePort();
@@ -207,7 +275,7 @@ async function main() {
     await command("pnpm", ["--filter", "@finance/db", "db:migrate"], { ...commonEnv, MIGRATION_DATABASE_URL: migrationUrl });
 
     const ownerDatabase = createDatabase(migrationUrl);
-    try { await provisionOwner(ownerDatabase.db, "owner", password); } finally { await ownerDatabase.pool.end(); }
+    try { await provisionOwner(ownerDatabase.db, "owner", password); await provisionParticipant(ownerDatabase.db, "guest", password); } finally { await ownerDatabase.pool.end(); }
 
     const nextCli = path.join(root, "apps/web/node_modules/next/dist/bin/next");
     const web = mode === "dev"
@@ -387,7 +455,7 @@ async function main() {
     const revisedPurchase = (await post("transactions/credit-purchase", { ...baseMeta, occurredOn: "2026-10-19", description: "Refund after reclassification", cardAccountId: dateScenarioCardId, totalAmountMinor: "5000", installmentCount: 1, allocations: [{ categoryId: expenseCat, amountMinor: "5000" }] }, creditPurchaseCreatedResponseSchema)).data.value;
     const correctionResponse = await fetch(`${base}/api/v1/transactions/correct`, { method: "POST", headers: { ...webHeaders, "idempotency-key": randomUUID() }, body: JSON.stringify({ transactionId: revisedPurchase.transaction.id, reason: "Correct category", actor: "untrusted-body-actor", source: "hermes", metadata: { description: "Corrected category purchase" }, allocations: [{ categoryId: revisedExpenseCat, amountMinor: "5000" }] }) });
     const corrected = transactionCorrectionResponseSchema.parse(await json(correctionResponse, "transaction correction"));
-    check(correctionResponse.status === 200 && corrected.ok && corrected.data.value.revisions[0]?.actor === "local-user" && corrected.data.value.revisions[0]?.source === "manual", "auditoria de revisão deve usar identidade/origem do servidor e ignorar actor/source enviados no body");
+    check(correctionResponse.status === 200 && corrected.ok && corrected.data.value.revisions[0]?.actor === "owner" && corrected.data.value.revisions[0]?.source === "manual", "auditoria de revisão deve usar identidade/origem do servidor e ignorar actor/source enviados no body");
     const statementsBeforeRefundPreview = await fetch(`${base}/api/v1/statements?from=2026-10-01&to=2026-12-31`, { headers: bearerHeaders }).then(r => r.text());
     const historiesBeforeRefundPreview = await fetch(`${base}/api/v1/transactions?from=2026-10-01&to=2026-12-31`, { headers: bearerHeaders }).then(r => r.text());
     const refundPreview = mcpResultJson(await bounded(mcpClient.callTool({ name: "preview_transaction", arguments: { transaction: { ...baseMeta, occurredOn: "2026-10-19", postedOn: "2026-10-21", operation: "refund", originalTransactionId: revisedPurchase.transaction.id, amountMinor: "1000", accountId: dateScenarioCardId } } }), "MCP preview posted refund"), "MCP preview posted refund");
@@ -486,6 +554,8 @@ async function main() {
     check(mcpInvalidBearer.status === 401, `MCP deve rejeitar bearer inválido com 401, recebeu ${mcpInvalidBearer.status}`);
     const mcpAuth = await fetch(`http://127.0.0.1:${mcpPort}/mcp`, { method: "POST", headers: { authorization: `Bearer ${hermesToken}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "integration", version: "1" } } }) });
     assert.equal(mcpAuth.status, 200, "Hermes bearer must authenticate independently");
+    await validateSpaces({ base, origin, password, owner: webHeaders, bearer: bearerHeaders, accountId: checkingId, categoryId: expenseCat, statementId: firstStatementId, transactionId: purchase.value.transaction.id });
+
     const logoutRejected = await fetch(`${base}/api/auth/session`, { method: "DELETE", headers: { cookie: jar.join("; "), origin } });
     check(logoutRejected.status === 403, "logout sem CSRF deve ser rejeitado");
     const logout = await fetch(`${base}/api/auth/session`, { method: "DELETE", headers: webHeaders });

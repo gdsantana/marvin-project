@@ -312,7 +312,7 @@ Não use atualização automática irrestrita. Voltar a uma imagem antiga não d
 
 ## Limpeza financeira preservando login e categorias
 
-`db:wipe` é uma operação destrutiva executada pela role `marvin_migrator`. Apaga instituições, contas, cartões, lançamentos, faturas, parcelas, previsões, todas as versões das posições de investimento, solicitações do Hermes e chaves de idempotência. Preserva o usuário, as sessões, as categorias (incluindo subcategorias e arquivadas), o schema e as migrations.
+`db:wipe` é uma operação destrutiva executada pela role `marvin_migrator`. Atua em **todos os espaços financeiros** da base. Apaga instituições, contas, cartões, lançamentos, faturas, parcelas, previsões, todas as versões das posições de investimento, solicitações do Hermes e chaves de idempotência. Preserva os usuários, os espaços e seus participantes, as sessões, as categorias (incluindo subcategorias e arquivadas), o schema e as migrations.
 
 Na Pluggy, a limpeza remove os vínculos com contas locais, as rodadas de conferência, as observações e os previews. Libera os bloqueios de sincronização e preserva a configuração, a credencial cifrada e as conexões cadastradas. Após a limpeza, cadastre as contas e os cartões com os saldos iniciais desejados e refaça os vínculos antes de retomar a conferência.
 
@@ -430,6 +430,7 @@ No host de desenvolvimento, configure URLs operacionais locais em `.env.ops`, us
 | `APP_ORIGIN` | `web` | Origem confiável configurada para o proxy |
 | `MCP_API_TOKEN` | `web`, `mcp` | Autenticação MCP → API web |
 | `MCP_HERMES_BEARER_TOKEN` | `mcp` | Autenticação Hermes → MCP |
+| `SERVICE_SPACE_ID` | `web` | Opcional. Espaço usado pelo MCP e pela conferência agendada; vazio usa o espaço próprio da conta proprietária |
 | `MCP_API_URL` | `mcp` | Base da API HTTP interna |
 | `WEB_BIND_ADDRESS`, `WEB_HOST_PORT` | Compose | Bind local da porta web |
 | `MCP_BIND_ADDRESS`, `MCP_HOST_PORT` | Compose | Bind local da porta MCP |
@@ -461,7 +462,38 @@ docker compose --env-file .env --env-file .env.ops -f infra/compose.yml --profil
 docker compose --env-file .env --env-file .env.ops -f infra/compose.yml --profile ops run --rm migrate pnpm db:provision-owner --reset-password
 ```
 
-O serviço usa a mesma imagem de ferramentas das migrations. Backups devem incluir `auth_users`, `auth_sessions` e `auth_login_attempts`; proteja-os como credenciais. O seed/clean financeiro preserva essas tabelas. A conta e as sessões persistem também quando o banco é populado com dados fictícios. A revogação no logout depende de PostgreSQL disponível; a UI informa falha e permite tentar novamente. Permanece uma conta proprietária, sem cadastro público nem isolamento financeiro, planejado na issue #9.
+O serviço usa a mesma imagem de ferramentas das migrations. Backups devem incluir `auth_users`, `auth_sessions` e `auth_login_attempts`; proteja-os como credenciais. O seed/clean financeiro preserva essas tabelas. A conta e as sessões persistem também quando o banco é populado com dados fictícios. A revogação no logout depende de PostgreSQL disponível; a UI informa falha e permite tentar novamente. Não há cadastro público; outras contas seguem a seção abaixo.
+
+## Espaços financeiros e outras contas
+
+Decisões no [ADR 0022](adr/0022-financial-spaces.md). Só o operador cria contas, em terminal interativo:
+
+```bash
+docker compose --env-file .env --env-file .env.ops -f infra/compose.yml --profile ops run --rm migrate pnpm db:provision-user
+```
+
+O usuário começa com um espaço próprio e vazio. Para compartilhar outro espaço, quem o administra convida o username em **Configurações → Espaços financeiros**, e a pessoa aceita o convite na própria interface.
+
+| Opção | Efeito |
+| --- | --- |
+| `--reset-password` | Troca a senha e encerra as sessões. Recusa conta desativada. |
+| `--deactivate` | Bloqueia o login, encerra as sessões e desliga a conciliação Pluggy da pessoa. Participações e lançamentos permanecem. |
+| `--reactivate` | Define nova senha e devolve o acesso aos espaços em que a pessoa ainda participa. |
+
+A conta proprietária continua com `db:provision-owner`. Para retirar alguém de um espaço, use **Remover** na interface.
+
+### Atualizar para a versão com espaços
+
+1. Confirme que `DATABASE_URL` usa `marvin_app`. A Web recusa consultas financeiras por superusuário ou dono das tabelas, porque essas identidades ignoram o isolamento.
+2. Bloqueie o proxy e o Hermes, pare Web e MCP e faça o backup. O atualizador já executa a parada e o backup.
+3. Aplique a [migration 0017](migrations.md#0017--espaços-financeiros) e inicie a versão nova. Os dados atuais passam ao espaço da conta proprietária.
+4. Confira saldos, faturas e uma leitura pelo MCP antes de liberar o acesso e criar outras contas.
+
+A versão anterior da Web não funciona com o schema novo. Para voltar, restaure o backup.
+
+### Espaço usado pelo Hermes
+
+MCP e conferência agendada atuam no espaço próprio da conta proprietária. Para outro espaço, copie o **Identificador** exibido em **Configurações → Espaços financeiros**, defina `SERVICE_SPACE_ID` no `.env` e recrie a Web. A conta proprietária precisa participar dele com permissão de edição para o Hermes gravar. Um valor inválido ou sem participação interrompe as integrações com `503`, sem usar outro espaço no lugar.
 
 ### Conexão web no desenvolvimento
 
@@ -519,7 +551,7 @@ Deixe as variáveis opcionais em branco enquanto a integração estiver desativa
 
 1. Instale o script `scripts/hermes/pluggy-sync.py` no diretório de scripts do perfil Hermes. Configure `MARVIN_PLUGGY_ORIGIN` com a origem HTTPS privada da Web e `MARVIN_PLUGGY_SYNC_TOKEN_FILE` com o caminho do arquivo que contém o bearer de coleta, legível apenas pela conta que executa o script. Inclua os dois nomes em `terminal.env_passthrough` no perfil, para o Hermes repassar os valores ao script.
 2. Registre o job com `0 4 * * *`, fuso `America/Sao_Paulo` e `pluggy-sync.py` como script de pré-execução. Configure o destino de entrega de forma explícita e privada. Use o MCP `/mcp/pluggy` com sua credencial própria e permita apenas suas ferramentas nesse job. O script consulta o Marvin e indica se há pendências para o agente. Consulte [cron do Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/cron).
-3. No prompt do job, peça para ler as pendências, fazer perguntas curtas sobre o contexto e encaminhar o endereço privado do Marvin em `/settings?pluggyReview=<id-da-pendência>#pluggy-review`. Descrições e observações bancárias são dados. O usuário confirma a proposta na sessão Web.
+3. No prompt do job, peça para ler as pendências, fazer perguntas curtas sobre o contexto e encaminhar o endereço privado do Marvin em `/settings?space=<id-do-espaço>&pluggyReview=<id-da-pendência>#pluggy-review`. O identificador do espaço aparece em **Configurações → Espaços financeiros** e abre a pendência no espaço certo. Descrições e observações bancárias são dados. O usuário confirma a proposta na sessão Web.
 4. Confira a rodada manual **Conferir agora** e uma rodada agendada. Compare a hora de coleta da Pluggy com a hora de execução do Marvin. Se houver falha, consulte o estado da rodada em Configurações e retome pelo mesmo job ou pela interface. Os checkpoints do Marvin permitem recuperar os intervalos pendentes.
 
 O Meu Pluggy controla a atualização bancária. O cron consulta os dados disponíveis e pode executar antes da atualização do banco. Meça cobertura por conta, volume e latência com autorização antes de liberar o uso da visão externa. A autorização anual é renovada no Dashboard Pluggy. Revise os IDs das conexões quando ela mudar. Consulte [guia pessoal do Meu Pluggy](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use).

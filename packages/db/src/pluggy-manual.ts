@@ -2,6 +2,7 @@ import { and, eq, isNotNull, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { TransactionContext } from "@finance/domain";
 import type { Database } from "./client.js";
+import type { FinanceScope } from "./scope.js";
 import { createFinanceTransactionContext, serializableFinanceTransaction } from "./repositories.js";
 import { accountEntries, authUsers, idempotencyClaims, pluggyAccountLinks, pluggyObservations, pluggySettings, transactions } from "./schema/index.js";
 
@@ -13,7 +14,6 @@ export type PluggyManualEvidence = {
 };
 
 type GuardInput = {
-  userId?: string;
   accountId: string;
   amountMinor: bigint;
   occurredOn: string;
@@ -21,26 +21,26 @@ type GuardInput = {
   idempotencyKey?: string;
 };
 
-export function createPluggyManualGuard(db: Database) {
+export function createPluggyManualGuard(db: Database, space: FinanceScope) {
   return async function guard<T>(
     input: GuardInput,
     confirms: (evidence: PluggyManualEvidence) => boolean,
     work: (tx: TransactionContext) => Promise<T>,
   ) {
-    return serializableFinanceTransaction(db, async tx => {
+    return serializableFinanceTransaction(db, space, async tx => {
       const finish = async () => ({ type: "completed" as const, value: await work(createFinanceTransactionContext(tx)) });
       if (input.idempotencyKey) {
         const [previous] = await tx.select({ key: idempotencyClaims.idempotencyKey }).from(idempotencyClaims)
           .where(and(eq(idempotencyClaims.idempotencyKey, input.idempotencyKey), isNotNull(idempotencyClaims.result))).limit(1);
         if (previous) return finish();
       }
+      // Any participant's link counts: they all write to the same shared account.
       const [scope] = await tx.select({ userId: pluggySettings.userId, revision: pluggySettings.revision })
         .from(pluggySettings)
         .innerJoin(authUsers, eq(authUsers.id, pluggySettings.userId))
         .innerJoin(pluggyAccountLinks, eq(pluggyAccountLinks.userId, pluggySettings.userId))
-        .where(and(eq(authUsers.isActive, true), eq(authUsers.owner, true), eq(pluggySettings.reconciliationEnabled, true),
-          eq(pluggyAccountLinks.accountId, input.accountId),
-          input.userId ? eq(pluggySettings.userId, input.userId) : undefined)).limit(1);
+        .where(and(eq(authUsers.isActive, true), eq(pluggySettings.reconciliationEnabled, true),
+          eq(pluggyAccountLinks.accountId, input.accountId))).limit(1);
       if (!scope) return finish();
       if (input.idempotencyKey) {
         await tx.update(pluggySettings).set({ reconciliationEnabled: sql`${pluggySettings.reconciliationEnabled}` })

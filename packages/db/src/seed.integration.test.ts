@@ -8,6 +8,7 @@ import { FinanceService } from "@finance/domain";
 import { createDatabase } from "./client.js";
 import { cleanDevelopment } from "./clean.js";
 import { createFinanceRepository } from "./repositories.js";
+import { bindMigratedSpace } from "./test-space.js";
 import { seedDevelopment } from "./seed.js";
 
 const url = process.env.DATABASE_URL_TEST;
@@ -28,7 +29,7 @@ for (const scenario of scenarios) test(`development seed: ${scenario.today}`, { 
       for (const statement of (await readFile(`${dir}/${file}`, "utf8")).split("--> statement-breakpoint").map(s => s.trim()).filter(Boolean)) await pool.query(statement);
     }
     await pool.query('CREATE TABLE __drizzle_migrations (id int); INSERT INTO __drizzle_migrations VALUES (1)');
-    const service = new FinanceService(createFinanceRepository(db));
+    const service = new FinanceService(createFinanceRepository(db, await bindMigratedSpace(pool)));
     const now = new Date(scenario.now);
     const seed = () => seedDevelopment(service, now);
     await cleanDevelopment(db, env);
@@ -93,7 +94,7 @@ for (const scenario of scenarios) test(`development seed: ${scenario.today}`, { 
     await service.createCategory({ name: "Categoria manual", type: "expense", parentId: null }, "manual-category");
     await cleanDevelopment(db, env);
     await cleanDevelopment(db, env);
-    const tables = await pool.query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> '__drizzle_migrations'");
+    const tables = await pool.query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename NOT IN ('__drizzle_migrations', 'financial_spaces')");
     for (const { tablename } of tables.rows) {
       const result = await pool.query(`SELECT count(*)::int AS count FROM "${tablename}"`);
       assert.equal(result.rows[0].count, 0, tablename);

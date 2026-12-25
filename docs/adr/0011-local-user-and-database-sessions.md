@@ -3,6 +3,7 @@
 - Data: 2026-11-07
 - Status: aceito para a implementação solicitada do login.
 - Substitui a decisão de senha local via ambiente do ADR 0004.
+- Conta única e limite global de login substituídos pelo [ADR 0022](0022-financial-spaces.md).
 
 ## Contexto
 
