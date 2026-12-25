@@ -1,6 +1,6 @@
 import type { CategoryReport, DailySpending, ReportTrend } from "@finance/contracts";
 import { magnitude, type FinanceSeriesPoint } from "./finance-chart-data";
-import { offsetReportMonth, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportMonth, type ReportRange } from "./finance-format";
+import { formatDate, formatReportMonth, monthTick, offsetReportMonth, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportMonth, type ReportRange } from "./finance-format";
 import type { ExpenseForecastOption, StatementOption, TransactionOption } from "./workspace-types";
 
 export type Period = { from: string; to: string };
@@ -8,7 +8,7 @@ export type CategoryField = "expenseMinor" | "incomeMinor";
 export type CategoryRow = { id: string | null; name: string };
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "pt-BR");
-const descending = (a: bigint, b: bigint) => a === b ? 0 : a > b ? -1 : 1;
+export const descending = (a: bigint, b: bigint) => a === b ? 0 : a > b ? -1 : 1;
 const sum = (values: bigint[]) => values.reduce((total, value) => total + value, 0n);
 
 export function divideRounded(total: bigint, count: number) {
@@ -62,12 +62,16 @@ export function categoryRanking(current: CategoryReport[], previous: CategoryRep
   })).sort((a, b) => descending(a.current, b.current) || byName(a, b));
 }
 
-/** Drops months before the first movement and empty months that have not started yet. */
-export function monthlyResults(series: FinanceSeriesPoint[], currency: string, today = todayCivil()) {
-  const rows = series.map(({ from, to, incomeMinorByCurrency, expenseMinorByCurrency }) => {
+function periodResults(series: FinanceSeriesPoint[], currency: string, today: string) {
+  return series.map(({ from, to, incomeMinorByCurrency, expenseMinorByCurrency }) => {
     const income = BigInt(incomeMinorByCurrency[currency] ?? "0"), expense = BigInt(expenseMinorByCurrency[currency] ?? "0");
     return { from, to, income, expense, net: income - expense, rate: savingRate(income, income - expense), closed: to < today };
   });
+}
+
+/** Drops months before the first movement and empty months that have not started yet. */
+export function monthlyResults(series: FinanceSeriesPoint[], currency: string, today = todayCivil()) {
+  const rows = periodResults(series, currency, today);
   const moved = (row: (typeof rows)[number]) => row.income !== 0n || row.expense !== 0n;
   const first = rows.findIndex(moved);
   const months = first < 0 ? [] : rows.slice(first).filter(row => row.from <= today || moved(row));
@@ -79,6 +83,29 @@ export function monthlyResults(series: FinanceSeriesPoint[], currency: string, t
     net: divideRounded(sum(closed.map(row => row.net)), closed.length),
   } : null;
   return { months, average };
+}
+
+export type ResultInterval = "month" | "cycle" | "day";
+
+/** Chart rows for each interval. Cycles are named after the month they end in, and days keep the whole period. */
+export function resultRows(series: FinanceSeriesPoint[], currency: string, interval: ResultInterval = "month", today = todayCivil()) {
+  if (interval === "day") return periodResults(series, currency, today).map(({ from, income, expense }) => ({
+    key: from, tick: formatDate(from).slice(0, 5), title: formatDate(from), values: { income, expense },
+  }));
+  return monthlyResults(series, currency, today).months.map(({ from, to, income, expense, net }) => ({
+    key: from, tick: monthTick(interval === "cycle" ? to : from),
+    title: `${interval === "cycle" ? `${formatDate(from)} a ${formatDate(to)}` : formatReportMonth(from)}${from <= today && to >= today ? " (em andamento)" : ""}`,
+    values: { income, expense, net },
+  }));
+}
+
+/** Dates covered by the chart rows, which can be shorter than the requested series. */
+export function shownRange(series: FinanceSeriesPoint[], interval: ResultInterval, today = todayCivil()): Period | null {
+  const currencies = new Set(series.flatMap(point => [...Object.keys(point.incomeMinorByCurrency), ...Object.keys(point.expenseMinorByCurrency)]));
+  const keys = new Set([...currencies].flatMap(currency => resultRows(series, currency, interval, today).map(row => row.key)));
+  const shown = series.filter(point => keys.has(point.from));
+  const { from } = shown[0] ?? series[0] ?? {}, { to } = shown.at(-1) ?? series.at(-1) ?? {};
+  return from && to ? { from, to } : null;
 }
 
 function periodDates({ from, to }: Period) {

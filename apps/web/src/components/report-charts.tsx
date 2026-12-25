@@ -4,10 +4,22 @@ import { useMemo, useSyncExternalStore } from "react";
 import { Bar, CartesianGrid, ComposedChart, Layer, Line, ReferenceLine, Sankey, XAxis, YAxis, type SankeyLinkProps, type SankeyNodeProps } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { axisTicks, chartCoordinate, magnitude } from "./finance-chart-data";
-import { ChartEmpty, compactMoney, useChartAnimation } from "./finance-charts";
+import { ChartEmpty } from "./finance-charts";
 import { chartPointerOnly } from "./chart-highlight";
 import { formatCurrencyMinor, formatPercent } from "./finance-format";
-import type { FlowNode } from "./reports-data";
+import type { FlowNode, ResultInterval } from "./reports-data";
+
+const compactMoney = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
+
+const motionQuery = "(prefers-reduced-motion: reduce)";
+function subscribeMotion(callback: () => void) {
+  const media = window.matchMedia(motionQuery);
+  media.addEventListener("change", callback);
+  return () => media.removeEventListener("change", callback);
+}
+function useChartAnimation() {
+  return !useSyncExternalStore(subscribeMotion, () => window.matchMedia(motionQuery).matches, () => true);
+}
 
 export function useMediaQuery(query: string) {
   return useSyncExternalStore(callback => {
@@ -30,7 +42,7 @@ export type ChartRow = { key: string; tick: string; title: string; values: Recor
 function axisLabel(amount: bigint, currency: string, step: bigint) {
   if (amount === 0n) return "0";
   if (step % 100n !== 0n) return formatCurrencyMinor(amount.toString(), currency);
-  return `${amount < 0n ? "−" : ""}${currency === "BRL" ? "R$" : currency} ${compactMoney.format(magnitude(amount) / 100n)}`;
+  return `${amount < 0n ? "−" : ""}${currency === "BRL" ? "R$" : currency}\u00a0${compactMoney.format(magnitude(amount) / 100n)}`;
 }
 
 /** Bars share one signed stack per row and lines overlay it on the same axis. */
@@ -117,6 +129,20 @@ export function SeriesChart({ series, rows, currency, ariaLabel, rowHeader, tick
 
 function SeriesKey({ item }: { item: ChartSeries }) {
   return <span aria-hidden="true" className={item.type === "line" ? "h-0.5 w-3 shrink-0 rounded-full" : "size-2 shrink-0 rounded-[2px]"} style={{ backgroundColor: item.color }} />;
+}
+
+const flowSeries: ChartSeries[] = [
+  { key: "income", label: "Receitas", color: "var(--chart-income)", type: "bar" },
+  { key: "expense", label: "Despesas", color: "var(--chart-expense)", type: "bar", below: true },
+];
+const resultSeries: ChartSeries[] = [...flowSeries, { key: "net", label: "Resultado", color: "var(--foreground)", type: "line" }];
+const intervalNames: Record<ResultInterval, string> = { month: "Mês", cycle: "Ciclo", day: "Dia" };
+
+/** Income above zero, expenses below and the result as a line. Days leave the result out, since it would only repeat the bars. */
+export function ResultChart({ rows, currency, interval = "month" }: { rows: ChartRow[]; currency: string; interval?: ResultInterval }) {
+  const name = intervalNames[interval];
+  return <SeriesChart series={interval === "day" ? flowSeries : resultSeries} rows={rows} currency={currency} rowHeader={name}
+    ariaLabel={`${interval === "day" ? "Receitas e despesas" : "Receitas, despesas e resultado"} por ${name.toLocaleLowerCase("pt-BR")} em ${currency}`} />;
 }
 
 const flowColors: Record<FlowNode["role"], string> = {

@@ -27,40 +27,6 @@ export function axisTicks(minimum: bigint, maximum: bigint, count = 4) {
   }
 }
 
-export function monthlyChartData(series: FinanceSeriesPoint[], currency: string, financial = false, daily = false) {
-  const dateFormat = new Intl.DateTimeFormat("pt-BR", daily
-    ? { day: "2-digit", month: "2-digit", timeZone: "UTC" }
-    : { month: "short", year: "2-digit", timeZone: "UTC" });
-  const rows = series.map(point => ({
-    label: dateFormat.format(new Date(`${financial ? point.to : point.from}T00:00:00Z`)),
-    from: point.from,
-    to: point.to,
-    incomeMinor: point.incomeMinorByCurrency[currency] ?? "0",
-    expenseMinor: point.expenseMinorByCurrency[currency] ?? "0",
-  }));
-  const maximum = rows.reduce((max, row) => [max, magnitude(BigInt(row.incomeMinor)), magnitude(BigInt(row.expenseMinor))].reduce((a, b) => a > b ? a : b), 0n);
-  return {
-    maximum,
-    rows: rows.map(row => ({ ...row, income: chartCoordinate(BigInt(row.incomeMinor), maximum), expense: chartCoordinate(BigInt(row.expenseMinor), maximum) })),
-  };
-}
-
-/** Round axis values in minor units, always including zero. */
-export function monthlyTicks(rows: { incomeMinor: string; expenseMinor: string }[]) {
-  const values = [0n, ...rows.flatMap(row => [BigInt(row.incomeMinor), BigInt(row.expenseMinor)])];
-  const min = values.reduce((a, b) => a < b ? a : b);
-  const max = values.reduce((a, b) => a > b ? a : b);
-  const rough = (max - min) / 4n;
-  let power = 100n;
-  while (power * 10n <= rough) power *= 10n;
-  const step = [10n, 20n, 25n, 50n, 100n].map(factor => power * factor / 10n).find(value => value >= rough)!;
-  const ticks: bigint[] = [];
-  for (let tick = -((-min + step - 1n) / step) * step; ; tick += step) {
-    ticks.push(tick);
-    if (tick >= max) return ticks;
-  }
-}
-
 export function amountChartData(rows: { label: string; amountMinor: string; fill?: string }[]) {
   const maximum = rows.reduce((max, row) => magnitude(BigInt(row.amountMinor)) > max ? magnitude(BigInt(row.amountMinor)) : max, 0n);
   return rows.map(row => ({ ...row, value: chartCoordinate(BigInt(row.amountMinor), maximum) }));

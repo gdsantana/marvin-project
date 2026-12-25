@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CategoryReport } from "@finance/contracts";
 import {
-  categoryMonths, categoryRanking, categoryTotal, categoryTransactions, divideRounded, foldCategories, moneyFlow, monthlyResults,
+  categoryMonths, categoryRanking, categoryTotal, categoryTransactions, divideRounded, foldCategories, moneyFlow, monthlyResults, resultRows, shownRange,
   previousCategoryPeriod, reportRangeFor, spendingPace, upcomingCommitments,
 } from "../components/reports-data";
 import type { ExpenseForecastOption, StatementOption, TransactionOption } from "../components/workspace-types";
@@ -37,6 +37,19 @@ test("monthly results average only closed months and drop unused ones", () => {
   assert.deepEqual(average, { months: 3, income: 500n, expense: 467n, net: 34n });
   assert.deepEqual(monthlyResults([], "BRL"), { months: [], average: null });
   assert.equal(divideRounded(-5n, 2), -3n);
+});
+
+test("result rows name months, cycles and days and keep exact amounts", () => {
+  const point = (from: string, to: string, income: string, expense: string) => ({ from, to, incomeMinorByCurrency: { BRL: income }, expenseMinorByCurrency: { BRL: expense } });
+  const months = resultRows([point("2026-10-01", "2026-10-31", "0", "0"), point("2026-11-01", "2026-11-30", "9223372036854775808", "-1"), point("2026-12-01", "2026-12-31", "5", "7")], "BRL", "month", "2026-12-25");
+  assert.deepEqual(shownRange([point("2026-10-01", "2026-10-31", "0", "0"), point("2026-11-01", "2026-11-30", "0", "1"), point("2027-01-01", "2027-01-31", "0", "0")], "month", "2026-12-25"), { from: "2026-11-01", to: "2026-11-30" });
+  assert.equal(shownRange([], "month"), null);
+  assert.deepEqual(months.map(row => [row.tick, row.title]), [["nov", "Nov. 2026"], ["dez", "Dez. 2026 (em andamento)"]]);
+  assert.deepEqual(months.map(row => row.values), [{ income: 9223372036854775808n, expense: -1n, net: 9223372036854775809n }, { income: 5n, expense: 7n, net: -2n }]);
+  const cycles = resultRows([point("2026-11-26", "2026-12-25", "5", "0"), point("2026-12-26", "2027-01-25", "0", "3")], "BRL", "cycle", "2026-12-25");
+  assert.deepEqual(cycles.map(row => [row.tick, row.title]), [["dez", "26/11/2026 a 25/12/2026 (em andamento)"], ["jan", "26/12/2026 a 25/01/2027"]]);
+  const days = resultRows([point("2026-12-01", "2026-12-01", "0", "0"), point("2026-12-02", "2026-12-02", "0", "4")], "BRL", "day", "2026-12-25");
+  assert.deepEqual(days, [{ key: "2026-12-01", tick: "01/12", title: "01/12/2026", values: { income: 0n, expense: 0n } }, { key: "2026-12-02", tick: "02/12", title: "02/12/2026", values: { income: 0n, expense: 4n } }]);
 });
 
 test("spending pace compares the same day, stops today and handles shorter months", () => {

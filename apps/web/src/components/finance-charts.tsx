@@ -1,100 +1,13 @@
 "use client";
 
-import { useMemo, useSyncExternalStore } from "react";
-import { Bar, BarChart, CartesianGrid, Line, LineChart, Pie, PieChart, ReferenceLine, Sector, XAxis, YAxis, type PieProps } from "recharts";
-import { ChartContainer, ChartLegend, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { useMemo } from "react";
+import { Pie, PieChart, Sector, type PieProps } from "recharts";
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { formatCurrencyMinor, formatDate } from "./finance-format";
+import { formatCurrencyMinor } from "./finance-format";
 import { AnimatedPercentage } from "./animated-percentage";
-import { amountChartData, chartCoordinate, magnitude, monthlyChartData, monthlyTicks, type FinanceSeriesPoint } from "./finance-chart-data";
+import { amountChartData, chartCoordinate, magnitude } from "./finance-chart-data";
 import { chartOpacityTransition, chartPointerOnly, chartTextOpacity, useChartHighlight } from "./chart-highlight";
-
-
-const motionQuery = "(prefers-reduced-motion: reduce)";
-function subscribeMotion(callback: () => void) {
-  const media = window.matchMedia(motionQuery);
-  media.addEventListener("change", callback);
-  return () => media.removeEventListener("change", callback);
-}
-export function useChartAnimation() {
-  return !useSyncExternalStore(subscribeMotion, () => window.matchMedia(motionQuery).matches, () => true);
-}
-
-const monthlyConfig = {
-  income: { label: "Receitas", color: "var(--chart-income)" },
-  expense: { label: "Despesas", color: "var(--chart-expense)" },
-} satisfies ChartConfig;
-const monthlyKeys = ["income", "expense"] as const;
-
-export const compactMoney = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
-
-function monthlyTickLabel(amount: bigint, currency: string) {
-  if (amount === 0n) return "0";
-  if (magnitude(amount) < 100_000n) return formatCurrencyMinor(amount.toString(), currency);
-  const symbol = currency === "BRL" ? "R$" : currency;
-  return `${amount < 0n ? "−" : ""}${symbol} ${compactMoney.format(magnitude(amount) / 100n)}`;
-}
-
-export function MonthlyFinanceChart({ series, currency, variant = "bar", showLegend = true, compactEmpty = false, financial = false, daily = false }: { series: FinanceSeriesPoint[]; currency: string; variant?: "bar" | "line"; showLegend?: boolean; compactEmpty?: boolean; financial?: boolean; daily?: boolean }) {
-  const animate = useChartAnimation();
-  const { isDimmed, setActive } = useChartHighlight();
-  const { rows: data, maximum } = useMemo(() => monthlyChartData(series, currency, financial, daily), [series, currency, financial, daily]);
-  const intervalLabel = (row: (typeof data)[number]) => daily ? formatDate(row.from) : `${formatDate(row.from)} a ${formatDate(row.to)}`;
-  const ticks = useMemo(() => monthlyTicks(data), [data]);
-  const tickLabels = new Map(ticks.map(tick => [chartCoordinate(tick, maximum), monthlyTickLabel(tick, currency)]));
-  const coordinates = [...tickLabels.keys()];
-  const isLine = variant === "line";
-  const Chart = isLine ? LineChart : BarChart;
-  if (!data.some(row => BigInt(row.incomeMinor) !== 0n || BigInt(row.expenseMinor) !== 0n)) return <div className={compactEmpty ? "h-40" : "h-64 lg:h-72"}><ChartEmpty /></div>;
-  return <>
-    <div className="relative"><ChartContainer config={monthlyConfig} className="h-64 min-h-64 w-full min-w-0 aspect-auto lg:h-72" aria-label={`Receitas e despesas por ${daily ? "dia" : financial ? "ciclo" : "mês"} em ${currency}`}
-      {...chartPointerOnly}
-      onPointerLeave={() => setActive(null)}
-      onPointerMove={event => {
-        if (event.pointerType === "touch" || !(event.target instanceof Element)) return;
-        const target = event.target;
-        const index = monthlyKeys.findIndex(key => target.closest(`.finance-series-${key}, [data-finance-series="${key}"]`));
-        setActive(index === -1 ? null : index);
-      }}
-    >
-      <Chart accessibilityLayer data={data} margin={{ top: 12, right: 8, left: 8, bottom: 0 }}>
-        <CartesianGrid vertical={false} />
-        <XAxis dataKey="label" tick={{ fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} tickMargin={10} minTickGap={isLine ? 6 : 12}
-          padding={isLine ? { left: 6, right: 6 } : undefined} tickFormatter={isLine ? (label: string) => label.split(" de ")[0]!.replace(/\.$/, "") : undefined} />
-        {isLine ? <YAxis width="auto" ticks={coordinates} interval={0} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickLine={false} axisLine={false} tickMargin={8}
-          domain={[coordinates[0] ?? 0, coordinates.at(-1) ?? 0]}
-          tickFormatter={(coordinate: number) => tickLabels.get(coordinate) ?? ""} /> : <YAxis hide domain={["auto", "auto"]} />}
-        <ReferenceLine y={0} stroke="var(--border)" />
-        <ChartTooltip content={<ChartTooltipContent labelFormatter={financial || daily ? (label, payload) => {
-          const row = payload[0]?.payload as (typeof data)[number] | undefined;
-          return row ? intervalLabel(row) : label;
-        } : undefined} formatter={(_value, name, item) => {
-          const row = item.payload as (typeof data)[number];
-          const key = name === "income" ? "incomeMinor" : "expenseMinor";
-          return <span className={chartTextOpacity(isDimmed(name === "income" ? 0 : 1))}>{name === "income" ? monthlyConfig.income.label : monthlyConfig.expense.label}: <span className="tabular-nums">{formatCurrencyMinor(row[key], currency)}</span></span>;
-        }} />} />
-        {showLegend && <ChartLegend content={<ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-3">
-          {monthlyKeys.map((key, index) => <li key={key} data-finance-series={key} className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: `var(--color-${key})` }} />
-            <span className={chartTextOpacity(isDimmed(index))}>{monthlyConfig[key].label}</span>
-          </li>)}
-        </ul>} />}
-        {monthlyKeys.map((key, index) => {
-          const color = `var(--color-${key})`;
-          const className = `finance-series-${key} ${chartOpacityTransition} ${isDimmed(index) ? "opacity-30" : "opacity-100"}`;
-          const animation = { isAnimationActive: animate, animationBegin: 0, animationDuration: 280, animationEasing: "ease-in-out" as const };
-
-          return isLine
-            ? <Line key={key} dataKey={key} className={className} stroke={color} strokeWidth={2.5} strokeDasharray={key === "expense" ? "5 4" : undefined} dot={{ r: 2.5 }} activeDot={{ className }} {...animation} />
-            : <Bar key={key} dataKey={key} className={className} fill={color} radius={3} maxBarSize={28} {...animation} />;
-        })}
-      </Chart>
-    </ChartContainer></div>
-    <div className="sr-only">
-      <table><caption>Valores por {financial ? "ciclo" : "mês"} em {currency}</caption><thead><tr><th>{financial ? "Ciclo" : "Mês"}</th><th>{monthlyConfig.income.label}</th><th>{monthlyConfig.expense.label}</th></tr></thead><tbody>{data.map(row => <tr key={row.from}><th>{financial ? intervalLabel(row) : row.label}</th><td>{formatCurrencyMinor(row.incomeMinor, currency)}</td><td>{formatCurrencyMinor(row.expenseMinor, currency)}</td></tr>)}</tbody></table>
-    </div>
-  </>;
-}
 
 type ChartHighlight = ReturnType<typeof useChartHighlight>;
 

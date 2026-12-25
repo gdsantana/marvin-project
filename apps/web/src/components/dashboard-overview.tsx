@@ -4,14 +4,15 @@ import { useListArrival } from "@/hooks/use-list-arrival";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
-import { MonthlyFinanceChart } from "./finance-charts";
+import { ResultChart } from "./report-charts";
+import { resultRows, shownRange, type ResultInterval } from "./reports-data";
 import { investmentAccounts, InvestmentSummaryCards } from "./investment-overview";
-import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
+import { CategorySkeleton, ListSkeleton, SeriesChartSkeleton } from "./workspace-skeleton";
 import { transactionAccounts, transactionAmount, transactionKindLabel, transactionTone, visibleTransactions } from "./transaction-list";
 import { CategorySpendingList, rankedSpending } from "./category-spending-list";
 import { DateRangeDialog, type DateRange } from "./date-range-select";
@@ -217,16 +218,22 @@ function formatCustomPeriod({ from, to }: DateRange) {
 function MonthlyBalanceChart({ series, financial, daily }: { series: DashboardSeriesPoint[]; financial: boolean; daily: boolean }) {
   const currencies = [...new Set(series.flatMap(point => [...Object.keys(point.incomeMinorByCurrency), ...Object.keys(point.expenseMinorByCurrency)]))].sort();
   if (!series.length || !currencies.length) return <EmptyPanel text="Nenhuma movimentação para comparar." />;
+  const interval = daily ? "day" : financial ? "cycle" : "month";
 
   return <div className="grid gap-5">
     {currencies.map(currency => {
       return <section key={currency} aria-label={`Evolução ${daily ? "diária" : financial ? "por ciclo" : "mensal"} em ${currency}`} className="min-w-0">
         {currencies.length > 1 && <p className="mb-2 text-xs text-muted-foreground">{currency}</p>}
-        <MonthlyFinanceChart series={series} currency={currency} variant="line" financial={financial} daily={daily} />
+        <ResultPanel series={series} currency={currency} interval={interval} />
       </section>;
     })}
-    {series.some(point => Object.values(point.expenseMinorByCurrency).some(amount => safeMinor(amount) < 0n)) && <p className="text-xs text-muted-foreground">Reembolsos podem deixar despesas negativas.</p>}
+    {series.some(point => Object.values(point.expenseMinorByCurrency).some(amount => safeMinor(amount) < 0n)) && <p className="text-xs text-muted-foreground">Reembolsos maiores que os gastos aparecem acima de zero.</p>}
   </div>;
+}
+
+function ResultPanel({ series, currency, interval }: { series: DashboardSeriesPoint[]; currency: string; interval: ResultInterval }) {
+  const rows = useMemo(() => resultRows(series, currency, interval), [series, currency, interval]);
+  return <ResultChart rows={rows} currency={currency} interval={interval} />;
 }
 
 function CategoryDistribution({ categories }: { categories: DashboardCategory[] }) {
@@ -279,13 +286,14 @@ export function DashboardCharts({ series, categories, financial = false, daily =
   series: DashboardSeriesPoint[]; categories: DashboardCategory[]; financial?: boolean; daily?: boolean; seriesTitle: string;
   analyticsLoading: boolean; analyticsUnavailable: boolean; categoryLink?: string;
 }) {
+  const range = shownRange(series, daily ? "day" : financial ? "cycle" : "month");
   return <div className="grid gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
     <Card>
       <CardHeader>
         <CardTitle><h2>{seriesTitle}</h2></CardTitle>
-        {series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
+        {range && <p className="text-sm text-muted-foreground">{formatDate(range.from)} a {formatDate(range.to)}</p>}
       </CardHeader>
-      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <ChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <MonthlyBalanceChart series={series} financial={financial} daily={daily} />}</CardContent>
+      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <SeriesChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <MonthlyBalanceChart series={series} financial={financial} daily={daily} />}</CardContent>
     </Card>
     <Card className="gap-1">
       <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
@@ -293,7 +301,7 @@ export function DashboardCharts({ series, categories, financial = false, daily =
         {categoryLink && <DashboardLink href={categoryLink}>Ver relatório</DashboardLink>}
       </CardHeader>
       <CardContent className="@container">
-        {analyticsLoading ? <ChartSkeleton donut /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <CategoryDistribution categories={categories} />}
+        {analyticsLoading ? <CategorySkeleton /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <CategoryDistribution categories={categories} />}
       </CardContent>
     </Card>
   </div>;

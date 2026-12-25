@@ -8,6 +8,11 @@ export function ChartSkeleton({ donut = false, compact = false }: { donut?: bool
   </div>;
 }
 
+/** Adds the room the legend takes below a series chart. */
+export function SeriesChartSkeleton() {
+  return <div className="pb-7"><ChartSkeleton /></div>;
+}
+
 export function ListSkeleton({ rows = 3, rowClassName = "min-h-16", className = "", compact = false }: { rows?: number; rowClassName?: string; className?: string; compact?: boolean }) {
   return <div role="status" className={`grid ${className}`}>
     <span className="sr-only">Carregando registros</span>
