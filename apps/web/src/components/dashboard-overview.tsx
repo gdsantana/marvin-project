@@ -68,6 +68,8 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
       balanceLabel={report?.investments?.accounts.length ? "Saldo líquido" : "Patrimônio"}
       balanceCaption={<>{balanceDate > today ? "Registrado até" : "Em"} <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></>}
       description={future ? "Ciclo futuro. Valores já registrados." : undefined} />
+    <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
+      analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
     <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
       <div className="grid gap-3 sm:gap-4">
         <Card className="gap-1">
@@ -116,9 +118,6 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
         </CardContent>
       </Card>
     </div>
-    <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
-      analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
-
     {report?.investments && <InvestmentSummaryCards investment={report.investments}
       accounts={investmentAccounts(report.investments, references)} categories={references.categories}
       csrf={csrf} refreshReport={refreshReport} />}
