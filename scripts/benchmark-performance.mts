@@ -5,7 +5,8 @@
  *   pnpm build
  *   pnpm --filter @finance/web exec tsx ../../scripts/benchmark-performance.mts run [--root <checkout>] [--output <arquivo.json>]
  *
- * BENCHMARK_ADMIN_URL aponta para um PostgreSQL descartável, com conexão administrativa. `seed` recria o banco `marvin_benchmark`.
+ * BENCHMARK_ADMIN_URL aponta para um PostgreSQL descartável, com conexão administrativa. `seed` recria o banco `marvin_benchmark` e troca as senhas
+ * dos usuários `marvin_app` e `marvin_migrator`. Se eles já existirem, exige `--disposable`.
  * Com pg_stat_statements em shared_preload_libraries, o relatório também conta as consultas SQL.
  * PLAYWRIGHT_MODULE e CHROMIUM_EXECUTABLE são opcionais e medem o painel no navegador.
  */
@@ -25,7 +26,7 @@ import { migrateDatabase } from "../packages/db/src/migrate-database.ts";
 import { addMonths, FinanceService } from "../packages/domain/src/index.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-  root: { type: "string" }, output: { type: "string" }, months: { type: "string", default: "24" }, samples: { type: "string", default: "15" },
+  root: { type: "string" }, output: { type: "string" }, months: { type: "string", default: "24" }, disposable: { type: "boolean", default: false }, samples: { type: "string", default: "15" },
 } });
 const adminUrl = process.env.BENCHMARK_ADMIN_URL;
 if (!adminUrl) throw new Error("Defina BENCHMARK_ADMIN_URL com um PostgreSQL descartável.");
@@ -44,6 +45,9 @@ const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", 
 async function seed(months: number) {
   const maintenance = createDatabase(adminUrl!);
   try {
+    // Roles belong to the whole server, so their passwords would change for a real Marvin there too.
+    const roles = await maintenance.pool.query("SELECT 1 FROM pg_roles WHERE rolname IN ('marvin_app', 'marvin_migrator')");
+    if (roles.rowCount && !values.disposable) throw new Error("Este servidor já tem usuários do Marvin, e o seed trocaria as senhas deles. Use outro servidor ou, se ele for descartável, repita com --disposable.");
     await maintenance.pool.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
     await maintenance.pool.query(`CREATE DATABASE ${database}`);
   } finally { await maintenance.pool.end(); }

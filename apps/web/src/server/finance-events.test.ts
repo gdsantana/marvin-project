@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createFinanceEventStream, notifyFinanceChanges, subscribeFinanceChanges, withFinanceNotifications } from "./finance-events";
+import { createFinanceEventStream, financeRevision, notifyFinanceChanges, subscribeFinanceChanges, withFinanceNotifications } from "./finance-events";
 
 test("successful mutations notify subscribers, including when response enrichment fails", async () => {
   let notifications = 0;
@@ -69,8 +69,10 @@ test("SSE streams generic change events and closes on disconnect", async () => {
   const stream = createFinanceEventStream(abort.signal, async () => ({}));
   const reader = stream.getReader();
   const decoder = new TextDecoder();
-  assert.equal(decoder.decode((await reader.read()).value), ": connected\n\n");
+  const revision = financeRevision();
+  assert.equal(decoder.decode((await reader.read()).value), `: connected\n\nevent: revision\ndata: ${revision}\n\n`);
   notifyFinanceChanges();
+  assert.notEqual(financeRevision(), revision);
   assert.equal(decoder.decode((await reader.read()).value), "event: finance-changed\ndata: {}\n\n");
   abort.abort();
   assert.equal((await reader.read()).done, true);

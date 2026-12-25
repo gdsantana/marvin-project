@@ -85,7 +85,7 @@ test("bulk reads issue the same number of queries however many rows exist, and k
     await assert.rejects(repository.transaction(tx => tx.categories.save({ id: randomUUID(), name: "Bloqueada", type: "expense", parentId: null, isArchived: false }), { readOnly: true }));
     assert.ok(!(await service.listCategories()).some(row => row.name === "Bloqueada"));
 
-    const complete = await service.financialOverview(march.from, march.to, true);
+    const complete = await service.financialOverview(march.from, march.to, { includeTransactions: true });
     assert.deepEqual(complete, { ...overview, transactions: history });
 
     // Reads sent together fail together, and the connection goes back to the pool in working order.

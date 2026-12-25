@@ -1278,9 +1278,10 @@ export class FinanceService {
   }
 
   /** Compact answer to "how are my finances": balances, results, spending, statements to pay and planned expenses. */
-  async financialOverview(from: string, to: string, includeTransactions = false) {
+  async financialOverview(from: string, to: string, { includeTransactions = false, cycleStartDay }: { includeTransactions?: boolean; cycleStartDay?: number } = {}) {
     return this.read(async tx => {
-      const seriesFrom = addMonths(to, -5, 1), window = summaryWindow(from, to);
+      const firstMonth = addMonths(to, -5, 1), window = summaryWindow(from, to);
+      const seriesFrom = cycleStartDay === undefined ? firstMonth : financialCycleAt(firstMonth, cycleStartDay).from;
       const [data, balances, cardSettings, totals, forecasts, history] = await Promise.all([
         tx.reporting.load({ from: seriesFrom < window ? seriesFrom : window, to }), tx.accounts.balances(), tx.cards.listSettings(), tx.statements.totals(),
         this.forecastsFor(tx, from, to, undefined, true), includeTransactions ? tx.history.load({ from, to }) : null,
@@ -1290,7 +1291,7 @@ export class FinanceService {
       const statements = await this.selectStatements(tx, accounts, { from, to, includePending: true }, totals);
       return {
         accounts, summary: await this.summaryWithInvestments(tx, data, projection, from, to),
-        categories: this.categoryTotals(data, projection, from, to), series: this.seriesFrom(data, projection, seriesFrom, to),
+        categories: this.categoryTotals(data, projection, from, to), series: this.seriesFrom(data, projection, seriesFrom, to, cycleStartDay),
         statements: statements.map(row => ({ ...row, ...this.statementPosition(row, cards.get(row.cardAccountId)!, settings.get(row.cardAccountId) ?? null, (row.openingDebtMinor ?? 0n) + row.itemsMinor, row.paidMinor) })),
         forecasts,
         ...(history && { transactions: this.describeHistory(history, data.accounts, data.categories) }),

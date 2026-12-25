@@ -367,7 +367,7 @@ export const compactTransactionsSchema = z.array(transactionResponseSchema.pick(
   entries: z.array(transactionResponseSchema.shape.entries.element.pick({ accountName: true, amountMinor: true })),
   allocations: z.array(transactionResponseSchema.shape.allocations.element.pick({ categoryName: true, amountMinor: true })),
 }));
-export const financialOverviewQuerySchema = reportQuerySchema.safeExtend({ includeTransactions: z.enum(["true", "false"]).default("false").transform(value => value === "true") });
+export const financialOverviewQuerySchema = reportQuerySchema.safeExtend({ cycleStartDay: z.string().regex(/^\d{1,2}$/).transform(Number).pipe(financialCycleStartDaySchema).optional(), includeTransactions: z.enum(["true", "false"]).default("false").transform(value => value === "true") });
 export const financialOverviewSchema = z.object({
   accounts: z.array(accountWithBalanceSchema.pick({ id: true, name: true, type: true, balanceMinor: true, availableCreditMinor: true, hasUnallocatedOpeningDebt: true })),
   summary: monthlySummarySchema, categories: categoryReportSchema.element.omit({ currency: true }).array(),

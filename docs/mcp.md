@@ -16,7 +16,7 @@ O cliente HTTP envia Bearer para a API, valida o envelope e valida `data` com sc
 
 ### Consulta
 
-- `get_financial_overview`: ponto de partida para análises. Uma chamada traz saldos, resumo com investimentos, categorias, série de seis meses, faturas do período e pendentes, e previsões. `from` e `to` são opcionais e, sem eles, vale o mês ou ciclo atual do painel. `includeTransactions: true` acrescenta os lançamentos do período em formato compacto. Itens de fatura ficam em `get_statements`.
+- `get_financial_overview`: ponto de partida para análises. Uma chamada traz saldos, resumo com investimentos, categorias, série de seis meses, faturas do período e pendentes, e previsões. `from` e `to` são opcionais e, sem eles, vale o mês ou ciclo atual do painel, também na série. Ao informar as datas de um ciclo, envie `cycleStartDay` para agrupar a série por ciclo. `includeTransactions: true` acrescenta os lançamentos do período em formato compacto. Itens de fatura ficam em `get_statements`.
 - `get_institutions`: lista instituições.
 - `get_accounts`: lista contas e saldo derivado `balanceMinor`. Em corretoras, esse saldo representa caixa e `openingInvestments` traz os valores por classe na data de abertura.
 - `get_card_settings`: recebe `accountId` e consulta limite disponível configurado, dias de fechamento/vencimento, fuso e modo do cartão.

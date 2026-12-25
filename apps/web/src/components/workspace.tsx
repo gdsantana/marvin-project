@@ -52,7 +52,7 @@ class AccessDeniedError extends Error {}
 
 export function Workspace({ section, accountId, openNew = false }: { section: Section; accountId?: string; openNew?: boolean }) {
   const client = useWorkspaceClient();
-  const { request, takeInitial, subscribe, exit, localDemo } = client;
+  const { request, takeInitial, discardInitial, subscribe, exit, localDemo } = client;
   const router = useRouter();
   const [first] = useState(() => initialWorkspaceState(client, section));
   const [authenticated, setAuthenticated] = useState<boolean | null>(first ? true : null);
@@ -158,6 +158,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     if (!authenticated) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
+      discardInitial?.();
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => setReloadToken(value => value + 1), 150);
     };
@@ -169,7 +170,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       document.removeEventListener("visibilitychange", onVisibility);
       if (timer) clearTimeout(timer);
     };
-  }, [authenticated, subscribe]);
+  }, [authenticated, subscribe, discardInitial]);
 
   useEffect(() => {
     if (!newTransactionIds.length) return;

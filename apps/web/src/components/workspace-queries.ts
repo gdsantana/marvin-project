@@ -7,6 +7,8 @@ import type { Section } from "./workspace-types";
 
 // The server prepares the first load with these same paths, so both sides must build them here.
 export const sessionPath = "/api/auth/session";
+/** Entry of the first load that tells which version of the data it holds. */
+export const revisionKey = "revision";
 
 export function workspacePath(section: Section, { from, to }: Period) {
   return `/api/v1/workspace?${new URLSearchParams({

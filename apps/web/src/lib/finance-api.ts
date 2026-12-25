@@ -55,8 +55,8 @@ export async function financeQuery(service: FinanceService, route: string, url: 
     if (route === "overview") {
       const query = financialOverviewQuerySchema.safeParse(Object.fromEntries(url.searchParams));
       if (!query.success) return validationError(query.error);
-      const { from, to, includeTransactions } = query.data;
-      return json(await service.financialOverview(from, to, includeTransactions), 200, financialOverviewResponseSchema);
+      const { from, to, includeTransactions, cycleStartDay } = query.data;
+      return json(await service.financialOverview(from, to, { includeTransactions, cycleStartDay }), 200, financialOverviewResponseSchema);
     }
     if (route === "institutions") return json(await service.listInstitutions(), 200, institutionsResponseSchema);
     if (route === "accounts") {

@@ -15,7 +15,7 @@ export function authApplication() {
   if (globalAuth.marvinAuth) return globalAuth.marvinAuth;
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL não configurado");
-  globalAuth.marvinAuth = createAuthRepository(createDatabase(url).db);
+  globalAuth.marvinAuth = createAuthRepository(createDatabase(url, { connectionTimeoutMillis: 5_000 }).db);
   return globalAuth.marvinAuth;
 }
 export async function readSession(token: string | undefined) {

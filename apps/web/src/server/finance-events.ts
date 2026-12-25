@@ -1,7 +1,12 @@
 type Listener = () => void;
-const runtime = globalThis as typeof globalThis & { marvinFinanceListeners?: Set<Listener> };
+const runtime = globalThis as typeof globalThis & { marvinFinanceListeners?: Set<Listener>; marvinFinanceRevision?: { process: string; count: number } };
 // shortcut: notifications are process-local; use shared pub/sub before running multiple Web instances.
 const listeners = runtime.marvinFinanceListeners ??= new Set<Listener>();
+
+const revision = runtime.marvinFinanceRevision ??= { process: crypto.randomUUID(), count: 0 };
+
+/** Changes with every notification and restart. A page compares it to know whether its data is still current. */
+export const financeRevision = () => `${revision.process}:${revision.count}`;
 
 export function subscribeFinanceChanges(listener: Listener) {
   listeners.add(listener);
@@ -9,6 +14,7 @@ export function subscribeFinanceChanges(listener: Listener) {
 }
 
 export function notifyFinanceChanges() {
+  revision.count++;
   for (const listener of listeners) {
     try { listener(); } catch { listeners.delete(listener); }
   }
@@ -59,7 +65,7 @@ export function createFinanceEventStream(signal: AbortSignal, readSession: () =>
       };
       signal.addEventListener("abort", cleanup, { once: true });
       if (signal.aborted) cleanup();
-      else send(": connected\n\n");
+      else send(`: connected\n\nevent: revision\ndata: ${financeRevision()}\n\n`);
     },
     cancel() { cleanup(); },
   });

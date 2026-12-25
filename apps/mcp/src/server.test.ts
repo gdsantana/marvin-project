@@ -294,6 +294,8 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const complete = text(await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-01", to: "2026-10-31", includeTransactions: true } }));
     assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/overview?from=2026-10-01&to=2026-10-31&includeTransactions=true");
     assert.deepEqual(complete.transactions, text(compact));
+    await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-11", to: "2026-11-10", cycleStartDay: 11 } });
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/overview?from=2026-10-11&to=2026-11-10&cycleStartDay=11");
     const beforeCurrent = requests.length;
     await client.callTool({ name: "get_financial_overview", arguments: {} });
     assert.deepEqual(requests.slice(beforeCurrent).map(item => item.url), ["http://web.test/api/v1/overview"]);

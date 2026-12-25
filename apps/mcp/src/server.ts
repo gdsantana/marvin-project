@@ -42,6 +42,7 @@ const withoutEmptyFields = (data: unknown): unknown => JSON.parse(JSON.stringify
   value === null || (Array.isArray(value) && value.length === 0) ? undefined : value) ?? "[]");
 const overviewQuerySchema = z.object({
   from: periodSchema.shape.from.optional().describe("Sem from e to, usa o mês ou ciclo atual configurado no painel."), to: periodSchema.shape.to.optional(),
+  cycleStartDay: financialCycleStartDaySchema.optional().describe("Agrupa a série por ciclo financeiro. Informe quando from e to forem um ciclo. Sem from e to, segue o painel."),
   includeTransactions: z.boolean().default(false).describe("Inclui os lançamentos do período em formato compacto. Use quando a análise precisar olhar compras ou recebimentos individuais."),
 });
 const seriesQuerySchema = periodSchema.extend({
@@ -97,11 +98,11 @@ export function createFinanceMcpServer(api: WebApiClient) {
   const server = new McpServer({ name: "marvin-finance", version: serverVersion });
   server.registerTool("get_financial_overview", {
     annotations: readOnly,
-    description: "Comece por aqui para analisar a situação financeira. Uma chamada traz saldos, resumo do período com investimentos, categorias, série dos últimos seis meses, faturas do período e pendentes, e despesas previstas. Depois consulte get_transactions com detail compact somente se precisar dos lançamentos. Itens de fatura ficam em get_statements.",
+    description: "Comece por aqui para analisar a situação financeira. Uma chamada traz saldos, resumo do período com investimentos, categorias, série dos últimos seis meses ou ciclos, faturas do período e pendentes, e despesas previstas. Depois consulte get_transactions com detail compact somente se precisar dos lançamentos. Itens de fatura ficam em get_statements.",
     inputSchema: overviewQuerySchema.shape,
   }, input => apiToolResult(() => {
     const period = input.from || input.to ? validatedPeriod(input as { from: string; to: string }) : null;
-    const query = new URLSearchParams({ ...(period && { from: period.from, to: period.to }), ...(input.includeTransactions && { includeTransactions: "true" }) }).toString();
+    const query = new URLSearchParams({ ...(period && { from: period.from, to: period.to, ...(input.cycleStartDay && { cycleStartDay: String(input.cycleStartDay) }) }), ...(input.includeTransactions && { includeTransactions: "true" }) }).toString();
     return api.request(`v1/overview${query && `?${query}`}`, financialOverviewSchema)
       .then(({ transactions, ...overview }) => transactions ? { ...overview, transactions: withoutEmptyFields(transactions) } : overview);
   }));

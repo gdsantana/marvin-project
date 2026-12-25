@@ -211,7 +211,7 @@ responsivo existente; verificação visual em navegador mobile/desktop não real
 
 Mudança do [ADR 0023](adr/0023-bulk-reads-and-combined-endpoints.md). A base é a `main` com os PRs #74, #71 e #75, para comparar só o efeito desta etapa.
 
-Método: `scripts/benchmark-performance.mts`, build de produção, PostgreSQL 17 local, Chrome headless e 24 meses fictícios (1.757 lançamentos e 62 faturas). Mediana de 15 amostras após aquecimento, com as duas versões medidas em sequência na mesma máquina. Rede e disco do homelab não entram na conta.
+Método: `scripts/benchmark-performance.mts`, build de produção, PostgreSQL 17 local, Chrome headless e 24 meses fictícios (1.737 lançamentos e 62 faturas). Mediana de 15 amostras após aquecimento, com as duas versões medidas em sequência na mesma máquina. Rede e disco do homelab não entram na conta.
 
 - **Visível:** do início da navegação até o conteúdo substituir os esqueletos, nunca antes da primeira pintura.
 - **Pronta:** visível, interativa, com todos os gráficos desenhados e sem requisição pendente.
@@ -219,13 +219,13 @@ Método: `scripts/benchmark-performance.mts`, build de produção, PostgreSQL 17
 
 | Tela | Visível (ms) | Pronta (ms) | Chamadas | KB | SQL |
 | --- | --- | --- | --- | --- | --- |
-| Início | 1.725 → 90 | 1.725 → 214 | 20 → 1 | 2.838 → 150 | 18.297 → 35 |
-| Transações | 292 → 124 | 448 → 209 | 13 → 0 | 184 → 685 | 1.410 → 20 |
-| Contas | 1.558 → 90 | 1.558 → 118 | 13 → 0 | 2.811 → 96 | 18.234 → 14 |
-| Faturas | 1.519 → 72 | 1.519 → 130 | 13 → 0 | 2.815 → 112 | 18.234 → 14 |
-| Investimentos | 56 → 97 | 1.572 → 192 | 21 → 1 | 2.821 → 133 | 18.306 → 49 |
-| Relatórios | 1.853 → 102 | 1.853 → 279 | 29 → 0 | 2.875 → 185 | 18.420 → 52 |
-| Soma | 7.002 → 575 | 8.674 → 1.141 | 109 → 2 | 14.342 → 1.361 | 92.901 → 184 |
+| Início | 1.719 → 90 | 1.719 → 212 | 20 → 1 | 2.807 → 150 | 18.097 → 35 |
+| Transações | 270 → 108 | 426 → 202 | 13 → 0 | 154 → 543 | 1.210 → 20 |
+| Contas | 1.540 → 84 | 1.540 → 124 | 13 → 0 | 2.781 → 96 | 18.034 → 14 |
+| Faturas | 1.479 → 76 | 1.479 → 126 | 13 → 0 | 2.785 → 112 | 18.034 → 14 |
+| Investimentos | 56 → 96 | 1.492 → 190 | 21 → 1 | 2.791 → 133 | 18.106 → 49 |
+| Relatórios | 1.835 → 112 | 1.835 → 283 | 29 → 0 | 2.844 → 184 | 18.220 → 52 |
+| Soma | 6.898 → 566 | 8.490 → 1.137 | 109 → 2 | 14.161 → 1.217 | 91.701 → 184 |
 
 Limites medidos à parte: uma página vazia leva 28 ms no mesmo medidor, e a soma das telas prontas com gráficos de custo zero foi de 977 ms.
 
@@ -233,21 +233,22 @@ Em Investimentos, o "visível" da base mede uma tela ainda sem dados e sem esque
 
 | Análise pelo MCP | Tempo (ms) | Chamadas | KB | SQL |
 | --- | --- | --- | --- | --- |
-| Antes, oito ferramentas | 133 | 8 | 128 | 720 |
-| As mesmas oito ferramentas | 40 | 8 | 128 | 56 |
+| Antes, oito ferramentas | 121 | 8 | 113 | 620 |
+| As mesmas oito ferramentas | 44 | 8 | 113 | 56 |
 | `get_financial_overview` | 9 | 1 | 11 | 17 |
-| `get_financial_overview` com lançamentos | 12 | 1 | 37 | 23 |
+| `get_financial_overview` com lançamentos | 11 | 1 | 31 | 23 |
 
 A visão geral não traz itens de fatura, e só traz lançamentos quando pedidos. `tools/list` caiu de 103 para 67 KB.
 
 Verificação:
 
 - `pnpm typecheck`, `lint`, `build` e `build:demo` passaram.
-- `pnpm test` com PostgreSQL 17 descartável: 209 testes aprovados, nenhum ignorado.
+- `pnpm test` com PostgreSQL 17 descartável: 213 testes aprovados, nenhum ignorado.
 - 1.221 respostas das rotas existentes comparadas com a versão anterior em duas bases fictícias: nenhuma diferença de valor. Em 168, só a ordem das categorias mudou.
-- `validate-integration.ts --production`: aprovado. `validate-demo.mjs`: 16 de 16 execuções com um servidor estático em Node. O `http.server` do Python derruba conexões em paralelo e fez o roteiro falhar em 3 de 8 execuções.
-- `validate-visual.ts`: 88 de 88 cenários. `validate-route-transitions.cjs` e `validate-new-transaction.cjs`: aprovados.
+- `validate-integration.ts --production`: aprovado. `validate-demo.mjs`: aprovado em todas as execuções (16, e mais 8 após a revisão) com um servidor estático em Node. O `http.server` do Python derruba conexões em paralelo e fez o roteiro falhar em 3 de 8 execuções.
+- `validate-visual.ts`: três execuções completas aprovadas. Uma anterior falhou em `390-dark-P3-preview-retry`, sem se repetir. `validate-route-transitions.cjs` e `validate-new-transaction.cjs`: aprovados.
 - `validate-loading-layout.cjs` e `validate-inline-category.cjs` falham com o mesmo resultado na base.
 - Em 390 e 1440 px, com banco real descartável: entrada, saída e nova entrada com dados atuais, link com período, atualização por SSE, reembolso, ausência de erro de hidratação e de rolagem horizontal.
+- Após a revisão de código, com a Web em UTC e o navegador em São Paulo: lançamento com revisão sem erro de hidratação; gravação entre a leitura da página e a conexão do SSE aparece na tela; com um banco que aceita a conexão e não responde, a página abre em 1,6 s e a sessão retorna erro em 5 s.
 
 Não houve teste em aparelho físico, no homelab nem com dados reais.

@@ -2,7 +2,7 @@ import type { DashboardPreferences, DashboardReport, MonthlySummary } from "@fin
 import { defaultDashboardPreferences } from "@finance/contracts/panel";
 import { financialReportPeriod, reportPeriod } from "./finance-format";
 import type { WorkspaceClient } from "./workspace-client";
-import { cycleStartDayFor, reportPath, sessionPath, workspacePath } from "./workspace-queries";
+import { cycleStartDayFor, reportPath, revisionKey, sessionPath, workspacePath } from "./workspace-queries";
 import type { ExpenseForecastOption, References, Section, StatementOption } from "./workspace-types";
 
 // The router may hand over the same payload again after leaving the workspace, when it is no longer current.
@@ -14,8 +14,12 @@ const used = new WeakSet<object>();
  */
 export function withInitialLoad(base: WorkspaceClient, initial: Record<string, unknown> | null) {
   const answers = new Map(initial && !used.has(initial) ? Object.entries(initial) : []);
-  const client: WorkspaceClient = { ...base, initial: path => answers.get(path), takeInitial: path => answers.delete(path) };
-  return { client, markUsed() { if (initial) used.add(initial); }, discard: () => answers.clear() };
+  const revision = answers.get(revisionKey) as string | undefined, discard = () => answers.clear();
+  const client: WorkspaceClient = {
+    ...base, initial: path => answers.get(path), takeInitial: path => answers.delete(path), discardInitial: discard,
+    subscribe: refresh => base.subscribe(refresh, revision),
+  };
+  return { client, markUsed() { if (initial) used.add(initial); }, discard };
 }
 
 export type WorkspaceData = References & { forecasts: ExpenseForecastOption[] };

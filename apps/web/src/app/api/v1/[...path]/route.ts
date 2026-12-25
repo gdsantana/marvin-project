@@ -19,6 +19,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       if (!preferences) return apiError("NOT_FOUND", "Usuário não configurado.", 404);
       const { from, to } = currentPeriod(preferences);
       url.searchParams.set("from", from); url.searchParams.set("to", to);
+      if (preferences.periodMode === "financial") url.searchParams.set("cycleStartDay", String(preferences.cycleStartDay));
     }
     return await financeQuery(financeApplication().service, route, url);
   } catch (error) { return domainErrorResponse(error); }

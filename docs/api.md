@@ -141,7 +141,7 @@ Dados de apoio das telas: `accounts`, `categories`, `institutions`, `transaction
 
 #### `GET /v1/overview?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-Resposta curta para análise: `accounts` com saldo e limite, `summary`, `categories`, `series` dos últimos seis meses, `statements` do período e pendentes, sem itens nem pagamentos, e `forecasts`. Sem `from` e `to`, usa o mês ou ciclo atual do painel. Com `includeTransactions=true`, traz também `transactions` do período em formato compacto. É a rota de `get_financial_overview` no MCP.
+Resposta curta para análise: `accounts` com saldo e limite, `summary`, `categories`, `series` dos últimos seis meses, `statements` do período e pendentes, sem itens nem pagamentos, e `forecasts`. Sem `from` e `to`, usa o mês ou ciclo atual do painel. Com `cycleStartDay` (1 a 28), a série é agrupada por ciclo; sem datas, ele vem da preferência do painel. Com `includeTransactions=true`, traz também `transactions` do período em formato compacto. É a rota de `get_financial_overview` no MCP.
 
 ### `GET /v1/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
@@ -431,7 +431,7 @@ de fatura. Dívida de cartão usa valor negativo. Ver ADR 0015.
 
 ### Atualização da interface por SSE
 
-`GET /api/events` abre um fluxo `text/event-stream` para uma sessão Web válida. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Comentários periódicos mantêm a conexão ativa e a sessão é revalidada. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
+`GET /api/events` abre um fluxo `text/event-stream` para uma sessão Web válida. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Ao conectar, o evento `revision` informa a versão atual dos dados, um valor opaco que muda a cada escrita e a cada reinício da Web. Comentários periódicos mantêm a conexão ativa e a sessão é revalidada. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
 
 ## Histórico manual da carteira
 
