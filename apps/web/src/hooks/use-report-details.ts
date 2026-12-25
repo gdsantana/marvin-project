@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { reportDetailsResponseSchema, type CategoryReport, type DailySpending, type ReportTrend } from "@finance/contracts";
+import type { CategoryReport, DailySpending, ReportDetailsResponse, ReportTrend } from "@finance/contracts";
+import { readAnswer } from "@/lib/contract-schemas";
 import type { ReportRange } from "@/components/finance-format";
 import { previousCategoryPeriod, type Period } from "@/components/reports-data";
 import { useWorkspaceClient } from "@/components/workspace-client";
@@ -12,8 +13,7 @@ export type ReportDetails = {
   previous: { period: Period; categories: CategoryReport[]; days: DailySpending[] } | null;
 };
 
-function readDetails(body: unknown, before: Period | null): ReportDetails {
-  const parsed = reportDetailsResponseSchema.parse(body);
+function readDetails(parsed: ReportDetailsResponse, before: Period | null): ReportDetails {
   if (!parsed.ok) throw new Error("reports/details");
   const { trends, days, previous } = parsed.data;
   return { trends, days, previous: before && previous?.categories.length ? { period: before, ...previous } : null };
@@ -21,25 +21,27 @@ function readDetails(body: unknown, before: Period | null): ReportDetails {
 
 /** Loads the trend window and the previous period, which stays null when nothing was recorded in it. A refresh keeps the last data of the same period on screen. */
 export function useReportDetails(range: ReportRange, { from, to }: Period, reloadToken: number) {
-  const { request, initial } = useWorkspaceClient();
+  const { request, initial, takeInitial } = useWorkspaceClient();
   const router = useRouter();
   const [attempt, setAttempt] = useState(0);
   const scope = `${range}:${from}:${to}`;
   const [result, setResult] = useState<{ scope: string; data: ReportDetails } | undefined>(() => {
-    const body = initial?.(reportDetailsPath(range, { from, to }));
+    const body = initial?.(reportDetailsPath(range, { from, to })) as ReportDetailsResponse | undefined;
     return body ? { scope, data: readDetails(body, previousCategoryPeriod(range, from)) } : undefined;
   });
   const [failed, setFailed] = useState<string>();
 
   useEffect(() => {
+    const path = reportDetailsPath(range, { from, to });
+    if (takeInitial?.(path)) return;
     const controller = new AbortController();
     const { signal } = controller;
     const before = previousCategoryPeriod(range, from);
     const load = async () => {
-      const response = await request(reportDetailsPath(range, { from, to }), { cache: "no-store", signal });
+      const response = await request(path, { cache: "no-store", signal });
       if (response.status === 401 && !signal.aborted) router.replace("/login");
       if (!response.ok) throw new Error("reports/details");
-      const data = readDetails(await response.json(), before);
+      const data = readDetails(await readAnswer(response, contracts => contracts.reportDetailsResponseSchema), before);
       if (!signal.aborted) setResult({ scope, data });
     };
     setFailed(undefined);

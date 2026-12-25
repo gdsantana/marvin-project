@@ -86,6 +86,7 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
       summary: { from: url.searchParams.get("from") ?? "2026-10-01", to: url.searchParams.get("to") ?? "2026-10-31", balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "0" }, expenseMinorByCurrency: { BRL: "0" } },
       statements: [{ id: "1a6ef40c-371d-4ead-a763-b6be838fdd60", cardAccountId: "66e865b1-4778-4e96-a243-5300a7226f7e", cardAccountName: "Cartão", closingOn: "2026-10-20", dueOn: "2026-10-28",
         status: "open", openingDebtMinor: null, billedMinor: "300", paidMinor: "0", remainingMinor: "300", creditBalanceMinor: "0" }],
+      ...(url.searchParams.has("includeTransactions") && { transactions: [historyTransaction] }),
     } });
     if (url.pathname === "/api/v1/statements") return Response.json({ ok: true, data: [] });
     if (url.pathname === "/api/v1/statements/payment") return Response.json({ ok: true, data: { value: {
@@ -289,6 +290,10 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const overview = text(await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-01", to: "2026-10-31" } }));
     assert.deepEqual(requests.slice(beforeOverview).map(item => item.url), ["http://web.test/api/v1/overview?from=2026-10-01&to=2026-10-31"]);
     assert.equal(overview.statements[0].remainingMinor, "300");
+    assert.equal("transactions" in overview, false);
+    const complete = text(await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-01", to: "2026-10-31", includeTransactions: true } }));
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/overview?from=2026-10-01&to=2026-10-31&includeTransactions=true");
+    assert.deepEqual(complete.transactions, text(compact));
     const beforeCurrent = requests.length;
     await client.callTool({ name: "get_financial_overview", arguments: {} });
     assert.deepEqual(requests.slice(beforeCurrent).map(item => item.url), ["http://web.test/api/v1/overview"]);

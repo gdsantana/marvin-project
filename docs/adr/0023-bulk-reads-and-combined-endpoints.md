@@ -20,13 +20,15 @@ O [ADR 0010](0010-platform-consistency-and-brl.md) previa rever a leitura integr
 - **Relatórios limitados ao período.** `reporting.load({ from, to })` traz os lançamentos do período. Para os saldos, o banco soma as movimentações anteriores por conta. Contas de investimento mantêm o valor por dia, porque o cálculo do patrimônio depende da data de cada posição.
 - **Snapshot somente leitura.** Leituras usam `REPEATABLE READ READ ONLY`. A consistência é a mesma do ADR 0010, sem repetição por conflito e sem atrapalhar escritas. Escritas continuam `SERIALIZABLE`.
 - **Rotas combinadas.** `v1/workspace`, `v1/reports/dashboard`, `v1/reports/details` e `v1/overview` respondem por tela ou por análise, num único snapshot. As rotas individuais permanecem com o mesmo contrato.
-- **Primeira carga na página.** O layout das telas lê a sessão e responde às mesmas rotas no servidor, e o HTML já chega preenchido. O cliente usa cada resposta uma única vez e depois volta à API. Sem sessão válida, com período no link ou em caso de falha, a página carrega pela API. A página é dinâmica e enviada com `no-store`. Um middleware informa o endereço ao layout, que não o recebe do Next.js.
-- **MCP.** `get_financial_overview` abre a análise com uma chamada. Sem período, a API aplica o mês ou ciclo do painel. `get_transactions` aceita `limit` e `detail: "compact"`. O catálogo de ferramentas é convertido uma vez por processo e omite a expressão regular de ids e datas, já descrita por `format`. A validação no servidor não muda.
+- **Primeira carga na página.** O layout das telas lê a sessão e responde às mesmas rotas no servidor, e o HTML já chega preenchido. Cada componente começa com a resposta como estado e não a pede de novo. O que não for usado em 5 segundos é descartado, e depois disso tudo vem da API. Sem sessão válida, com período no link ou em caso de falha, a página carrega pela API. A página é dinâmica e enviada com `no-store`. Um middleware informa o endereço ao layout, que não o recebe do Next.js.
+- **JavaScript por tela.** Início, Relatórios, Investimentos e os formulários ficam em blocos próprios. Os schemas do `@finance/contracts` levam cerca de 20 ms para montar no navegador e só carregam na primeira requisição. O que a tela precisa para abrir vem de `@finance/contracts/panel`. Há um bloco por tela, não por gráfico, porque o React segura cada bloco aninhado por 300 ms.
+- **MCP.** `get_financial_overview` abre a análise com uma chamada. Sem período, a API aplica o mês ou ciclo do painel. Com `includeTransactions`, os lançamentos compactos vêm do mesmo snapshot. `get_transactions` aceita `limit` e `detail: "compact"`. O catálogo de ferramentas é convertido uma vez por processo e omite a expressão regular de ids e datas, já descrita por `format`. A validação no servidor não muda.
 - **SSE.** A primeira conexão não recarrega a tela, exceto se demorar mais de dois segundos. Reconexões recarregam, pois um evento pode ter sido perdido.
 
 ## Alternativas descartadas
 
 - **Buscar os dados só no navegador:** a requisição espera o React iniciar, cerca de 150 ms, mais do que a própria leitura.
+- **Consultas preparadas no PostgreSQL:** economizariam menos de 1 ms por análise, com risco de planos ruins.
 - **Cache em memória:** exigiria invalidação a cada escrita e poderia misturar dados quando houver espaços financeiros.
 - **Saldo gravado em coluna:** contraria a regra de saldo derivado das movimentações.
 - **Novos índices:** as consultas da visão geral ficam abaixo de 2 ms cada com os existentes. Não há migration nesta mudança.

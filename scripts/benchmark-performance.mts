@@ -202,7 +202,7 @@ async function run() {
     const separate = { calls: analysis.length, ...await measure(async () => { let bytes = 0; for (const [name, input] of analysis) bytes += await call(name, input); return bytes; }) };
     const hasOverview = tools.some(tool => tool.name === "get_financial_overview");
     const overview = hasOverview ? { calls: 1, ...await measure(() => call("get_financial_overview")) } : null;
-    const overviewAndHistory = hasOverview ? { calls: 2, ...await measure(async () => await call("get_financial_overview") + await call("get_transactions", { ...month, detail: "compact" })) } : null;
+    const overviewAndHistory = hasOverview ? { calls: 1, ...await measure(() => call("get_financial_overview", { includeTransactions: true })) } : null;
     await client.close();
 
     const result = { root: path.basename(root), today, samples, routes, mcp: { tools: mcpTools, analysis: { separate, overview, overviewAndHistory } }, dashboard: await dashboard(origin, samples, queries) };
@@ -240,7 +240,7 @@ async function dashboard(origin: string, samples: number, queries: (work: () => 
         const filled = document.readyState !== "loading" && main && main.querySelector("h1, h2") && !document.querySelector("[data-slot=skeleton]");
         if (filled) marks.visible ||= performance.now();
         // React marks an element with its props once it answers to events.
-        if (filled && Object.keys(main).some(key => key.startsWith("__reactProps")) && [...document.querySelectorAll("[data-chart]")].every(chart => chart.querySelector("svg"))) marks.drawn ||= performance.now();
+        if (filled && Object.keys(main).some(key => key.startsWith("__reactProps")) && document.querySelectorAll("[data-chart]").length >= ({ "/": 2, "/investments": 1, "/reports": 7 }[location.pathname] ?? 0) && [...document.querySelectorAll("[data-chart]")].every(chart => chart.querySelector("svg"))) marks.drawn ||= performance.now();
         if (!marks.drawn) requestAnimationFrame(check);
       });` });
     const open = async (route: string) => {

@@ -11,7 +11,7 @@ import {
   allocateOpeningDebtSchema, createStatementAdjustmentSchema, payStatementSchema, previewTransactionResponseEnvelopeSchema, previewTransactionSchema, realizeExpenseForecastSchema, responseSchema,
   financialCycleStartDaySchema, reportQuerySchema, spendingReportQuerySchema, spendingReportResponseSchema, reverseTransactionSchema, persistedResultSchema, statementCloseResponseSchema, statementPaymentCreatedResponseSchema,
   statementsResponseSchema, transactionCorrectionResponseSchema, transactionCreatedResponseSchema, transactionReversedResponseSchema, transactionHistoryQuerySchema, transactionResponseSchema, transactionsResponseSchema,
-  dashboardReportQuerySchema, dashboardReportResponseSchema, financialOverviewResponseSchema, reportDetailsQuerySchema, reportDetailsResponseSchema, workspaceQuerySchema, workspaceReferencesResponseSchema,
+  dashboardReportQuerySchema, dashboardReportResponseSchema, financialOverviewQuerySchema, financialOverviewResponseSchema, reportDetailsQuerySchema, reportDetailsResponseSchema, workspaceQuerySchema, workspaceReferencesResponseSchema,
 } from "@finance/contracts";
 import type { PreviewTransactionInput } from "@finance/contracts";
 import type { FinanceService } from "@finance/domain";
@@ -53,9 +53,10 @@ export async function financeQuery(service: FinanceService, route: string, url: 
       }), 200, workspaceReferencesResponseSchema);
     }
     if (route === "overview") {
-      const dates = parsePeriod(url);
-      if (!dates.success) return dates.response;
-      return json(await service.financialOverview(dates.from, dates.to), 200, financialOverviewResponseSchema);
+      const query = financialOverviewQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!query.success) return validationError(query.error);
+      const { from, to, includeTransactions } = query.data;
+      return json(await service.financialOverview(from, to, includeTransactions), 200, financialOverviewResponseSchema);
     }
     if (route === "institutions") return json(await service.listInstitutions(), 200, institutionsResponseSchema);
     if (route === "accounts") {

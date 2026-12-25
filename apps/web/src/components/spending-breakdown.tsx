@@ -3,14 +3,15 @@
 import { useWorkspaceClient } from "./workspace-client";
 
 import { AnimatedPercentage } from "./animated-percentage";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ComponentType } from "react";
 import { useRouter } from "next/navigation";
-import { spendingReportResponseSchema, type SpendingReport } from "@finance/contracts";
+import type { SpendingReport } from "@finance/contracts";
+import { readAnswer } from "@/lib/contract-schemas";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
-import { ExpenseDonutChart } from "./finance-charts";
+import type { ExpenseDonutChart } from "./finance-charts";
 import { CategorySpendingList } from "./category-spending-list";
 import { CategorySkeleton, ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { formatCurrencyMinor } from "./finance-format";
@@ -24,31 +25,34 @@ const paymentMethods = {
 } satisfies Record<SpendingReport["paymentMethods"][number]["method"], { label: string; fill: string }>;
 
 
-export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken }: {
+export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken, donut: Donut }: {
+  /** Given by the screen, which decides when to load the chart library. */
+  donut: ComponentType<ComponentProps<typeof ExpenseDonutChart>>;
   accountId?: string;
   period: { from: string; to: string };
   reloadToken: number;
 }) {
-  const { request, initial } = useWorkspaceClient();
+  const { request, initial, takeInitial } = useWorkspaceClient();
   const router = useRouter();
   const highlight = useChartHighlight();
   const [retry, setRetry] = useState(0);
   const query = spendingPath({ from, to }, accountId);
   const [result, setResult] = useState<{ key: string; query: string; data: SpendingReport | null } | undefined>(() => {
-    const envelope = spendingReportResponseSchema.safeParse(initial?.(query));
-    return envelope.success && envelope.data.ok ? { key: "", query, data: envelope.data.data } : undefined;
+    const answer = initial?.(query) as { data: SpendingReport } | undefined;
+    return answer && { key: "", query, data: answer.data };
   });
   const [error, setError] = useState(false);
   const key = `${query}:${reloadToken}:${retry}`;
 
   useEffect(() => {
+    if (takeInitial?.(query)) return;
     const controller = new AbortController();
     setError(false);
     request(query, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (response.status === 401 && !controller.signal.aborted) router.replace("/login");
         if (!response.ok) throw new Error();
-        const envelope = spendingReportResponseSchema.parse(await response.json());
+        const envelope = await readAnswer(response, contracts => contracts.spendingReportResponseSchema);
         if (!envelope.ok) throw new Error(envelope.error.message);
         if (!controller.signal.aborted) setResult({ key, query, data: envelope.data });
       })
@@ -77,7 +81,7 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
         <CardHeader><CardTitle>{accountId ? <h2>Gastos por meio de pagamento</h2> : <h3>Gastos por meio de pagamento</h3>}</CardTitle><CardDescription>Valor bruto, antes de reembolsos.</CardDescription></CardHeader>
         <CardContent className="@container" aria-busy={loading}>
           {total > 0n || loading ? <div className="grid items-center gap-3 @min-[22rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            {loading ? <ChartSkeleton donut compact /> : <ExpenseDonutChart highlight={highlight} rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact />}
+            {loading ? <ChartSkeleton donut compact /> : <Donut highlight={highlight} rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact />}
             {loading ? <ListSkeleton compact rows={4} className="gap-3" rowClassName="h-5 min-h-5 py-0" /> : <ul className="grid gap-3 text-sm">
               {methods.map((row, index) => {
                 const textOpacity = chartTextOpacity(highlight.isDimmed(index));

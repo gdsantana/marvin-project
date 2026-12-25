@@ -5,9 +5,11 @@ import { useWorkspaceClient, useWorkspaceMutation } from "./workspace-client";
 import { Tabs } from "@base-ui/react/tabs";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { assetCatalogSchema, assetInputSchema, createdIdResponseSchema, investmentCategorySchema, lotBookSchema,
-  lotCommandSchema, lotEffectSchema, responseSchema, type InvestmentSummary, type InvestmentAsset, type InvestmentLot, type LotBook, type LotEffect } from "@finance/contracts";
+import type { InvestmentSummary, InvestmentAsset, InvestmentLot, LotBook, LotEffect } from "@finance/contracts";
+import { investmentCategories } from "@finance/contracts/panel";
 import type { ZodType } from "zod";
+import { loadContracts, readAnswer } from "@/lib/contract-schemas";
+import { investmentAssetsPath, investmentLotsPath } from "./workspace-queries";
 import { SegmentedControl } from "./ui/segmented-control";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
@@ -26,9 +28,9 @@ const money = (amount?: string) => amount === undefined ? "Sem avaliação" : fo
 const purposes = { strategic: "Carteira de longo prazo", reserve: "Reserva de emergência" };
 const modes = { fixed: "Prefixado", cdi_percent: "% do CDI", cdi_plus: "CDI +", ipca_plus: "IPCA +" };
 
-async function investmentRequest<T>(request: ReturnType<typeof useWorkspaceClient>["request"], path: string, schema: ZodType<T>, options: RequestInit) {
-  const response = await request("/api/v1/investments/" + path, { cache: "no-store", ...options });
-  const result = responseSchema(schema).parse(await response.json());
+async function investmentRequest<T>(request: ReturnType<typeof useWorkspaceClient>["request"], path: string, schema: (contracts: Awaited<ReturnType<typeof loadContracts>>) => ZodType<T>, options: RequestInit) {
+  const response = await request(path, { cache: "no-store", ...options });
+  const result = await readAnswer(response, contracts => contracts.responseSchema(schema(contracts)));
   if (!result.ok) throw new Error(result.error.message);
   return result.data;
 }
@@ -37,19 +39,25 @@ type Accounts = InvestmentSummary["accounts"];
 type LoadedLots = { assets: InvestmentAsset[]; books: Map<string, LotBook> };
 
 function useLotBooks(accounts: Accounts, reloadToken: number) {
-  const { request } = useWorkspaceClient();
-  const [data, setData] = useState<LoadedLots>();
+  const { request, initial, takeInitial } = useWorkspaceClient();
+  const [data, setData] = useState<LoadedLots | undefined>(() => {
+    const assets = initial?.(investmentAssetsPath) as { data: InvestmentAsset[] } | undefined;
+    const books = accounts.map(({ accountId }) => [accountId, initial?.(investmentLotsPath(accountId)) as { data: LotBook } | undefined] as const);
+    return assets && books.every(([, book]) => book) ? { assets: assets.data, books: new Map(books.map(([id, book]) => [id, book!.data])) } : undefined;
+  });
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState(false);
   const ids = accounts.map(account => account.accountId).join(",");
   useEffect(() => {
+    const taken = [investmentAssetsPath, ...ids.split(",").map(investmentLotsPath)].map(path => takeInitial?.(path));
+    if (taken.every(Boolean)) return;
     const controller = new AbortController();
     const options = { signal: controller.signal };
     async function load() {
       const [assets, entries] = await Promise.all([
-        investmentRequest(request, "assets", assetCatalogSchema, options),
+        investmentRequest(request, investmentAssetsPath, contracts => contracts.assetCatalogSchema, options),
         Promise.all(ids.split(",").map(async id => [id,
-          await investmentRequest(request, "lots?accountId=" + encodeURIComponent(id), lotBookSchema, options)] as const)),
+          await investmentRequest(request, investmentLotsPath(id), contracts => contracts.lotBookSchema, options)] as const)),
       ]);
       if (!controller.signal.aborted) {
         setData({ assets, books: new Map(entries) });
@@ -168,7 +176,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
   const historical = to < todayCivil();
   const rows = accounts.flatMap(account => {
     const book = data?.books.get(account.accountId);
-    return investmentCategorySchema.options.flatMap(category => {
+    return investmentCategories.flatMap(category => {
       const { strategic, reserve, incomplete } = account.portfolio;
       const main = strategic.byCategory[category];
       const saved = reserve.byCategory[category];
@@ -222,7 +230,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
             <label>Finalidade<NativeSelect className="w-full" value={purpose} onChange={e => setPurpose(e.target.value)}>
               <option value="">Todas</option>{Object.entries(purposes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</NativeSelect></label>
             <label>Classe<NativeSelect className="w-full" value={assetClass} onChange={e => setAssetClass(e.target.value)}>
-              <option value="">Todas</option>{investmentCategorySchema.options.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
+              <option value="">Todas</option>{investmentCategories.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
             <label>Ativo<NativeSelect className="w-full" value={assetFilter} onChange={e => setAssetFilter(e.target.value)}>
               <option value="">Todos</option>{assets.map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {asset.code ?? asset.id.slice(0, 8)}</option>)}</NativeSelect></label>
             <label>Emissor<NativeSelect className="w-full" value={issuer} onChange={e => setIssuer(e.target.value)}>
@@ -335,22 +343,26 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
       : mode === "payment" ? { kind: mode, lotId, ...charges, principalMinor: moneyInput("principal"), balanceAfterMinor: moneyInput("balanceAfter") }
       : { kind: mode, ...charges, reason: text("reason"), lots: exitLots.filter(row => text("units-" + row.id) || text("gross-" + row.id))
         .map(row => ({ lotId: row.id, quantity: decimal("units-" + row.id), grossMinor: moneyInput("gross-" + row.id) })) };
-    const parsed = mode === "asset" ? assetInputSchema.safeParse({
+    setBusy(true);
+    const contracts = await loadContracts().catch(() => null);
+    setBusy(false);
+    if (!contracts) return setError("Não foi possível confirmar a operação. Tente novamente.");
+    const parsed = mode === "asset" ? contracts.assetInputSchema.safeParse({
       category, name: text("name"), type: text("type"), issuerId: text("issuerId") || undefined,
       code: text("code") || undefined, series: text("series") || undefined, coupon: text("coupon") || undefined,
-    }) : lotCommandSchema.safeParse({ accountId, on: text("on"), version: book.version, reference: text("reference"), action });
+    }) : contracts.lotCommandSchema.safeParse({ accountId, on: text("on"), version: book.version, reference: text("reference"), action });
     if (!parsed.success) return setError("Confira os campos. Use até dois decimais para reais, oito para taxas, preços e quantidades. Preencha a projeção completa ou deixe-a vazia.");
     const body = JSON.stringify(parsed.data);
     const headers = { "content-type": "application/json", ...(csrf && { "x-csrf-token": csrf }) };
     setBusy(true);
     try {
       if (mode !== "asset" && preview?.body !== body) {
-        const effect = await investmentRequest(request, "lots/preview", lotEffectSchema, { method: "POST", body, headers });
+        const effect = await investmentRequest(request, "/api/v1/investments/lots/preview", () => contracts.lotEffectSchema, { method: "POST", body, headers });
         setPreview({ body, effect });
         return;
       }
       if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
-      await investmentRequest(request, mode === "asset" ? "assets" : "lots", createdIdResponseSchema, {
+      await investmentRequest(request, mode === "asset" ? investmentAssetsPath : "/api/v1/investments/lots", () => contracts.createdIdResponseSchema, {
         method: "POST", body, headers: { ...headers, "idempotency-key": pending.current.key },
       });
       saved();
@@ -374,7 +386,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
           {mode === "asset" ? <>
             {field("name", "Nome do ativo")}
             <label>Classe<NativeSelect className="w-full" value={category} onChange={e => setCategory(e.target.value)}>
-              {investmentCategorySchema.options.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
+              {investmentCategories.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
             {field("type", "Tipo (CDB, LCI, LCA, ação…)")}
             <label>Emissor<NativeSelect name="issuerId" className="w-full" required={category === "fixed_income"}>
               <option value="">Selecione a instituição</option>

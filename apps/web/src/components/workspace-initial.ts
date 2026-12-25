@@ -1,4 +1,5 @@
-import { dashboardPreferencesSchema, defaultDashboardPreferences, dashboardReportResponseSchema, monthlySummaryResponseSchema } from "@finance/contracts";
+import type { DashboardPreferences, DashboardReport, MonthlySummary } from "@finance/contracts";
+import { defaultDashboardPreferences } from "@finance/contracts/panel";
 import { financialReportPeriod, reportPeriod } from "./finance-format";
 import type { WorkspaceClient } from "./workspace-client";
 import { cycleStartDayFor, reportPath, sessionPath, workspacePath } from "./workspace-queries";
@@ -7,20 +8,14 @@ import type { ExpenseForecastOption, References, Section, StatementOption } from
 // The router may hand over the same payload again after leaving the workspace, when it is no longer current.
 const used = new WeakSet<object>();
 
-/** Serves each answer prepared by the server once, then goes back to the network. */
+/**
+ * Answers prepared by the server. A component starts with `initial(path)` as its state, and its first load is
+ * skipped when `takeInitial(path)` says that the state already holds the answer. Each answer serves once.
+ */
 export function withInitialLoad(base: WorkspaceClient, initial: Record<string, unknown> | null) {
   const answers = new Map(initial && !used.has(initial) ? Object.entries(initial) : []);
-  const client: WorkspaceClient = {
-    ...base,
-    initial: path => answers.get(path),
-    request(path, options) {
-      if ((options?.method ?? "GET") !== "GET" || !answers.has(path)) return base.request(path, options);
-      const answer = answers.get(path);
-      answers.delete(path);
-      return Promise.resolve(Response.json(answer));
-    },
-  };
-  return { client, discard() { if (initial) used.add(initial); answers.clear(); } };
+  const client: WorkspaceClient = { ...base, initial: path => answers.get(path), takeInitial: path => answers.delete(path) };
+  return { client, markUsed() { if (initial) used.add(initial); }, discard: () => answers.clear() };
 }
 
 export type WorkspaceData = References & { forecasts: ExpenseForecastOption[] };
@@ -32,16 +27,14 @@ export function splitWorkspaceData({ forecasts, statements, ...loaded }: Workspa
 
 /** First state of the screen, so the server already sends it filled in. */
 export function initialWorkspaceState({ initial }: WorkspaceClient, section: Section) {
-  const session = initial?.(sessionPath) as { data: { authenticated: boolean; csrfToken: string | null; dashboardPreferences: unknown } } | undefined;
+  const session = initial?.(sessionPath) as { data: { authenticated: boolean; csrfToken: string | null; dashboardPreferences: DashboardPreferences | null } } | undefined;
   if (!session?.data.authenticated) return null;
-  const saved = dashboardPreferencesSchema.safeParse(session.data.dashboardPreferences);
-  const preferences = saved.success ? saved.data : defaultDashboardPreferences, cycleStartDay = cycleStartDayFor(section, preferences);
+  const preferences = session.data.dashboardPreferences ?? defaultDashboardPreferences, cycleStartDay = cycleStartDayFor(section, preferences);
   const month = reportPeriod("month"), period = cycleStartDay === undefined ? month : financialReportPeriod("month", cycleStartDay);
   const workspace = initial?.(workspacePath(section, month)) as { data: WorkspaceData } | undefined;
   const answer = initial?.(reportPath(section, "month", period, cycleStartDay)), range = `${period.from}:${period.to}:${cycleStartDay ?? "calendar"}`;
-  const summary = section === "investments" ? monthlySummaryResponseSchema.safeParse(answer) : null, dashboard = summary ? null : dashboardReportResponseSchema.safeParse(answer);
-  const reports = dashboard?.success && dashboard.data.ok ? dashboard.data.data : null;
-  const report = summary?.success && summary.data.ok ? summary.data.data : reports?.summary;
+  const loaded = (answer as { data: DashboardReport | MonthlySummary } | undefined)?.data;
+  const reports = loaded && "summary" in loaded ? loaded : null, report = loaded && "summary" in loaded ? loaded.summary : loaded;
   return {
     csrf: session.data.csrfToken ?? "", preferences,
     data: workspace ? { ...splitWorkspaceData(workspace.data), scope: `${section}:${month.from}:${month.to}` } : null,

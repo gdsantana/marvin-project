@@ -3,7 +3,7 @@
 import { useWorkspaceClient } from "./workspace-client";
 
 import { useEffect, useState } from "react";
-import { creditCardSettingsSchema, financialCycleStartDaySchema } from "@finance/contracts";
+import { loadContracts } from "@/lib/contract-schemas";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -26,8 +26,8 @@ export function FinancialCycleSettings({ startDay, accounts, disabled, saving, o
   const [loadError, setLoadError] = useState(false);
   const cards = accounts.filter(account => account.type === "credit_card" && !account.isArchived);
   const loading = Boolean(cardId && closingDay === null && !loadError);
-  const parsedDay = financialCycleStartDaySchema.safeParse(Number(day));
-  const preview = parsedDay.success ? financialReportPeriod("month", parsedDay.data) : null;
+  const startsOn = Number(day), validDay = Number.isInteger(startsOn) && startsOn >= 1 && startsOn <= 31;
+  const preview = validDay ? financialReportPeriod("month", startsOn) : null;
 
   useEffect(() => {
     if (!cardId) return;
@@ -35,7 +35,7 @@ export function FinancialCycleSettings({ startDay, accounts, disabled, saving, o
     request(`/api/v1/cards/settings?accountId=${encodeURIComponent(cardId)}`, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error("Could not load card settings");
-        const { closingDay } = creditCardSettingsSchema.parse((await response.json()).data);
+        const { closingDay } = (await loadContracts()).creditCardSettingsSchema.parse((await response.json()).data);
         if (controller.signal.aborted) return;
         setClosingDay(closingDay);
         setDay(String(closingDay % 31 + 1));
@@ -58,7 +58,7 @@ export function FinancialCycleSettings({ startDay, accounts, disabled, saving, o
     <CardContent>
       <form className="grid gap-3" onSubmit={event => {
         event.preventDefault();
-        if (parsedDay.success && !disabled && !loading) onSave(parsedDay.data);
+        if (validDay && !disabled && !loading) onSave(startsOn);
       }}>
         <div className="flex flex-wrap items-end gap-3">
           <div className="grid w-full min-w-0 gap-2 sm:w-56">
@@ -74,7 +74,7 @@ export function FinancialCycleSettings({ startDay, accounts, disabled, saving, o
               onChange={event => { selectCard(""); setDay(event.target.value); }}
               required disabled={disabled || loading} className="w-24" />
           </div>
-          <Button type="submit" disabled={disabled || loading || !parsedDay.success}>{saving ? "Salvando…" : "Salvar ciclo"}</Button>
+          <Button type="submit" disabled={disabled || loading || !validDay}>{saving ? "Salvando…" : "Salvar ciclo"}</Button>
         </div>
         <div role="status" className="text-sm text-muted-foreground">
           {loading ? <p>Consultando o fechamento do cartão…</p>

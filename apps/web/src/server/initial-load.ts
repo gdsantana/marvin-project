@@ -1,5 +1,5 @@
-import { dashboardPreferencesSchema, defaultDashboardPreferences } from "@finance/contracts";
-import { initialPaths, sessionPath } from "@/components/workspace-queries";
+import { dashboardPreferencesSchema, defaultDashboardPreferences, type MonthlySummary } from "@finance/contracts";
+import { initialPaths, investmentAssetsPath, investmentLotsPath, sessionPath } from "@/components/workspace-queries";
 import { workspaceRoute } from "@/components/workspace-route-data";
 import { financeQuery } from "@/lib/finance-api";
 import { readSession, sessionResponse } from "./auth";
@@ -21,11 +21,16 @@ export async function readInitialLoad(target: string | null, token: string | und
     const preferences = dashboardPreferencesSchema.safeParse(session.dashboardPreferences);
     const paths = initialPaths(route.section, preferences.success ? preferences.data : defaultDashboardPreferences, route.accountId);
     const { service } = financeApplication();
-    const answers = await Promise.all(paths.map(async path => {
+    const read = async (path: string) => {
       const url = new URL(path, "http://local");
       const response = await financeQuery(service, url.pathname.slice("/api/v1/".length), url);
-      return response.ok ? [[path, await response.json()] as const] : [];
-    }));
-    return Object.fromEntries([[sessionPath, { ok: true, data: sessionResponse(session) }], ...answers.flat()]);
+      return response.ok ? await response.json() as { data: unknown } : null;
+    };
+    const load = async (list: string[]) => (await Promise.all(list.map(async path => [path, await read(path)] as const))).filter(([, answer]) => answer);
+    const answers = await load(paths);
+    // The report tells which accounts have lots to show.
+    const investments = route.section === "investments" ? (answers.find(([path]) => path === paths[1])?.[1]?.data as MonthlySummary | undefined)?.investments : undefined;
+    if (investments?.accounts.length) answers.push(...await load([investmentAssetsPath, ...investments.accounts.map(account => investmentLotsPath(account.accountId))]));
+    return Object.fromEntries([[sessionPath, { ok: true, data: sessionResponse(session) }], ...answers]);
   } catch { return null; }
 }

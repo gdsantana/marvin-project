@@ -12,7 +12,8 @@ import { useReportDetails, type ReportDetails } from "@/hooks/use-report-details
 import { SegmentedControl } from "./ui/segmented-control";
 import { CategorySkeleton, SeriesChartSkeleton } from "./workspace-skeleton";
 import { formatDate, formatCurrencyMinor, formatPercent, formatReportMonth, monthTick, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
-import { MoneyFlowChart, ResultChart, SeriesChart, useMediaQuery, type ChartRow, type ChartSeries } from "./report-charts";
+import { MoneyFlowChart, ResultChart, SeriesChart, type ChartRow, type ChartSeries } from "./report-charts";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { CategoryTransactionsDialog, type CategorySelection } from "./report-transactions";
 import {
   categoryMonths, categoryRanking, categoryTotal, divideRounded, foldCategories, moneyFlow, monthlyResults, resultRows, savingRate, spendingPace,

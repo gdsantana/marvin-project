@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { investmentCategorySchema, type InvestmentScope, type InvestmentSummary } from "@finance/contracts";
+import type { InvestmentScope, InvestmentSummary } from "@finance/contracts";
+import { investmentCategories } from "@finance/contracts/panel";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -9,10 +10,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrencyMinor, formatDate } from "./finance-format";
 import { DistributionDonut } from "./finance-charts";
 import { EmergencyReserve } from "./emergency-reserve";
+import { investmentAccounts, type InvestmentReferences } from "./investment-accounts";
 import { InvestmentLots } from "./investment-lots";
 import { InvestmentPositions } from "./investment-positions";
 import { investmentCategoryLabels } from "./investment-categories";
-import type { References } from "./workspace-types";
 
 const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
 const brl = (minor: string | bigint) => formatCurrencyMinor(String(minor), "BRL");
@@ -62,7 +63,7 @@ export function InvestmentAllocationCard({ allocation, incomplete = false, purpo
   incomplete?: boolean; allocation?: InvestmentScope["openingByCategory"]; purpose?: "strategic" | "reserve"; referenceOn?: string;
   control?: ReactNode; gainMinor?: string | null;
 }) {
-  const rows = investmentCategorySchema.options.flatMap((category, index) => {
+  const rows = investmentCategories.flatMap((category, index) => {
     const amount = BigInt(allocation?.[category] ?? 0);
     return amount === 0n ? [] : [{ label: investmentCategoryLabels[category], amount, fill: colors[index] }];
   });
@@ -122,32 +123,6 @@ export function InvestmentCashSummary({ scope, bankCashMinor, to, embedded }: { 
       </div>
     </CardContent>
   </Card>;
-}
-
-export function investmentAccounts(investment: InvestmentSummary, references: Pick<References, "accounts" | "institutions">) {
-  const institutions = new Map(references.institutions.map(item => [item.id, item.name]));
-  const brokers = new Map(references.accounts.map(item => [item.id, institutions.get(item.institutionId ?? "")]));
-  return investment.accounts.map(account => {
-    const broker = brokers.get(account.accountId);
-    const label = broker ? `${broker} · ${account.name}` : account.name;
-    const ambiguous = !broker || investment.accounts.some(other => other.accountId !== account.accountId
-      && other.name === account.name && brokers.get(other.accountId) === broker);
-    return { ...account, name: ambiguous ? `${label} · ${account.accountId.slice(0, 8)}` : label };
-  });
-}
-
-type InvestmentReferences = Pick<References, "accounts" | "institutions" | "categories">;
-
-export function InvestmentAccountFilter({ investment, references, value, onChange }: {
-  investment?: InvestmentSummary; references: InvestmentReferences; value: string; onChange: (id: string) => void;
-}) {
-  const accounts = investment ? investmentAccounts(investment, references) : [];
-  return <NativeSelect aria-label="Conta de investimento" value={value} disabled={!accounts.length}
-    className="min-w-0 flex-1 lg:w-44 lg:flex-none max-[360px]:[&>select]:pl-1.5 max-[360px]:[&>select]:text-xs [&>select]:bg-transparent [&>select]:text-sm"
-    onChange={event => onChange(event.target.value)}>
-    <option value="">Todas as contas</option>
-    {accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}
-  </NativeSelect>;
 }
 
 function Indicator({ title, amount, caption, details }: {

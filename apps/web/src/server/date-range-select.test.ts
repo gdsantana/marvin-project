@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DashboardPeriodSelect } from "../components/dashboard-overview";
+import { DashboardPeriodSelect } from "../components/dashboard-period-select";
 
 test("custom transactions period shows a short label, full dates and disabled month arrows", () => {
   Object.assign(globalThis, { React });

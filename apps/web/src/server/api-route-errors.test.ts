@@ -305,7 +305,7 @@ test("combined reads validate their query and reach the service once", async () 
   try {
     for (const [path, query] of [["workspace", "&latestTransactions=8"], ["workspace", "&includeTransactions=true&statementsTo=2028-12-31"], ["workspace", ""],
       ["reports/dashboard", "&seriesFrom=2026-05-01&cycleStartDay=11"], ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-09-01&previousTo=2026-09-30"],
-      ["overview", ""], ["transactions", "&limit=20"]] as const) {
+      ["overview", ""], ["overview", "&includeTransactions=true"], ["transactions", "&limit=20"]] as const) {
       const response = await get(path, query);
       assert.equal(response.status, 200, `${path}${query}: ${await response.clone().text()}`);
     }
@@ -316,15 +316,15 @@ test("combined reads validate their query and reach the service once", async () 
       ["workspace", { transactions: undefined, statements, forecasts }],
       ["dashboard", { from, to, seriesFrom: "2026-05-01", cycleStartDay: 11 }],
       ["details", { from, to, trendsFrom: "2026-05-01", previous: { from: "2026-09-01", to: "2026-09-30" } }],
-      ["overview", from, to], ["history", from, to, { limit: 20 }],
+      ["overview", from, to, false], ["overview", from, to, true], ["history", from, to, { limit: 20 }],
     ]);
     for (const [path, query] of [["workspace", "&latestTransactions=0"], ["workspace", "&latestTransactions=501"], ["workspace", "&includeTransactions=yes"], ["workspace", "&statementsTo=2028-13-01"],
       ["reports/dashboard", ""], ["reports/dashboard", "&seriesFrom=2026-11-01"], ["reports/dashboard", "&seriesFrom=2026-05-01&cycleStartDay=32"], ["reports/details", "&trendsFrom=2020-01-01"],
       ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-09-01"], ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-10-01&previousTo=2026-10-05"],
-      ["transactions", "&limit=0"], ["transactions", "&limit=1.5"]] as const) {
+      ["overview", "&includeTransactions=yes"], ["transactions", "&limit=0"], ["transactions", "&limit=1.5"]] as const) {
       assert.equal((await get(path, query)).status, 400, `${path}${query}`);
     }
-    assert.equal(calls.length, 7);
+    assert.equal(calls.length, 8);
   } finally {
     if (token === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = token;
     if (previous.marvinFinance === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previous.marvinFinance;

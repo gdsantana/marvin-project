@@ -7,6 +7,7 @@ export interface WorkspaceClient {
   request(path: string, options?: RequestInit): Promise<Response>;
   /** Answer that came with the page, while nobody has requested it. */
   initial?(path: string): unknown;
+  takeInitial?(path: string): boolean;
   subscribe(refresh: () => void): () => void;
   accountHref(id: string): string;
   exit?: () => void;

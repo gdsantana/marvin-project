@@ -5,9 +5,11 @@ import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
 import { ArrowLeftIcon } from "lucide-react";
-import { z } from "zod";
+import dynamic from "next/dynamic";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, dashboardReportResponseSchema, defaultDashboardPreferences, investmentCategorySchema, monthlySummaryResponseSchema, recentTransactionCount, reportQuerySchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
+import type { CreateCategoryInput, CategoryReport, DashboardPreferences } from "@finance/contracts";
+import { defaultDashboardPreferences, investmentCategories, recentTransactionCount } from "@finance/contracts/panel";
+import { loadContracts, readAnswer } from "@/lib/contract-schemas";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -15,35 +17,42 @@ import { SegmentedControl } from "./ui/segmented-control";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { ListSkeleton } from "./workspace-skeleton";
+import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
 import { cycleStartDayFor, reportPath, sessionPath, workspacePath } from "./workspace-queries";
 import { initialWorkspaceState, splitWorkspaceData, type WorkspaceData } from "./workspace-initial";
-import { DashboardOverview, DashboardPeriodSelect } from "./dashboard-overview";
-import { PluggySettingsPanel } from "./pluggy-settings";
-import { PluggyDashboard } from "./pluggy-dashboard";
-import { PluggyReview } from "./pluggy-review";
+import { DashboardPeriodSelect } from "./dashboard-period-select";
 import { useWorkspacePluggy } from "./workspace-pluggy";
-import { FinancialCycleSettings } from "./financial-cycle-settings";
-import { InvestmentAccountFilter, InvestmentOverview } from "./investment-overview";
+import { InvestmentAccountFilter } from "./investment-accounts";
 import { readCategoryAllocations } from "./transaction-form-data";
 import type { DateRange } from "./date-range-select";
 import { TransactionList } from "./transaction-list";
+import { FinancialCycleSettings } from "./financial-cycle-settings";
+import { PluggySettingsPanel } from "./pluggy-settings";
 import { SpendingBreakdown } from "./spending-breakdown";
-import { ReportsDashboard } from "./reports-dashboard";
 import { ReportCommitments } from "./report-commitments";
 import { reportRangeFor } from "./reports-data";
-import { ActionDialog, type PluggyDuplicateMatch } from "./action-dialog";
+import type { PluggyDuplicateMatch } from "./action-dialog";
 import { settingsActions, accountTypeLabel, actionLabels, canPayStatement, dueStatements, openingDebtCards, statementStatusLabel, type Section, type Action, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
 import { useRouter } from "next/navigation";
-import { financialReportPeriod, formatCurrencyMinor, formatDate, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
+import { isUuid } from "./workspace-route-data";
+import { financialReportPeriod, isCivilDate, formatCurrencyMinor, formatDate, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
+
+// One block per screen, with everything it draws. A block per chart would make React hold each of them back for 300 ms.
+const DashboardOverview = dynamic(() => import("./dashboard-overview").then(module => module.DashboardOverview), { loading: () => <ListSkeleton rows={6} /> });
+const InvestmentOverview = dynamic(() => import("./investment-overview").then(module => module.InvestmentOverview), { loading: () => <ListSkeleton rows={6} /> });
+const ExpenseDonutChart = dynamic(() => import("./finance-charts").then(module => module.ExpenseDonutChart), { loading: () => <ChartSkeleton donut compact /> });
+const ActionDialog = dynamic(() => import("./action-dialog").then(module => module.ActionDialog));
+const PluggyDashboard = dynamic(() => import("./pluggy-dashboard").then(module => module.PluggyDashboard), { loading: () => <ListSkeleton /> });
+const PluggyReview = dynamic(() => import("./pluggy-review").then(module => module.PluggyReview), { loading: () => <ListSkeleton /> });
+const ReportsScreen = dynamic(() => import("./reports-screen").then(module => module.ReportsScreen), { loading: () => <ListSkeleton rows={6} /> });
 
 class AccessDeniedError extends Error {}
 
 export function Workspace({ section, accountId, openNew = false }: { section: Section; accountId?: string; openNew?: boolean }) {
   const client = useWorkspaceClient();
-  const { request, subscribe, exit, localDemo } = client;
+  const { request, takeInitial, subscribe, exit, localDemo } = client;
   const router = useRouter();
   const [first] = useState(() => initialWorkspaceState(client, section));
   const [authenticated, setAuthenticated] = useState<boolean | null>(first ? true : null);
@@ -80,7 +89,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const historyScope = `${section}:${historyPeriod.from}:${historyPeriod.to}`;
   const [hasData, setHasData] = useState(Boolean(first?.data));
   const [newTransactionIds, setNewTransactionIds] = useState<string[]>([]);
-  const previousTransactions = useRef<TransactionSnapshot | null>(null);
+  const previousTransactions = useRef<TransactionSnapshot | null>(first?.data ? { ids: new Set(first.data.references.transactions.map(row => row.id)), scope: first.data.scope, token: 0 } : null);
   const [report, setReport] = useState<{ range: string; data: ReportData } | null>(first?.report ?? null);
   const [reportError, setReportError] = useState<LoadError>(null);
   const [reportLoading, setReportLoading] = useState(!first?.report);
@@ -113,25 +122,31 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     setPluggyReviewId(section === "settings" ? new URLSearchParams(window.location.search).get("pluggyReview") : null);
     if (section === "entries") {
       const link = new URLSearchParams(window.location.search);
-      const category = z.union([z.uuid(), z.literal("none")]).safeParse(link.get("category"));
-      const period = reportQuerySchema.safeParse({ from: link.get("from"), to: link.get("to") });
-      setEntryCategory(category.success ? category.data : "");
-      if (period.success) setEntryRange(reportRangeFor(period.data));
+      const category = link.get("category") ?? "";
+      const period = { from: link.get("from") ?? "", to: link.get("to") ?? "" };
+      setEntryCategory(category === "none" || isUuid(category) ? category : "");
+      if (isCivilDate(period.from) && isCivilDate(period.to) && period.from <= period.to) setEntryRange(reportRangeFor(period));
     }
-    setNewTransactionIds([]);
+    setNewTransactionIds(current => current.length ? [] : current);
     setForm(null);
     setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined);
   }, [section]);
+
+  // Fetches what the first click or navigation will need, once the screen is ready.
+  useEffect(() => {
+    const timer = setTimeout(() => { void Promise.allSettled([loadContracts(), import("./action-dialog"), import("./dashboard-overview"), import("./reports-screen"), import("./finance-charts"), import("./investment-overview")]); }, 1_500);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (openNew) setForm("expense");
   }, [openNew]);
 
   useEffect(() => {
+    if (takeInitial?.(sessionPath)) return;
     request(sessionPath, { cache: "no-store" }).then(response => response.json()).then(result => {
-      const saved = dashboardPreferencesSchema.safeParse(result.data.dashboardPreferences);
-      if (saved.success) {
-        setPreferences(saved.data);
+      if (result.data.dashboardPreferences) {
+        setPreferences(result.data.dashboardPreferences);
         setHomeRange("month");
       }
       setAuthenticated(result.data.authenticated); setCsrf(result.data.csrfToken ?? "");
@@ -164,9 +179,11 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
 
   useEffect(() => {
     if (!authenticated || showingPluggy) return;
+    const path = workspacePath(section, historyPeriod);
+    if (takeInitial?.(path)) return;
     let cancelled = false;
     setDataLoading(true); setDataError(null);
-    request(workspacePath(section, historyPeriod), { cache: "no-store" }).then(async response => {
+    request(path, { cache: "no-store" }).then(async response => {
       if (response.status === 401) { router.replace("/login"); return; }
       if (response.status === 403) throw new AccessDeniedError();
       if (!response.ok) throw new Error();
@@ -188,21 +205,22 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
 
   useEffect(() => {
     if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports" && section !== "investments")) return;
+    const path = reportPath(section, reportRange, { from: reportFrom, to: reportTo }, cycleStartDay);
+    if (takeInitial?.(path)) return;
     const controller = new AbortController();
     const withAnalytics = section !== "investments";
     const load = async () => {
-      const response = await request(reportPath(section, reportRange, { from: reportFrom, to: reportTo }, cycleStartDay), { cache: "no-store", signal: controller.signal });
+      const response = await request(path, { cache: "no-store", signal: controller.signal });
       if (response.status === 401) { router.replace("/login"); return; }
       if (response.status === 403) throw new AccessDeniedError();
       if (!response.ok) throw new Error();
-      const body: unknown = await response.json();
       if (!withAnalytics) {
-        const result = monthlySummaryResponseSchema.parse(body);
+        const result = await readAnswer(response, contracts => contracts.monthlySummaryResponseSchema);
         if (!result.ok) throw new Error();
         if (!controller.signal.aborted) setReport({ range: reportScope, data: result.data });
         return;
       }
-      const result = dashboardReportResponseSchema.parse(body);
+      const result = await readAnswer(response, contracts => contracts.dashboardReportResponseSchema);
       if (!result.ok) throw new Error();
       if (controller.signal.aborted) return;
       setReport({ range: reportScope, data: result.data.summary });
@@ -245,7 +263,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   useEffect(() => {
     if (section !== "overview") return;
     if (dashboardBlocked) setLastDashboard(null);
-    else if (currentReport && currentAnalytics) setLastDashboard({ report: currentReport, analytics: currentAnalytics, financial });
+    else if (currentReport && currentAnalytics) setLastDashboard(last => last?.report === currentReport && last.analytics === currentAnalytics && last.financial === financial
+      ? last : { report: currentReport, analytics: currentAnalytics, financial });
   }, [section, currentReport, currentAnalytics, financial, dashboardBlocked]);
 
   const dashboardFallback = section === "overview" && !(currentReport && currentAnalytics) && !dashboardBlocked ? lastDashboard : null;
@@ -264,7 +283,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       });
       if (response.status === 401) { router.replace("/login"); return; }
       if (!response.ok) throw new Error("Could not save dashboard preferences");
-      const result = dashboardPreferencesSchema.parse((await response.json()).data);
+      const result = (await loadContracts()).dashboardPreferencesSchema.parse((await response.json()).data);
       setPreferences(result);
       if (result.periodMode !== preferences.periodMode) setHomeRange("month");
       if (update.cycleStartDay !== undefined) setMessage("Dia de início do ciclo salvo.");
@@ -288,7 +307,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   async function createInlineCategory(input: CreateCategoryInput, key: string): Promise<CategoryOption> {
     const response = await request("/api/v1/categories", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": key }, body: JSON.stringify(input) });
     if (!response.ok) throw new Error("Category creation failed");
-    const result = createdIdResponseSchemaEnvelope.parse(await response.json());
+    const result = await readAnswer(response, contracts => contracts.createdIdResponseSchemaEnvelope);
     if (!result.ok) throw new Error("Category creation failed");
     const category = { ...input, id: result.data.id, isArchived: false };
     setReferences(current => ({ ...current, categories: [...current.categories.filter(item => item.id !== category.id), category] }));
@@ -315,7 +334,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       const openingReserveByCategory: Record<string, string> = {};
       const purpose = body.openingPurpose;
       delete body.openingPurpose;
-      for (const category of investmentCategorySchema.options) {
+      for (const category of investmentCategories) {
         const field = `${category}Minor`;
         const value = formData.get(field);
         delete body[field];
@@ -539,7 +558,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
                   <p className="text-xs text-muted-foreground">{accountTypeLabel(selectedAccount.type)}</p>
                 </> : <div role="status"><span className="sr-only">Carregando saldo</span><Skeleton aria-hidden="true" className="h-7 w-32" /></div>}
               </div>
-              <SpendingBreakdown key={accountId} accountId={accountId} period={reportPeriod(spendingRange)} reloadToken={reloadToken} />
+              <SpendingBreakdown donut={ExpenseDonutChart} key={accountId} accountId={accountId} period={reportPeriod(spendingRange)} reloadToken={reloadToken} />
             </> : <EmptyInline text="Conta não encontrada." />}
           </div> : <AccountSection loading={referencesLoading} references={references} />)}
           {section === "cards" && <CardSection loading={referencesLoading} references={references} />}
@@ -549,8 +568,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           </>}
           {section === "statements" && <StatementSection loading={historyLoading} rows={references.statements} period={historyPeriod} onStatementAction={openStatementAction} onAdjust={() => { setMessage(""); setForm("statementAdjustment"); }} />}
           {section === "reports" && <div className="grid gap-3 sm:gap-4">
-            {(!reportError || currentReport) && <ReportsDashboard
-              spending={<SpendingBreakdown period={reportPeriod(range)} reloadToken={reloadToken} />}
+            {(!reportError || currentReport) && <ReportsScreen
+              spending={{ period: reportPeriod(range), reloadToken }}
               commitments={<ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />}
               series={currentAnalytics?.series ?? []} categories={currentAnalytics?.categories ?? []}
               analyticsLoading={analyticsLoading || (!currentAnalytics && !analyticsError)} analyticsUnavailable={!!analyticsError && !currentAnalytics}

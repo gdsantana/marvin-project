@@ -1096,6 +1096,8 @@ test("leituras combinadas repetem as individuais e carregam os lançamentos uma 
   const overview = await once(() => service.financialOverview(from, to));
   assert.deepEqual([overview.summary, overview.categories], [summary, categories]);
   assert.equal(overview.statements[0]?.billedMinor, 333n);
+  assert.equal("transactions" in overview, false);
+  assert.deepEqual((await once(() => service.financialOverview(from, to, true))).transactions, await service.transactionHistory(from, to));
 
   const history = await service.transactionHistory(from, to);
   assert.deepEqual(await service.transactionHistory(from, to, { limit: 2 }), history.slice(0, 2));

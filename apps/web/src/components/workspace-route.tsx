@@ -11,8 +11,12 @@ export function WorkspaceRoute({ initial, children }: { initial: Record<string, 
   const route = workspaceRoute(usePathname());
   const base = useContext(WorkspaceClientContext);
   const [load] = useState(() => withInitialLoad(base, initial));
-  // Children ask for their data before this effect. Whatever is left would be stale later.
-  useEffect(() => load.discard(), [load]);
+  // Parts of the screen loaded on demand start a little later. Whatever is left after that would be stale.
+  useEffect(() => {
+    load.markUsed();
+    const timer = setTimeout(load.discard, 5_000);
+    return () => clearTimeout(timer);
+  }, [load]);
   // The shared layout keeps session, SSE and loaded data alive across routes.
   return route ? <WorkspaceClientContext.Provider value={load.client}>
     <Workspace section={route.section} accountId={route.accountId} openNew={route.openNew} />

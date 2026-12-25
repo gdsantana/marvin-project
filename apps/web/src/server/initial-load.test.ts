@@ -60,15 +60,16 @@ test("each prepared answer is used once and never after the first load", async (
   const initial = { "/api/a": { ok: true, data: 1 }, "/api/b": { ok: true, data: 2 } };
   const load = withInitialLoad(base, initial);
   assert.deepEqual(load.client.initial?.("/api/a"), { ok: true, data: 1 });
-  await load.client.request("/api/a", { method: "POST" });
-  assert.deepEqual(requests, ["/api/a"]);
-  assert.deepEqual(await (await load.client.request("/api/a", { cache: "no-store" })).json(), { ok: true, data: 1 });
-  assert.equal(requests.length, 1);
-  await load.client.request("/api/a");
-  assert.equal(requests.length, 2);
+  assert.equal(load.client.takeInitial?.("/api/a"), true);
+  assert.equal(load.client.takeInitial?.("/api/a"), false);
+  assert.equal(load.client.initial?.("/api/a"), undefined);
+  assert.equal(load.client.takeInitial?.("/api/unknown"), false);
+  load.markUsed();
+  assert.ok(load.client.initial?.("/api/b"), "partes carregadas depois ainda encontram a resposta");
   load.discard();
-  await load.client.request("/api/b");
-  assert.deepEqual(requests, ["/api/a", "/api/a", "/api/b"]);
+  assert.equal(load.client.takeInitial?.("/api/b"), false);
+  await load.client.request("/api/a");
+  assert.deepEqual(requests, ["/api/a"]);
   // The router may reuse the payload after a new login.
   assert.equal(withInitialLoad(base, initial).client.initial?.("/api/b"), undefined);
   assert.equal(initialWorkspaceState(base, "overview"), null);

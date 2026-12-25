@@ -4,17 +4,20 @@ import { useWorkspaceMutation } from "./workspace-client";
 
 import { SettingsIcon } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
-import { createdIdResponseSchemaEnvelope, reserveSettingsSchema, type InvestmentSummary } from "@finance/contracts";
+import dynamic from "next/dynamic";
+import type { InvestmentSummary } from "@finance/contracts";
+import { loadContracts } from "@/lib/contract-schemas";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
-import { ReserveComposition } from "./reserve-composition";
 import { NativeSelect } from "./ui/native-select";
 import { Input } from "./ui/input";
 import { categoryPath } from "./category-path";
 import { formatCurrencyMinor, formatDate, majorInputFromMinor, parseMajorToMinor } from "./finance-format";
 import { investmentCategoryLabels } from "./investment-categories";
 import type { CategoryOption } from "./workspace-types";
+
+const ReserveComposition = dynamic(() => import("./reserve-composition").then(module => module.ReserveComposition));
 
 const money = (value: string | null) => value === null ? "Não informado" : formatCurrencyMinor(value, "BRL");
 // Truncate to one decimal so an incomplete goal never reads as 100%.
@@ -46,6 +49,11 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
     if (!canWrite || busy || !draft || stale) return;
     const form = new FormData(event.currentTarget);
     const goal = String(form.get("goal")).trim();
+    setBusy(true);
+    const contracts = await loadContracts().catch(() => null);
+    setBusy(false);
+    if (!contracts) return setError("Não foi possível confirmar a configuração. Tente novamente.");
+    const { createdIdResponseSchemaEnvelope, reserveSettingsSchema } = contracts;
     const parsed = reserveSettingsSchema.safeParse({
       goalMinor: goal && !months ? parseMajorToMinor(goal) ?? "" : null,
       ...(months && goal && { goalMonths: Number(goal) }),

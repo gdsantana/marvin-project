@@ -7,7 +7,7 @@ export { currencySchema, dateSchema, derivedMinorAmountSchema, idSchema, minorAm
 // Records remain sparse, including empty periods; literal record keys are exhaustive in Zod.
 const currencyMapKeySchema = z.string().refine(value => currencySchema.safeParse(value).success, "Somente BRL é suportado");
 function isIanaTimeZone(value: string): boolean { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }
-export { financialCycleAt } from "./financial-cycle.ts";
+export * from "./panel.ts";
 export const financialCycleStartDaySchema = z.number().int().min(1).max(31);
 export const dashboardPreferencesSchema = z.object({
   cycleStartDay: financialCycleStartDaySchema,
@@ -18,7 +18,6 @@ export const dashboardPreferencesUpdateSchema = z.union([
   dashboardPreferencesSchema.pick({ cycleStartDay: true }).strict(),
   dashboardPreferencesSchema.pick({ periodMode: true }).strict(),
 ]);
-export const defaultDashboardPreferences: DashboardPreferences = { cycleStartDay: 1, periodMode: "calendar" };
 export const idempotencyKeySchema = z.string().trim().min(1).max(200);
 
 export const accountTypeSchema = z.enum(["checking", "savings", "cash", "credit_card", "investment"]);
@@ -199,7 +198,6 @@ const queryLimitSchema = z.string().regex(/^\d{1,3}$/).transform(Number).pipe(tr
 export const transactionHistoryQuerySchema = transactionFilterSchema.extend({ limit: queryLimitSchema.optional() });
 const queryFlagSchema = z.enum(["true", "false"]).default("false").transform(value => value === "true");
 /** Transactions the panel lists under the latest ones. */
-export const recentTransactionCount = 8;
 /** `latestTransactions` reads the newest ones up to today and skips cancelled ones, whatever the period. */
 export const workspaceQuerySchema = reportQuerySchema.safeExtend({
   statementsTo: dateSchema.optional(), includeTransactions: queryFlagSchema, latestTransactions: queryLimitSchema.optional(),
@@ -360,12 +358,23 @@ export const workspaceReferencesSchema = z.object({
 export const workspaceReferencesResponseSchema = responseSchema(workspaceReferencesSchema);
 export const dashboardReportResponseSchema = responseSchema(dashboardReportSchema);
 export const reportDetailsResponseSchema = responseSchema(reportDetailsSchema);
+export type ReportDetailsResponse = z.infer<typeof reportDetailsResponseSchema>;
+/** Transactions with only what an analysis reads. */
+export const compactTransactionsSchema = z.array(transactionResponseSchema.pick({
+  id: true, kind: true, occurredOn: true, description: true, counterpartyName: true, notes: true, paymentMethod: true, investmentFlow: true,
+  relatedTransactionId: true, reversalOfTransactionId: true, reversedByTransactionIds: true,
+}).extend({
+  entries: z.array(transactionResponseSchema.shape.entries.element.pick({ accountName: true, amountMinor: true })),
+  allocations: z.array(transactionResponseSchema.shape.allocations.element.pick({ categoryName: true, amountMinor: true })),
+}));
+export const financialOverviewQuerySchema = reportQuerySchema.safeExtend({ includeTransactions: z.enum(["true", "false"]).default("false").transform(value => value === "true") });
 export const financialOverviewSchema = z.object({
   accounts: z.array(accountWithBalanceSchema.pick({ id: true, name: true, type: true, balanceMinor: true, availableCreditMinor: true, hasUnallocatedOpeningDebt: true })),
   summary: monthlySummarySchema, categories: categoryReportSchema.element.omit({ currency: true }).array(),
   series: monthlySummarySchema.omit({ investments: true }).array(),
   statements: z.array(statementDetailSchema.omit({ items: true, payments: true, currency: true, cycleStartOn: true })),
   forecasts: z.array(expenseForecastSchema.omit({ currency: true, createdAt: true, realizedTransactionId: true })),
+  transactions: compactTransactionsSchema.optional(),
 });
 export const financialOverviewResponseSchema = responseSchema(financialOverviewSchema);
 export const statementsResponseSchema = responseSchema(z.array(statementDetailSchema));

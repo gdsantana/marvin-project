@@ -19,6 +19,7 @@ import {
   pluggyAgentObservationSchema, pluggyAgentProposalResultSchema, pluggyAgentProposalSchema,
   creditPurchaseCreatedResponseSchema, monthlySummarySchema as apiMonthlySummarySchema, monthlySeriesSchema,
   categoryReportSchema, financialCycleStartDaySchema, spendingReportSchema, financialOverviewSchema, transactionLimitSchema,
+  compactTransactionsSchema,
 } from "@finance/contracts";
 import { z } from "zod";
 import { bearerTokenIsValid } from "./auth.js";
@@ -37,17 +38,11 @@ const transactionQuerySchema = periodSchema.extend({
   limit: transactionLimitSchema.optional().describe("Quantidade máxima, dos mais recentes para os mais antigos. Sem valor, traz o período inteiro."),
   detail: z.enum(["full", "compact"]).default("full").describe("compact traz só o necessário para analisar e omite campos vazios. full inclui revisões, ids de contas e categorias e canReverse."),
 });
-const compactTransactionsSchema = z.array(transactionResponseSchema.pick({
-  id: true, kind: true, occurredOn: true, description: true, counterpartyName: true, notes: true, paymentMethod: true, investmentFlow: true,
-  relatedTransactionId: true, reversalOfTransactionId: true, reversedByTransactionIds: true,
-}).extend({
-  entries: z.array(transactionResponseSchema.shape.entries.element.pick({ accountName: true, amountMinor: true })),
-  allocations: z.array(transactionResponseSchema.shape.allocations.element.pick({ categoryName: true, amountMinor: true })),
-}));
 const withoutEmptyFields = (data: unknown): unknown => JSON.parse(JSON.stringify(data, (_key, value: unknown) =>
   value === null || (Array.isArray(value) && value.length === 0) ? undefined : value) ?? "[]");
 const overviewQuerySchema = z.object({
   from: periodSchema.shape.from.optional().describe("Sem from e to, usa o mês ou ciclo atual configurado no painel."), to: periodSchema.shape.to.optional(),
+  includeTransactions: z.boolean().default(false).describe("Inclui os lançamentos do período em formato compacto. Use quando a análise precisar olhar compras ou recebimentos individuais."),
 });
 const seriesQuerySchema = periodSchema.extend({
   cycleStartDay: financialCycleStartDaySchema.optional().describe("Dia de início do ciclo financeiro. Sem valor, agrupa por mês calendário."),
@@ -105,9 +100,10 @@ export function createFinanceMcpServer(api: WebApiClient) {
     description: "Comece por aqui para analisar a situação financeira. Uma chamada traz saldos, resumo do período com investimentos, categorias, série dos últimos seis meses, faturas do período e pendentes, e despesas previstas. Depois consulte get_transactions com detail compact somente se precisar dos lançamentos. Itens de fatura ficam em get_statements.",
     inputSchema: overviewQuerySchema.shape,
   }, input => apiToolResult(() => {
-    if (!input.from && !input.to) return api.request("v1/overview", financialOverviewSchema);
-    const { from, to } = validatedPeriod(input as { from: string; to: string });
-    return api.request(`v1/overview?from=${from}&to=${to}`, financialOverviewSchema);
+    const period = input.from || input.to ? validatedPeriod(input as { from: string; to: string }) : null;
+    const query = new URLSearchParams({ ...(period && { from: period.from, to: period.to }), ...(input.includeTransactions && { includeTransactions: "true" }) }).toString();
+    return api.request(`v1/overview${query && `?${query}`}`, financialOverviewSchema)
+      .then(({ transactions, ...overview }) => transactions ? { ...overview, transactions: withoutEmptyFields(transactions) } : overview);
   }));
   server.registerTool("get_accounts", {
     annotations: readOnly,

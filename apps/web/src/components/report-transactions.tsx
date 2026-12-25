@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowRightIcon } from "lucide-react";
-import { transactionsResponseSchema } from "@finance/contracts";
+import { readAnswer } from "@/lib/contract-schemas";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -48,7 +48,7 @@ function CategoryTransactions({ selection, currency, reloadToken }: { selection:
     request(`/api/v1/transactions?${new URLSearchParams({ from, to })}`, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (response.status === 401 && !controller.signal.aborted) router.replace("/login");
-        const result = transactionsResponseSchema.parse(await response.json());
+        const result = await readAnswer(response, contracts => contracts.transactionsResponseSchema);
         if (!result.ok) throw new Error(result.error.message);
         if (!controller.signal.aborted) setRows(result.data);
       })

@@ -1,4 +1,5 @@
-import { financialCycleAt, recentTransactionCount, type DashboardPreferences } from "@finance/contracts";
+import type { DashboardPreferences } from "@finance/contracts";
+import { financialCycleAt, recentTransactionCount } from "@finance/contracts/panel";
 import { recentMonths } from "./finance-chart-data";
 import { financialReportPeriod, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
 import { previousCategoryPeriod, type Period } from "./reports-data";
@@ -32,6 +33,9 @@ export function reportDetailsPath(range: ReportRange, { from, to }: Period) {
 export function spendingPath({ from, to }: Period, accountId?: string) {
   return `/api/v1/reports/spending?${new URLSearchParams({ from, to, ...(accountId ? { accountId } : {}) })}`;
 }
+
+export const investmentAssetsPath = "/api/v1/investments/assets";
+export const investmentLotsPath = (accountId: string) => `/api/v1/investments/lots?accountId=${encodeURIComponent(accountId)}`;
 
 export function cycleStartDayFor(section: Section, { periodMode, cycleStartDay }: DashboardPreferences) {
   return section === "overview" && periodMode === "financial" ? cycleStartDay : undefined;
