@@ -24,6 +24,8 @@ export const idempotencyKeySchema = z.string().trim().min(1).max(200);
 export const accountTypeSchema = z.enum(["checking", "savings", "cash", "credit_card", "investment"]);
 import { investmentCategorySchema } from "./investment-lots.ts";
 export * from "./investment-lots.ts";
+import { usernameSchema } from "./spaces.ts";
+export * from "./spaces.ts";
 // Explicit optional keys also expose each supported class in MCP tools/list.
 function categoryFields<T extends z.ZodType>(value: T) {
   return z.strictObject({
@@ -341,6 +343,7 @@ export const previewTransactionResponseEnvelopeSchema = responseSchema(previewTr
 export const domainErrorCodeSchema = z.enum([
   "VALIDATION_ERROR", "NOT_FOUND", "CONFLICT", "IDEMPOTENCY_CONFLICT", "INSUFFICIENT_STATEMENT_BALANCE",
   "CURRENCY_MISMATCH", "INVALID_ACCOUNT_TYPE", "INVALID_CATEGORY", "INVALID_REFUND", "INVARIANT_VIOLATION",
+  "SPACE_FORBIDDEN", "SPACE_READ_ONLY",
 ]);
 export const domainErrorSchema = z.object({ code: domainErrorCodeSchema, message: z.string(), details: z.record(z.string(), z.unknown()).optional() });
 export const apiResultSchema = <T extends z.ZodType>(data: T) => z.discriminatedUnion("ok", [
@@ -382,7 +385,6 @@ export type CategoryReport = z.infer<typeof categoryReportSchema>[number];
 export type MonthlySummary = z.infer<typeof monthlySummarySchema>;
 export type StatementForecast = z.infer<typeof statementForecastSchema>;
 
-export const usernameSchema = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_.-]{2,63}$/, "Informe um usuário válido.");
 export const loginSchema = z.object({ username: usernameSchema, password: z.string().min(1).max(1024) });
 export const authSessionSchema = z.object({ authenticated: z.boolean(), csrfToken: z.string().nullable(), user: z.object({ id: idSchema, username: usernameSchema }).nullable() });
 

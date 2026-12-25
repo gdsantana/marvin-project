@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import { FinanceService } from "@finance/domain";
 import { createDatabase } from "./client.js";
 import { createFinanceRepository } from "./repositories.js";
+import { bindMigratedSpace } from "./test-space.js";
 
 const databaseUrl = process.env.DATABASE_URL_TEST;
 
@@ -23,6 +24,7 @@ test("PostgreSQL constraints and domain ports persist financial operations, fore
       const migration = await readFile(`${migrationsDirectory}/${file}`, "utf8");
       for (const statement of migration.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean)) await pool.query(statement);
     }
+    const scope = await bindMigratedSpace(pool);
 
     const institutionId = randomUUID();
     const checkingId = randomUUID();
@@ -89,7 +91,7 @@ test("PostgreSQL constraints and domain ports persist financial operations, fore
     }));
     assert.equal(overlap.filter((result) => result.status === "fulfilled").length, 1);
 
-    const repository = createFinanceRepository(db);
+    const repository = createFinanceRepository(db, scope);
     const first = await repository.transaction(async (tx) => {
       const claim = await tx.idempotency.claim("integration-key", { amountMinor: "12" });
       await tx.idempotency.complete("integration-key", { amountMinor: 12n });

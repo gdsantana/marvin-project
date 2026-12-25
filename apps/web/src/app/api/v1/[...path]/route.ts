@@ -11,7 +11,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
   if (!access.ok) return access.response;
   try {
     const { path } = await context.params;
-    return await financeQuery(financeApplication().service, path.join("/"), new URL(request.url));
+    return await financeQuery(financeApplication(access.scope).service, path.join("/"), new URL(request.url));
   } catch (error) { return domainErrorResponse(error); }
 }
 
@@ -24,16 +24,17 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   if (!body.ok) return apiError(body.status === 413 ? "PAYLOAD_TOO_LARGE" : "INVALID_JSON", body.status === 413 ? "Requisição muito grande." : "Corpo JSON inválido.", body.status);
   try {
     const { path } = await context.params;
-    const { service: finance, pluggyManualGuard } = financeApplication();
-    const service = withFinanceNotifications(finance);
+    const { service: finance, pluggyManualGuard } = financeApplication(access.scope);
+    const service = withFinanceNotifications(finance, access.spaceId);
     return await financeMutation(service, path.join("/"), body.data, request.headers, access.client,
       async (input, key, execute) => {
         const result = await withManualPluggyGuard(pluggyManualGuard, access, request, input, key, finance, execute);
-        if (key) notifyFinanceChanges();
+        if (key) notifyFinanceChanges(access.spaceId);
         return result;
       },
       error => error instanceof PluggyPossibleDuplicateError
         ? Response.json({ ok: false, error: { code: "PLUGGY_POSSIBLE_DUPLICATE", message: error.message, details: error.details } }, { status: 409, headers: { "Cache-Control": "no-store" } })
-        : undefined);
+        : undefined,
+      access.client === "web" ? access.username : undefined);
   } catch (error) { return domainErrorResponse(error); }
 }

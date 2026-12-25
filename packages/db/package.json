@@ -19,9 +19,11 @@
     "db:seed": "SEED_DEVELOPMENT=true node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.ops --import tsx src/seed.ts",
     "db:bootstrap-categories": "node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.ops --import tsx src/bootstrap-categories.ts",
     "db:provision-owner": "node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.ops --import tsx src/provision-owner.ts",
+    "db:provision-user": "node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.ops --import tsx src/provision-user.ts",
     "db:provision-roles": "node --env-file-if-exists=../../.env.ops --import tsx src/provision-roles.ts"
   },
   "dependencies": {
+    "@finance/contracts": "workspace:*",
     "@finance/domain": "workspace:*",
     "drizzle-orm": "^0.44.7",
     "pg": "^8.16.3"

@@ -3,6 +3,7 @@ import test from "node:test";
 import { DomainError } from "@finance/domain";
 import { GET } from "../app/api/v1/[...path]/route";
 import { domainErrorResponse } from "./http";
+import { useTestRuntime } from "./test-runtime";
 
 test("route boundary returns the typed idempotency conflict instead of rejecting", async () => {
   const response = domainErrorResponse(new DomainError("IDEMPOTENCY_CONFLICT", "Chave de idempotência reutilizada com dados diferentes"));
@@ -20,14 +21,12 @@ test("route boundary maps domain validation failures to 422", async () => {
 
 test("POST awaits rejected financial writes and returns the domain envelope", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
-  const previousService = runtime.marvinFinance;
-  const previousRepository = runtime.marvinRepository;
+  const application: { service: unknown } = { service: {} };
+  const restore = useTestRuntime(application);
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
-  runtime.marvinRepository = {};
   try {
     for (const [code, status] of [["IDEMPOTENCY_CONFLICT", 409], ["INVALID_ACCOUNT_TYPE", 422]] as const) {
-      runtime.marvinFinance = {
+      application.service = {
         createIncome: async () => { throw new DomainError(code, "domain rejection"); },
         transactionHistory: async () => [],
       };
@@ -41,21 +40,16 @@ test("POST awaits rejected financial writes and returns the domain envelope", as
   } finally {
     if (token === undefined) delete process.env.MCP_API_TOKEN;
     else process.env.MCP_API_TOKEN = token;
-    if (previousService === undefined) delete runtime.marvinFinance;
-    else runtime.marvinFinance = previousService;
-    if (previousRepository === undefined) delete runtime.marvinRepository;
-    else runtime.marvinRepository = previousRepository;
+    restore();
   }
 });
 
 test("credit purchase maps a DomainError from a second module instance to its typed conflict", async () => {
   const originalToken = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
-  const previousService = runtime.marvinFinance;
-  const previousRepository = runtime.marvinRepository;
+  const application: { service: unknown } = { service: {} };
+  const restore = useTestRuntime(application);
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
-  runtime.marvinRepository = {};
-  runtime.marvinFinance = {
+  application.service = {
     createCreditPurchase: async () => { throw { name: "DomainError", code: "CONFLICT", message: "Não é possível alterar uma fatura fechada" }; },
   };
   try {
@@ -73,10 +67,7 @@ test("credit purchase maps a DomainError from a second module instance to its ty
   } finally {
     if (originalToken === undefined) delete process.env.MCP_API_TOKEN;
     else process.env.MCP_API_TOKEN = originalToken;
-    if (previousService === undefined) delete runtime.marvinFinance;
-    else runtime.marvinFinance = previousService;
-    if (previousRepository === undefined) delete runtime.marvinRepository;
-    else runtime.marvinRepository = previousRepository;
+    restore();
   }
 });
 
@@ -95,12 +86,10 @@ test("a failed session lookup stays a JSON 401 at the GET handler boundary", asy
 
 test("category report endpoint validates the period and serializes categorized totals", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
-  const previousService = runtime.marvinFinance;
-  const previousRepository = runtime.marvinRepository;
+  const application: { service: unknown } = { service: {} };
+  const restore = useTestRuntime(application);
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
-  runtime.marvinRepository = {};
-  runtime.marvinFinance = { categoryReport: async (from: string, to: string) => {
+  application.service = { categoryReport: async (from: string, to: string) => {
     assert.equal(from, "2026-10-01"); assert.equal(to, "2026-10-31");
     return [{ currency: "BRL", categoryId: null, categoryName: null, incomeMinor: "0", expenseMinor: "1250", netMinor: "-1250" }];
   } };
@@ -114,17 +103,16 @@ test("category report endpoint validates the period and serializes categorized t
     assert.equal(invalid.status, 400);
   } finally {
     if (token === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = token;
-    if (previousService === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previousService;
-    if (previousRepository === undefined) delete runtime.marvinRepository; else runtime.marvinRepository = previousRepository;
+    restore();
   }
 });
 
 test("monthly series validates dates and serializes its response", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
-  const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
-  process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long"; runtime.marvinRepository = {};
-  runtime.marvinFinance = { monthlySeries: async (from: string, to: string) => [{ from, to, balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "100" }, expenseMinorByCurrency: { BRL: "20" } }] };
+  const application: { service: unknown } = { service: {} };
+  const restore = useTestRuntime(application);
+  process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
+  application.service = { monthlySeries: async (from: string, to: string) => [{ from, to, balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "100" }, expenseMinorByCurrency: { BRL: "20" } }] };
   try {
     const headers = { authorization: `Bearer ${process.env.MCP_API_TOKEN}` }, context = { params: Promise.resolve({ path: ["reports", "monthly-series"] }) };
     const response = await GET(new Request("http://localhost/api/v1/reports/monthly-series?from=2026-10-01&to=2026-10-31", { headers }), context);
@@ -133,17 +121,16 @@ test("monthly series validates dates and serializes its response", async () => {
     assert.equal((await GET(new Request("http://localhost/api/v1/reports/monthly-series?from=nope&to=2026-10-31", { headers }), context)).status, 400);
   } finally {
     if (token === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = token;
-    if (previousService === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previousService;
-    if (previousRepository === undefined) delete runtime.marvinRepository; else runtime.marvinRepository = previousRepository;
+    restore();
   }
 });
 
 test("pending query validates booleans and account creation rejects non-BRL currency", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
-  const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
-  process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long"; runtime.marvinRepository = {};
-  runtime.marvinFinance = { statementForecast: async (_from: string, _to: string, pending: boolean) => { assert.equal(pending, true); return {}; }, listExpenseForecasts: async (_from: string, _to: string, _currency: string | undefined, pending: boolean) => { assert.equal(pending, true); return []; } };
+  const application: { service: unknown } = { service: {} };
+  const restore = useTestRuntime(application);
+  process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
+  application.service = { statementForecast: async (_from: string, _to: string, pending: boolean) => { assert.equal(pending, true); return {}; }, listExpenseForecasts: async (_from: string, _to: string, _currency: string | undefined, pending: boolean) => { assert.equal(pending, true); return []; } };
   try {
     const headers = { authorization: `Bearer ${process.env.MCP_API_TOKEN}` };
     for (const route of ["statements", "expense-forecasts"]) {
@@ -158,20 +145,18 @@ test("pending query validates booleans and account creation rejects non-BRL curr
     assert.equal(response.status, 400);
   } finally {
     if (token === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = token;
-    if (previousService === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previousService;
-    if (previousRepository === undefined) delete runtime.marvinRepository; else runtime.marvinRepository = previousRepository;
+    restore();
   }
 });
 
 test("opening balance endpoint validates signed values and passes idempotency to domain", async () => {
   const originalToken = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
-  const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
+  const application: { service: unknown } = { service: {} };
+  const restore = useTestRuntime(application);
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
-  runtime.marvinRepository = {};
   const body = { accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", expectedOpeningBalanceMinor: "4500", openingBalanceMinor: "-4500", reason: "Corrigir sinal" };
   let calls = 0;
-  runtime.marvinFinance = { correctOpeningBalance: async (input: unknown, key: string) => { calls++; assert.deepEqual(input, body); assert.equal(key, "correct-opening"); return body.accountId; } };
+  application.service = { correctOpeningBalance: async (input: unknown, key: string) => { calls++; assert.deepEqual(input, body); assert.equal(key, "correct-opening"); return body.accountId; } };
   try {
     const { POST } = await import("../app/api/v1/[...path]/route");
     for (const [payload, status] of [[body, 200], [{ ...body, openingBalanceMinor: "1.2" }, 400], [{ ...body, reason: "" }, 400]] as const) {
@@ -181,20 +166,19 @@ test("opening balance endpoint validates signed values and passes idempotency to
     assert.equal(calls, 1);
   } finally {
     if (originalToken === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = originalToken;
-    runtime.marvinFinance = previousService; runtime.marvinRepository = previousRepository;
+    restore();
   }
 });
 
 test("spending report validates the account filter and keeps the consolidated scope optional", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
-  const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
+  const application: { service: unknown } = { service: {} };
+  const restore = useTestRuntime(application);
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
   const accountId = crypto.randomUUID();
   const calls: (string | undefined)[] = [];
   const data = { categories: [], paymentMethods: [{ method: "credit", amountMinor: "900" }] };
-  runtime.marvinRepository = {};
-  runtime.marvinFinance = { spendingReport: async (from: string, to: string, account?: string) => {
+  application.service = { spendingReport: async (from: string, to: string, account?: string) => {
     assert.equal(from, "2026-10-01");
     assert.equal(to, "2026-10-31");
     calls.push(account);
@@ -212,7 +196,6 @@ test("spending report validates the account filter and keeps the consolidated sc
     assert.deepEqual(calls, [accountId, undefined]);
   } finally {
     if (token === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = token;
-    if (previousService === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previousService;
-    if (previousRepository === undefined) delete runtime.marvinRepository; else runtime.marvinRepository = previousRepository;
+    restore();
   }
 });

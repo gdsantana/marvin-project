@@ -75,13 +75,14 @@ export const pluggyObservations = pgTable("pluggy_observations", {
   fingerprint: text("fingerprint").notNull(),
   version: integer("version").notNull().default(1),
   proposalContext: text("proposal_context"),
-  linkedTransactionId: uuid("linked_transaction_id").references(() => transactions.id).unique(),
+  linkedTransactionId: uuid("linked_transaction_id").references(() => transactions.id),
 }, table => [
   foreignKey({
     name: "pluggy_observations_connection_fk",
     columns: [table.userId, table.connectionId],
     foreignColumns: [pluggyConnections.userId, pluggyConnections.id],
   }),
+  unique("pluggy_observations_linked_transaction_id_unique").on(table.userId, table.linkedTransactionId),
   unique("pluggy_observations_provider_unique").on(table.connectionId, table.externalAccountId, table.externalTransactionId),
   unique("pluggy_observations_user_id_unique").on(table.userId, table.id),
   index("pluggy_observations_queue").on(table.userId, table.state, table.observedAt),

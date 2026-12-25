@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import { Pool } from "pg";
 import { createDatabase } from "./client.js";
-import { createAuthRepository, provisionOwner } from "./auth.js";
+import { createAuthRepository, provisionOwner, provisionParticipant } from "./auth.js";
 import { hashPassword, verifyPassword } from "./password.js";
 
 test("password hashes use explicit scrypt costs and reject malformed hashes", async () => {
@@ -22,12 +22,15 @@ test("owner login persists limits and revocable sessions without creating a seco
   await admin.query(`CREATE SCHEMA "${schema}"`);
   const { db, pool } = createDatabase(url!, { options: `-c search_path=${schema}` });
   try {
-    await pool.query(await readFile(new URL("../migrations/0003_local_auth.sql", import.meta.url), "utf8"));
+    const folder = new URL("../migrations/", import.meta.url);
+    for (const file of (await readdir(folder)).filter(name => name.endsWith(".sql")).sort()) {
+      for (const statement of (await readFile(new URL(file, folder), "utf8")).split("--> statement-breakpoint").filter(part => part.trim())) await pool.query(statement);
+    }
+    await assert.rejects(provisionParticipant(db, "guest", "a long test password"), /conta proprietária/);
     const auth = createAuthRepository(db);
     await provisionOwner(db, "owner", "a long test password");
-    await pool.query(await readFile(new URL("../migrations/0010_dashboard_preferences.sql", import.meta.url), "utf8"));
     await assert.rejects(provisionOwner(db, "another", "a long test password"));
-    await assert.rejects(pool.query("INSERT INTO auth_users (username, password_hash) VALUES ('another', 'hash')"));
+    await assert.rejects(pool.query("INSERT INTO auth_users (username, password_hash, owner) VALUES ('another', 'hash', true)"));
     assert.deepEqual(await auth.login("unknown", "wrong"), { status: "invalid" });
     assert.deepEqual(await auth.login("owner", "wrong"), { status: "invalid" });
     const login = await auth.login("owner", "a long test password");
@@ -57,7 +60,27 @@ test("owner login persists limits and revocable sessions without creating a seco
     const attempts = await Promise.all(Array.from({ length: 9 }, () => createAuthRepository(db).login("unknown", "wrong")));
     assert.equal(attempts.filter(attempt => attempt.status === "invalid").length, 5);
     assert.equal(attempts.filter(attempt => attempt.status === "rate_limited").length, 4);
+
+    // Another account's success cannot renew guesses against the owner, and the global cap bounds them all.
+    await provisionParticipant(db, "guest", "a long test password");
+    await assert.rejects(provisionParticipant(db, "guest", "a long test password"), /já existe/);
+    await assert.rejects(provisionParticipant(db, "owner", "a long test password", "reset-password"), /provision-owner/);
+    for (let attempt = 0; attempt < 5; attempt++) assert.deepEqual(await auth.login("owner", "wrong"), { status: "invalid" });
+    assert.equal((await auth.login("guest", "a long test password")).status, "authenticated");
     assert.deepEqual(await createAuthRepository(db).login("owner", "another long password"), { status: "rate_limited" });
+    await pool.query("UPDATE auth_login_attempts SET count = 30 WHERE key = 'global'");
+    assert.deepEqual(await auth.login("guest", "a long test password"), { status: "rate_limited" });
+    assert.equal((await pool.query("SELECT 1 FROM auth_login_attempts WHERE key LIKE 'username:%' AND count > 0 AND count < 5")).rowCount, 0, "a global refusal spends no username attempt");
+    await provisionParticipant(db, "guest", "a renewed long password", "reset-password");
+    const guest = await auth.login("guest", "a renewed long password");
+    assert.equal(guest.status, "authenticated");
+    await provisionParticipant(db, "guest", null, "deactivate");
+    if (guest.status === "authenticated") assert.equal(await auth.readSession(guest.token), null);
+    assert.deepEqual(await auth.login("guest", "a renewed long password"), { status: "invalid" });
+    await assert.rejects(provisionParticipant(db, "guest", "a renewed long password", "reset-password"), /--reactivate/);
+    await assert.rejects(provisionParticipant(db, "hermes", "a renewed long password"), /reservado/);
+    await provisionParticipant(db, "guest", "a renewed long password", "reactivate");
+    assert.equal((await auth.login("guest", "a renewed long password")).status, "authenticated");
     await pool.query("UPDATE auth_login_attempts SET reset_at = now() - interval '1 second'");
     const renewed = await auth.login("owner", "another long password");
     assert.equal(renewed.status, "authenticated");

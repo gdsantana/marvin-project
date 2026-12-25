@@ -314,6 +314,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@finance/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@finance/domain':
         specifier: workspace:*
         version: link:../domain

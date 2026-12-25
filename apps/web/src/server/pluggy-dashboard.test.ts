@@ -25,7 +25,7 @@ test("Pluggy dashboard coalesces requests and refreshes authorization without re
     listAccounts: async () => [account],
     listTransactions: async () => { transactionReads++; return [transaction, { ...transaction, bookedOn: "2026-12-01" }]; },
   }, () => new Date(time));
-  const fetch = (revision = 1) => read("test", revision, credentials, [connection], range);
+  const fetch = (revision = 1) => read({ spaceId: "space", userId: "test" }, revision, credentials, [connection], range);
   const [a, b] = await Promise.all([fetch(), fetch()]);
   assert.deepEqual(a, b);
   assert.equal(a.source, "pluggy");
@@ -56,7 +56,7 @@ test("Pluggy dashboard reports failed account coverage and preserves selected pe
     listAccounts: async () => [account],
     listTransactions: async () => { throw new Error("unavailable"); },
   }, () => now);
-  const result = await read("test", 1, credentials, [connection], range);
+  const result = await read({ spaceId: "space", userId: "test" }, 1, credentials, [connection], range);
   assert.equal(result.from, range.from);
   assert.equal(result.to, range.to);
   assert.equal(result.coverage, "unavailable");
@@ -79,7 +79,7 @@ test("Pluggy overview uses provider categories and handles sandbox card signs wi
       ? [income, spending, transfer, { ...spending, status: "pending" }]
       : [cardPurchase, refund, cardPayment],
   }, () => now);
-  const result = await read("test", 1, credentials, [connection], range);
+  const result = await read({ spaceId: "space", userId: "test" }, 1, credentials, [connection], range);
   assert.deepEqual(result.overview?.categories, [
     { name: "Housing", expenseMinor: "2500" }, { name: "Streaming", expenseMinor: "400" },
   ]);
@@ -87,7 +87,7 @@ test("Pluggy overview uses provider categories and handles sandbox card signs wi
   assert.equal(result.overview?.incomeMinor, "12000");
   assert.equal(result.overview?.resultMinor, "9100");
   assert.deepEqual(result.overview?.daily.at(-1), { day: range.to, incomeMinor: "12000", expenseMinor: "2900" });
-  const live = await read("test", 2, credentials, [{ ...connection, itemId: "live-item" }], range);
+  const live = await read({ spaceId: "space", userId: "test" }, 2, credentials, [{ ...connection, itemId: "live-item" }], range);
   assert.equal(live.accounts[1]?.transactions[0]?.kind, "unknown");
   assert.equal(result.accounts[1]?.transactions[0]?.amountMinor, "-500");
 });

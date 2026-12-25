@@ -10,6 +10,8 @@ O endpoint público `GET /healthz` retorna `data.status` e `data.version`. A ver
 - `MCP_API_TOKEN`: MCP → API web. A mesma credencial é configurada no web e MCP; precisa ser diferente do token de Hermes.
 - `MCP_API_URL`: base da API; no Compose é `http://web:3000/api/`. As ferramentas acrescentam paths `v1/...`.
 
+Todas as ferramentas atuam em um único espaço financeiro: o da conta proprietária da instalação ou o indicado em `SERVICE_SPACE_ID`, configurado na Web. Hermes não escolhe nem descobre outros espaços; um identificador de outro espaço é tratado como inexistente. Se o espaço configurado estiver indisponível, a API responde `503 SPACE_UNAVAILABLE`. Veja o [ADR 0022](adr/0022-financial-spaces.md).
+
 O cliente HTTP envia Bearer para a API, valida o envelope e valida `data` com schemas públicos de `packages/contracts`. Cada POST de escrita inclui `Idempotency-Key`; preview é POST somente leitura e não envia essa chave.
 
 ## Ferramentas disponíveis

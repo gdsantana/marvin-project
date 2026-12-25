@@ -18,6 +18,7 @@
     "db:seed": "pnpm --filter @finance/db db:seed",
     "db:bootstrap-categories": "pnpm --filter @finance/db db:bootstrap-categories",
     "db:provision-owner": "pnpm --filter @finance/db db:provision-owner",
+    "db:provision-user": "pnpm --filter @finance/db db:provision-user",
     "db:provision-roles": "pnpm --filter @finance/db db:provision-roles"
   },
   "devDependencies": {

@@ -120,6 +120,13 @@
       "when": 1797552000000,
       "tag": "0016_position_opening_cash",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797638400000,
+      "tag": "0017_financial_spaces",
+      "breakpoints": true
     }
   ]
 }

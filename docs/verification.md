@@ -1,5 +1,21 @@
 # Auditoria dos requisitos do MVP
 
+## Espaços financeiros — 25/12/2026
+
+Implementação do [ADR 0022](adr/0022-financial-spaces.md) verificada em PostgreSQL 17.12 descartável, com Node 24. Nenhuma base real foi acessada e não houve deploy.
+
+| Verificação | Resultado |
+|---|---|
+| `pnpm typecheck`, `pnpm lint`, `pnpm build` e build da demo | Passaram |
+| `pnpm test` com `DATABASE_URL_TEST` | 196 testes passaram, sem falhas nem skips: domínio 46, MCP 5, DB 30, Web 115 |
+| `scripts/validate-recovery.sh` | Dump, restauração, saldos, policies e replay idempotente passaram |
+| `scripts/validate-integration.ts`, dev e `--production` | As verificações de espaços passaram. O script termina com duas falhas descritas abaixo |
+| Navegador em 1280 px e 390 px | Criar espaço, convidar, aceitar, trocar, promover e remover passaram, sem rolagem horizontal |
+
+As duas falhas do script de integração, sobre pagamento parcial e fatura encerrada, também ocorrem no código anterior a esta mudança. O cenário usa datas fixas de novembro de 2026: a fatura já venceu e aparece como `overdue`.
+
+Não verificados: build das imagens Docker, `update-homelab.sh`, credenciais reais da Pluggy e migration sobre uma cópia da base do homelab.
+
 ## Inicialização do MCP compilado — 15/12/2026
 
 Com Node 24.22.0, os quatro testes compilados da `v0.8.0` passaram. Na `v0.9.0`, o Node não encontrou `financial-cycle.js` e, na `v0.10.0`, não encontrou `primitives.js`. O pacote `@finance/contracts` exporta diretamente `src/index.ts`, então suas referências internas precisam apontar para os arquivos `.ts` presentes na imagem. O carregador `tsx` dos testes de desenvolvimento resolvia as referências `.js` e ocultava o erro.

@@ -18,6 +18,7 @@ const runtimeTables = {
   card_statements: "SELECT, INSERT, UPDATE", expense_forecasts: "SELECT, INSERT, UPDATE",
   idempotency_claims: "SELECT, INSERT, UPDATE", auth_users: "SELECT",
   auth_sessions: "SELECT, INSERT, DELETE", auth_login_attempts: "SELECT, INSERT, UPDATE, DELETE",
+  financial_spaces: "SELECT, INSERT", space_members: "SELECT, INSERT, DELETE", space_invitations: "SELECT, INSERT, DELETE",
   pluggy_settings: "SELECT, INSERT, UPDATE", pluggy_connections: "SELECT, INSERT, UPDATE",
   pluggy_account_links: "SELECT, INSERT, UPDATE, DELETE", pluggy_observations: "SELECT, INSERT, UPDATE",
   pluggy_runs: "SELECT, INSERT, UPDATE", pluggy_review_previews: "SELECT, INSERT, UPDATE",
@@ -84,6 +85,9 @@ export async function applyRuntimeGrants(client: PoolClient) {
   }
   if ((await client.query("SELECT to_regclass('public.accounts') AS name")).rows[0].name) {
     await client.query('GRANT UPDATE (opening_balance_minor) ON public.accounts TO marvin_app');
+  }
+  if ((await client.query("SELECT to_regclass('public.financial_spaces') AS name")).rows[0].name) {
+    await client.query("GRANT UPDATE (name) ON public.financial_spaces TO marvin_app; GRANT UPDATE (role) ON public.space_members TO marvin_app");
   }
   // SELECT FOR UPDATE also requires UPDATE on at least one column, even when no row changes.
   for (const name of ["accounts", "transactions", "auth_users"]) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import { scopedRequest, spaceEventsUrl } from "./active-space";
 
 export interface WorkspaceClient {
   localDemo?: boolean;
@@ -11,11 +12,13 @@ export interface WorkspaceClient {
 }
 
 export const WorkspaceClientContext = createContext<WorkspaceClient>({
-  request: (path, options) => fetch(path, options),
+  request: scopedRequest,
   subscribe(refresh) {
-    const source = new EventSource("/api/events");
+    const source = new EventSource(spaceEventsUrl());
     source.addEventListener("finance-changed", refresh);
     source.addEventListener("open", refresh);
+    // A refused connection is final: reloading the data finds out whether the session or the participation ended.
+    source.addEventListener("error", () => { if (source.readyState === EventSource.CLOSED) refresh(); });
     return () => source.close();
   },
   accountHref: id => `/accounts/${id}`,

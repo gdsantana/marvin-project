@@ -2,6 +2,7 @@
 
 - Data: 2026-10-25
 - Status: aceito; implementação pendente.
+- Acesso de uma única pessoa substituído pelo [ADR 0022](0022-financial-spaces.md).
 
 ## Contexto
 

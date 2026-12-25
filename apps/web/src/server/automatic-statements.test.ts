@@ -7,6 +7,7 @@ import {
   createAutomaticStatementClosingRunner,
   startAutomaticStatementClosing,
 } from "./automatic-statements";
+import { subscribeFinanceChanges } from "./finance-events";
 
 test("instrumentation scopes the server-only scheduler import to the positive Node runtime branch", async () => {
   const instrumentationPath = fileURLToPath(new URL("../instrumentation.ts", import.meta.url));
@@ -26,7 +27,7 @@ test("startup catches up immediately, schedules periodic retries and unreference
   const calls: string[] = [];
   const entries: Array<{ status: string; closedCount?: number }> = [];
   const timer = startAutomaticStatementClosing({
-    loadService: async () => ({ closeDueAutomaticStatements: async nowIso => { calls.push(nowIso); return { checkedAt: nowIso, closedCount: 2 }; } }),
+    loadSpaces: async () => [{ spaceId: "one", service: { closeDueAutomaticStatements: async (nowIso: string) => { calls.push(nowIso); return { checkedAt: nowIso, closedCount: 2 }; } } }],
     now: () => new Date("2026-10-25T12:00:00.000Z"),
     log: entry => entries.push(entry),
     setIntervalFn: (next, interval) => {
@@ -49,13 +50,13 @@ test("startup catches up immediately, schedules periodic retries and unreference
 test("a failed attempt logs no error details and a later interval retries", async () => {
   let attempts = 0;
   const entries: Array<{ status: string; closedCount?: number }> = [];
-  const run = createAutomaticStatementClosingRunner(async () => ({
+  const run = createAutomaticStatementClosingRunner(async () => [{ spaceId: "one", service: {
     closeDueAutomaticStatements: async () => {
       attempts += 1;
       if (attempts === 1) throw new Error("secret connection string and financial payload");
       return { checkedAt: "2026-10-25T12:00:00.000Z", closedCount: 0 };
     },
-  }), () => new Date("2026-10-25T12:00:00.000Z"), entry => entries.push(entry));
+  } }], () => new Date("2026-10-25T12:00:00.000Z"), entry => entries.push(entry));
 
   await run();
   await run();
@@ -66,13 +67,13 @@ test("a failed attempt logs no error details and a later interval retries", asyn
 test("overlapping timer ticks do not start a second domain operation in the same process", async () => {
   let release!: () => void;
   let attempts = 0;
-  const run = createAutomaticStatementClosingRunner(async () => ({
+  const run = createAutomaticStatementClosingRunner(async () => [{ spaceId: "one", service: {
     closeDueAutomaticStatements: async () => {
       attempts += 1;
       await new Promise<void>(resolve => { release = resolve; });
       return { checkedAt: "2026-10-25T12:00:00.000Z", closedCount: 0 };
     },
-  }), () => new Date("2026-10-25T12:00:00.000Z"), () => undefined);
+  } }], () => new Date("2026-10-25T12:00:00.000Z"), () => undefined);
 
   const first = run();
   await Promise.resolve();
@@ -80,4 +81,19 @@ test("overlapping timer ticks do not start a second domain operation in the same
   assert.equal(attempts, 1);
   release();
   await first;
+});
+
+test("each space closes independently and notifies only its own screens", async () => {
+  const notified: string[] = [];
+  const removers = ["broken", "healthy", "idle"].map(spaceId => subscribeFinanceChanges(spaceId, () => notified.push(spaceId)));
+  const entries: Array<{ status: string }> = [];
+  const service = (closedCount: number) => ({ closeDueAutomaticStatements: async (checkedAt: string) => ({ checkedAt, closedCount }) });
+  try {
+    await createAutomaticStatementClosingRunner(async () => [
+      { spaceId: "broken", service: { closeDueAutomaticStatements: async () => { throw new Error("private detail"); } } },
+      { spaceId: "healthy", service: service(1) }, { spaceId: "idle", service: service(0) },
+    ], () => new Date("2026-10-25T12:00:00.000Z"), entry => entries.push(entry))();
+  } finally { for (const remove of removers) remove(); }
+  assert.deepEqual(notified, ["healthy"]);
+  assert.deepEqual(entries, [{ status: "failed" }]);
 });

@@ -9,6 +9,9 @@ import { ArrowDownUpIcon, ChartNoAxesCombinedIcon, ChartPieIcon, CreditCardIcon,
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
+import type { Space } from "@finance/contracts";
+import { spaceLabel } from "./active-space";
+import { SpaceSwitcher } from "./space-switcher";
 import { actionLabels, primaryActionGroups, type Action, type Section } from "./workspace-types";
 
 const settingsNavigation = { id: "settings", href: "/settings", label: "Configurações", mobileLabel: "Configurações", icon: SettingsIcon } as const;
@@ -28,12 +31,13 @@ const mobileNavigation = navigation.filter(item => ["overview", "entries", "repo
 const mobileNew = { id: "new", icon: PlusCircleIcon } as const;
 const moreNavigation = navigation.filter(item => !mobileNavigation.some(link => link.id === item.id));
 
-export function AppShell({ section, accountName, headerControl, accountControl, beforeTitle, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, children }: {
+export function AppShell({ section, accountName, headerControl, accountControl, beforeTitle, showOperations = true, onCreate, onSignOut, createDisabled, newTransactionDisabled, spaces = [], currentSpace, children }: {
   section: Section; accountName?: string; headerControl?: ReactNode; accountControl?: ReactNode; beforeTitle?: ReactNode;
   showOperations?: boolean; onCreate: (action: Action) => void; onSignOut: () => void; createDisabled?: boolean;
-  newTransactionDisabled?: boolean; children: ReactNode;
+  newTransactionDisabled?: boolean; spaces?: readonly Space[]; currentSpace?: Space | null; children: ReactNode;
 }) {
   const pathname = usePathname();
+  const shared = spaces.length > 1 ? currentSpace : null;
   const title = section === "overview" ? "Visão geral" : navigation.find(item => item.id === section)?.label;
   return <div className="min-h-dvh md:grid md:grid-cols-[12rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)]">
     <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:p-3 focus:text-primary-foreground">Ir para o conteúdo</a>
@@ -42,6 +46,7 @@ export function AppShell({ section, accountName, headerControl, accountControl, 
         <Brand />
         <span className="text-sm font-semibold leading-tight">Marvin Finanças</span>
       </Link>
+      {shared && <div className="shrink-0 border-b border-sidebar-border px-3 py-3"><SpaceSwitcher id="sidebar-space" spaces={spaces} current={shared} /></div>}
       <nav aria-label="Navegação principal" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain px-3 py-3">
         {navigation.filter(item => item.id !== "settings").map(item => <Link key={item.id} href={item.href} aria-current={section === item.id ? "page" : undefined} className={cn(sidebarLinkClass, "text-muted-foreground")}><item.icon className="size-4 shrink-0" aria-hidden="true" />{item.label}</Link>)}
       </nav>
@@ -55,7 +60,7 @@ export function AppShell({ section, accountName, headerControl, accountControl, 
         <div className={cn("mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-6", accountControl && "flex-wrap gap-y-1 py-2 xl:flex-nowrap")}>
           <Link href="/" aria-label="Marvin, início" className="flex min-w-0 items-center gap-2 md:hidden">
             <Brand />
-            <span className="text-sm font-semibold">Marvin Finanças</span>
+            <span className="grid min-w-0 text-sm font-semibold">Marvin Finanças{shared && <span className="truncate text-xs font-normal text-muted-foreground"><span className="sr-only">Espaço: </span>{spaceLabel(shared)}</span>}</span>
           </Link>
           {headerControl}
           <div className={cn("ml-auto min-w-0 items-center gap-2", accountControl ? "flex w-full lg:w-auto" : "hidden md:flex")}>
@@ -82,11 +87,11 @@ export function AppShell({ section, accountName, headerControl, accountControl, 
         <div key={pathname} className="page-enter">{children}</div>
       </main>
     </div>
-    <MobileNavigation section={section} onSignOut={onSignOut} createDisabled={newTransactionDisabled} onNew={() => onCreate("expense")} />
+    <MobileNavigation section={section} onSignOut={onSignOut} createDisabled={newTransactionDisabled} onNew={() => onCreate("expense")} spaces={spaces} currentSpace={shared} />
   </div>;
 }
 
-function MobileNavigation({ section, onSignOut, onNew, createDisabled }: { section: Section; onSignOut: () => void; onNew: () => void; createDisabled?: boolean }) {
+function MobileNavigation({ section, onSignOut, onNew, createDisabled, spaces, currentSpace }: { spaces: readonly Space[]; currentSpace?: Space | null; section: Section; onSignOut: () => void; onNew: () => void; createDisabled?: boolean }) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -119,6 +124,7 @@ function MobileNavigation({ section, onSignOut, onNew, createDisabled }: { secti
       <button ref={trigger} type="button" aria-expanded={moreOpen} aria-controls="mobile-more-navigation" aria-label="Mais opções" onClick={() => setMoreOpen(!moreOpen)} className={cn("flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg text-[11px]", moreActive || moreOpen ? "bg-accent text-primary" : "text-muted-foreground")}><EllipsisIcon className="size-5" aria-hidden="true" />Mais</button>
     </nav>
     <div id="mobile-more-navigation" hidden={!moreOpen} className="fixed inset-x-3 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 max-h-[calc(100dvh-7rem-env(safe-area-inset-bottom))] overflow-y-auto rounded-xl border border-border bg-popover p-3 shadow-xl">
+      {currentSpace && <div className="mb-3 border-b border-border pb-3"><SpaceSwitcher id="mobile-space" spaces={spaces} current={currentSpace} /></div>}
       <nav aria-label="Mais opções" className="grid grid-cols-2 gap-2">
         {moreNavigation.map(item => <Link key={item.id} href={item.href} aria-current={section === item.id ? "page" : undefined} onClick={() => { setMoreOpen(false); trigger.current?.focus(); }} className={cn("flex min-h-12 items-center gap-2 rounded-lg px-2 text-sm hover:bg-accent", section === item.id && "bg-accent text-primary")}><item.icon className="size-4 shrink-0" aria-hidden="true" />{item.label}</Link>)}
       </nav>

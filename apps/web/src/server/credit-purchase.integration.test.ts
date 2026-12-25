@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createDatabase, createFinanceRepository } from "@finance/db";
 import { FinanceService } from "@finance/domain";
 import { GET, POST } from "../app/api/v1/[...path]/route";
+import { useTestRuntime } from "./test-runtime";
 
 const databaseUrl = process.env.DATABASE_URL_TEST;
 
@@ -14,9 +15,7 @@ test("credit purchase API persists installments and protects paid statement cycl
   const schemaName = `marvin_credit_api_${randomUUID().replaceAll("-", "")}`;
   await adminPool.query(`CREATE SCHEMA "${schemaName}"`);
   const { db, pool } = createDatabase(databaseUrl!, { options: `-c search_path=${schemaName}` });
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: FinanceService; marvinRepository?: ReturnType<typeof createFinanceRepository> };
-  const previousService = runtime.marvinFinance;
-  const previousRepository = runtime.marvinRepository;
+  let restoreRuntime = () => {};
   const previousDatabaseUrl = process.env.DATABASE_URL;
   const previousApiToken = process.env.MCP_API_TOKEN;
 
@@ -28,12 +27,12 @@ test("credit purchase API persists installments and protects paid statement cycl
       for (const statement of migration.split("--> statement-breakpoint").map(part => part.trim()).filter(Boolean)) await pool.query(statement);
     }
 
-    runtime.marvinRepository = createFinanceRepository(db);
-    runtime.marvinFinance = new FinanceService(runtime.marvinRepository);
+    const { rows: [space] } = await pool.query("SELECT id FROM financial_spaces");
+    const service = new FinanceService(createFinanceRepository(db, { spaceId: space.id, actor: "maintenance" }));
+    restoreRuntime = useTestRuntime({ service });
     process.env.DATABASE_URL = databaseUrl;
     process.env.MCP_API_TOKEN = "credit-purchase-api-integration-token-32-bytes";
 
-    const service = runtime.marvinFinance;
     const institutionId = await service.createInstitution({ name: "Integration bank" }, "credit-api-institution");
     const categoryId = await service.createCategory({ name: "Home", type: "expense", parentId: null }, "credit-api-category");
     const secondCategoryId = await service.createCategory({ name: "Utilities", type: "expense", parentId: null }, "credit-api-second-category");
@@ -282,10 +281,7 @@ test("credit purchase API persists installments and protects paid statement cycl
     else process.env.DATABASE_URL = previousDatabaseUrl;
     if (previousApiToken === undefined) delete process.env.MCP_API_TOKEN;
     else process.env.MCP_API_TOKEN = previousApiToken;
-    if (previousService === undefined) delete runtime.marvinFinance;
-    else runtime.marvinFinance = previousService;
-    if (previousRepository === undefined) delete runtime.marvinRepository;
-    else runtime.marvinRepository = previousRepository;
+    restoreRuntime();
     await pool.end();
     await adminPool.query(`DROP SCHEMA "${schemaName}" CASCADE`);
     await adminPool.end();

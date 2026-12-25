@@ -12,6 +12,7 @@ import { migrateDatabase } from "./migrate-database.js";
 import { createDatabase } from "./client.js";
 import { createAuthRepository, provisionOwner } from "./auth.js";
 import { createFinanceRepository } from "./repositories.js";
+import { createSpaceRepository } from "./spaces.js";
 import { createPluggyRepository } from "./pluggy.js";
 import { createPluggyManualGuard } from "./pluggy-manual.js";
 import { wipeFinancialData } from "./wipe.js";
@@ -74,7 +75,10 @@ test("database roles isolate runtime from migrations and keep login and finance 
     await auth.revokeSession(login.token);
     assert.equal(await auth.readSession(login.token), null);
 
-    const service = new FinanceService(createFinanceRepository(app.db));
+    const access = (await createSpaceRepository(app.db).access(session!.userId))!;
+    assert.equal(access.role, "owner");
+    const scope = { spaceId: access.spaceId, actor: { userId: access.userId } };
+    const service = new FinanceService(createFinanceRepository(app.db, scope));
     const checking = await service.createAccount({ name: "Checking", type: "checking", currency: "BRL", openingBalanceMinor: 100000n, openingDate: "2026-01-01", institutionId: null }, "role-checking");
     const savings = await service.createAccount({ name: "Savings", type: "savings", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null }, "role-savings");
     const category = await service.createCategory({ name: "General", type: "expense", parentId: null }, "role-category");
@@ -133,7 +137,7 @@ test("database roles isolate runtime from migrations and keep login and finance 
     assert.equal(outcomes.filter(row => row.status === "fulfilled").length, 1);
     assert.equal((await service.investmentLots(accountId)).lots[0].realizedMinor, "20");
     assert.equal(await service.accountBalance(accountId), 120n);
-    const pluggy = createPluggyRepository(app.db);
+    const pluggy = createPluggyRepository(app.db, scope);
     const ownerId = session!.userId;
     const storedSettings = {
       clientId: randomUUID(), encryptedSecret: `1.${"a".repeat(16)}.${"b".repeat(22)}.YQ`,
@@ -202,8 +206,8 @@ test("database roles isolate runtime from migrations and keep login and finance 
     assert.equal(await service.accountBalance(checking), beforePluggyCommit - 125n);
     assert.equal((await pluggy.commitPreview(ownerId, preview.id, () => { throw new Error("duplicate"); })).status, "replayed");
     if (!decision?.transactionId) throw new Error("Pluggy decision not applied");
-    const guard = createPluggyManualGuard(app.db);
-    const repeated = { userId: ownerId, accountId: checking, kind: "expense", amountMinor: -125n, occurredOn: "2026-01-05" } as const;
+    const guard = createPluggyManualGuard(app.db, scope);
+    const repeated = { accountId: checking, kind: "expense", amountMinor: -125n, occurredOn: "2026-01-05" } as const;
     const duplicate = await guard(repeated, () => false, () => { throw new Error("unexpected write"); });
     assert.equal(duplicate.type, "duplicate");
     if (duplicate.type !== "duplicate") throw new Error("Pluggy duplicate missing");
@@ -301,7 +305,7 @@ test("legacy ownership adoption is explicit, atomic and preserves financial rows
     }
     await legacy.query("CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations (id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)");
     const id = randomUUID();
-    await legacy.query("INSERT INTO institutions(id, name) VALUES ($1, 'Existing institution')", [id]);
+    await legacy.query("INSERT INTO institutions(id, name, space_id) SELECT $1, 'Existing institution', id FROM financial_spaces", [id]);
     const passwords = { appPassword: "a".repeat(64), migrationPassword: "b".repeat(64) };
     await assert.rejects(provisionDatabaseRoles(legacy, passwords), /adopt-existing/);
     assert.equal((await legacy.query("SELECT 1 FROM pg_roles WHERE rolname IN ('marvin_app', 'marvin_migrator')")).rowCount, 0);

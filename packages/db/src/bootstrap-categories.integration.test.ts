@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { Pool } from "pg";
 import { createDatabase } from "./client.js";
 import { bootstrapCategories } from "./bootstrap-categories.js";
+import { bindMigratedSpace } from "./test-space.js";
 
 const url = process.env.DATABASE_URL_TEST;
 test("category bootstrap preserves existing data and supports concurrent replays atomically", { skip: !url }, async () => {
@@ -18,6 +19,7 @@ test("category bootstrap preserves existing data and supports concurrent replays
     for (const file of (await readdir(dir)).filter(name => name.endsWith(".sql")).sort()) {
       for (const statement of (await readFile(`${dir}/${file}`, "utf8")).split("--> statement-breakpoint").map(s => s.trim()).filter(Boolean)) await pool.query(statement);
     }
+    await bindMigratedSpace(pool);
     const adjustmentMigration = await readFile(`${dir}/0004_statement_adjustment_category.sql`, "utf8");
     await pool.query(adjustmentMigration);
     assert.equal((await pool.query("SELECT count(*)::int AS count FROM categories WHERE name = 'Ajuste de fatura' AND type = 'expense' AND parent_id IS NULL")).rows[0].count, 1);

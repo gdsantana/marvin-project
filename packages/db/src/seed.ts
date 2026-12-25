@@ -1,7 +1,9 @@
 import { parseArgs } from "node:util";
 import { FinanceService } from "@finance/domain";
 import { investmentFixture } from "../../../fixtures/investment-portfolio.js";
-import { createDatabase } from "./client.js";
+import { sql } from "drizzle-orm";
+import { baseCategories } from "./base-categories.js";
+import { createDatabase, type Database } from "./client.js";
 import { cleanDevelopment, developmentDatabaseErrorMessage, developmentDatabaseUrl } from "./clean.js";
 import { createFinanceRepository } from "./repositories.js";
 
@@ -11,10 +13,7 @@ export async function seedDevelopment(service: FinanceService, now = new Date())
   const monthStart = (offset: number) => new Date(Date.UTC(Number(today.year), Number(today.month) - 1 + offset, 1)).toISOString().slice(0, 10);
   const openingDate = monthStart(-2);
   const categories: Record<string, string> = {};
-  for (const [type, names] of [
-    ["expense", ["Alimentação", "Mercado", "Transporte", "Lazer", "Esporte", "Saúde", "Moradia", "Educação", "Compras", "Serviços", "Ajuste de fatura"]],
-    ["income", ["Salário", "Rendimentos", "Outras receitas"]],
-  ] as const) {
+  for (const [type, names] of baseCategories) {
     for (const name of names) categories[name] = await service.createCategory({ name, type, parentId: null }, `dev-seed-v1-category-${type}-${name}`);
   }
 
@@ -84,6 +83,15 @@ export async function seedDevelopment(service: FinanceService, now = new Date())
   }
 }
 
+/** The installation owner's first space, or the one created by the migration while there is no owner yet. */
+export async function installationSpace(db: Database) {
+  const { rows: [space] } = await db.execute<{ id: string }>(sql`
+    SELECT s.id FROM financial_spaces s
+    LEFT JOIN space_members m ON m.space_id = s.id AND m.role = 'owner' LEFT JOIN auth_users u ON u.id = m.user_id AND u.owner
+    ORDER BY u.id IS NULL, m.user_id IS NOT NULL, s.created_at, s.id LIMIT 1`);
+  return space!.id;
+}
+
 async function main() {
   const { values } = parseArgs({ options: { "investments-json": { type: "boolean" } } });
   if (values["investments-json"]) {
@@ -94,7 +102,7 @@ async function main() {
   const { db, pool } = createDatabase(developmentDatabaseUrl());
   try {
     await cleanDevelopment(db);
-    await seedDevelopment(new FinanceService(createFinanceRepository(db)));
+    await seedDevelopment(new FinanceService(createFinanceRepository(db, { spaceId: await installationSpace(db), actor: "maintenance" })));
     console.log("Dados fictícios de desenvolvimento inseridos.");
   } finally { await pool.end(); }
 }

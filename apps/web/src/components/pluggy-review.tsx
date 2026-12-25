@@ -1,5 +1,6 @@
 "use client";
 
+import { scopedRequest } from "./active-space";
 import { useEffect, useId, useRef, useState, type FormEvent, type Ref } from "react";
 import {
   pluggyReconciliationObservationSchema,
@@ -70,13 +71,14 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
   const [refresh, setRefresh] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [preview, setPreview] = useState<ReviewPreview | null>(null);
+  const [linkSettled, setLinkSettled] = useState(false);
   const [busy, setBusy] = useState<"preview" | "commit" | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
 
   useEffect(() => {
     if (!authenticated) return;
     const controller = new AbortController();
-    void fetch(reviewUrl, { cache: "no-store", signal: controller.signal }).then(async response => {
+    void scopedRequest(reviewUrl, { cache: "no-store", signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error();
       const result = queueResponse.parse(await response.json());
       if (controller.signal.aborted) return;
@@ -96,6 +98,8 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
 
   const pending = queue?.observations.filter(observation => observation.state !== "resolved") ?? [];
   const observation = pending.find(item => item.id === (selectedId ?? observationId)) ?? pending[0];
+  // Falling back to another item would present it as the one the link was about.
+  const linkMissing = Boolean(observationId && queue && !linkSettled && !selectedId && !pending.some(item => item.id === observationId));
   const activePreview = preview?.observationId === observation?.id && preview?.observationVersion === observation?.version ? preview : null;
   const canReview = Boolean(queue?.enabled && csrf) && !lastFetchError;
 
@@ -113,7 +117,7 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
     setBusy("preview");
     setNotice(null);
     try {
-      const response = await fetch(`${reviewUrl}/preview`, {
+      const response = await scopedRequest(`${reviewUrl}/preview`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-csrf-token": csrf },
         body: JSON.stringify(input.data),
@@ -148,7 +152,7 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
     setBusy("commit");
     setNotice(null);
     try {
-      const response = await fetch(reviewUrl, {
+      const response = await scopedRequest(reviewUrl, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -175,6 +179,7 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
     }
 
     setPreview(null);
+    setLinkSettled(true);
     setQueue(null);
     setRefresh(value => value + 1);
     setNotice({ text: activePreview.decision.action === "create" ? "Lançamento registrado." : "Decisão registrada.", error: false });
@@ -201,7 +206,10 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
         <Button type="button" variant="outline" onClick={() => setRefresh(value => value + 1)}>Tentar novamente</Button>
       </div> : !queue ? <ListSkeleton rows={2} /> : !queue.enabled ? <p className="text-sm text-muted-foreground">
         Ative a conciliação para revisar lançamentos.
-      </p> : !observation ? <p className="text-sm text-muted-foreground">Nenhuma movimentação aguarda revisão.</p> : <>
+      </p> : linkMissing ? <div className="grid justify-items-start gap-2">
+        <p className="text-sm text-muted-foreground">A pendência deste link já foi revisada ou pertence a outro espaço financeiro.</p>
+        {pending.length > 0 && <Button type="button" variant="outline" onClick={() => setLinkSettled(true)}>Ver pendências deste espaço</Button>}
+      </div> : !observation ? <p className="text-sm text-muted-foreground">Nenhuma movimentação aguarda revisão.</p> : <>
         <div className="grid min-w-0 gap-2">
           <Label htmlFor={id}>Movimentação pendente</Label>
           <NativeSelect ref={selector} id={id} value={observation.id} className="w-full" disabled={busy !== null} onChange={event => {

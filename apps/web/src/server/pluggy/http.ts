@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { apiError, authorize, readJsonBody } from "../http";
+import { apiError, authorizeWeb, domainErrorResponse, readJsonBody } from "../http";
+import { pluggyApplication, type PluggyApplication } from "./application";
+import { domainErrorOf } from "../../lib/api-errors";
 import { PluggyClientError } from "./client";
 
 export class PluggyHttpError extends Error {
@@ -23,6 +25,8 @@ export function pluggyResponse(data: unknown, status = 200) {
 export function pluggyError(error: unknown) {
   const response = error instanceof PluggyHttpError
     ? apiError(error.code, error.message, error.status)
+    : domainErrorOf(error)
+      ? domainErrorResponse(error)
     : error instanceof PluggyClientError
       ? apiError("PLUGGY_ERROR", error.message, error.code === "unauthorized" || error.code === "unsupported_connector" || error.code === "not_found" ? 422 : 503)
       : apiError("PLUGGY_UNAVAILABLE", "Não foi possível concluir a solicitação à Pluggy.", 503);
@@ -30,15 +34,14 @@ export function pluggyError(error: unknown) {
   return response;
 }
 
-export async function withPluggyWeb(request: Request, write: boolean, handler: (userId: string) => Promise<Response>) {
+export async function withPluggyWeb(request: Request, write: boolean, handler: (userId: string, context: PluggyApplication & { spaceId: string; username: string }) => Promise<Response>) {
   try {
-    const access = await authorize(request, write);
+    const access = await authorizeWeb(request, write);
     if (!access.ok) {
       access.response.headers.set("Cache-Control", "no-store");
       return access.response;
     }
-    if (access.client !== "web") throw new PluggyHttpError("FORBIDDEN", "Entre pela interface para acessar esta integração.", 403);
-    return await handler(access.userId);
+    return await handler(access.userId, { ...pluggyApplication(access.scope), spaceId: access.spaceId, username: access.username });
   } catch (error) {
     return pluggyError(error);
   }
