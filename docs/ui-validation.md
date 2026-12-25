@@ -204,3 +204,15 @@ VISUAL_ISOLATED=1 PLAYWRIGHT_MODULE=/caminho/node_modules/playwright/package.jso
 ```
 
 O servidor deve estar isolado, sem credenciais de banco pessoal, como no roteiro de transições acima.
+
+## Relatórios da issue #32 — 2026-12-25
+
+Dados fictícios da demonstração e APIs sintéticas, em Chromium.
+
+- Tela mensal em 390, 1024 e 1440 px e anual em 390 e 1440 px, sem rolagem horizontal nem erro de página. Capturas em [screenshots/issue-32](screenshots/issue-32).
+- Em 390 e 1440 px, a categoria abre por teclado, o total do diálogo coincide com o relatório, Escape devolve o foco à categoria e o link abre Transações com categoria e período filtrados. Em 1440 px, também foram acionados o fluxo do dinheiro e uma célula do detalhamento mensal.
+- `scripts/validate-visual.ts`: os cenários de Relatórios passaram em 390 e 1440 px. As respostas simuladas estavam fora do contrato e foram corrigidas. O roteiro completo passou em 44 cenários, contra 24 antes, e ainda falha em 44 de outras telas que já falhavam na `main`.
+- `scripts/validate-loading-layout.cjs`: não aprovado. Já falhava na `main` em seis das nove rotas por largura, inclusive Relatórios. A nova tela ainda desloca blocos quando a quantidade de categorias difere da reserva.
+- `scripts/validate-demo.mjs`: falha em Configurações porque a demonstração consulta a integração Pluggy, também na `main`. As demais verificações passaram em 390 e 1440 px em uma cópia temporária que ignorou essa tela e as chamadas à Pluggy.
+
+Não houve teste em dispositivo físico nem com leitor de tela.
