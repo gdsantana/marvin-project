@@ -10,12 +10,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { CategoryReport, InvestmentSummary, MonthlySummary, ReportTrend } from "@finance/contracts";
 import { useReportDetails, type ReportDetails } from "@/hooks/use-report-details";
 import { SegmentedControl } from "./ui/segmented-control";
-import { ChartSkeleton as BaseChartSkeleton, CategorySkeleton } from "./workspace-skeleton";
-import { formatDate, formatCurrencyMinor, formatPercent, formatReportMonth, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
-import { MoneyFlowChart, SeriesChart, useMediaQuery, type ChartRow, type ChartSeries } from "./report-charts";
+import { CategorySkeleton, SeriesChartSkeleton } from "./workspace-skeleton";
+import { formatDate, formatCurrencyMinor, formatPercent, formatReportMonth, monthTick, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
+import { MoneyFlowChart, ResultChart, SeriesChart, useMediaQuery, type ChartRow, type ChartSeries } from "./report-charts";
 import { CategoryTransactionsDialog, type CategorySelection } from "./report-transactions";
 import {
-  categoryMonths, categoryRanking, categoryTotal, divideRounded, foldCategories, moneyFlow, monthlyResults, savingRate, spendingPace,
+  categoryMonths, categoryRanking, categoryTotal, divideRounded, foldCategories, moneyFlow, monthlyResults, resultRows, savingRate, spendingPace,
   type CategoryField, type CategoryRow, type Period,
 } from "./reports-data";
 
@@ -39,7 +39,6 @@ const categoryColors = [1, 2, 3, 4, 5].map(index => `var(--chart-${index})`);
 const money = (amount: bigint | string, currency: string) => formatCurrencyMinor(String(amount), currency);
 const signed = (amount: bigint, currency: string) => `${amount > 0n ? "+" : ""}${money(amount, currency)}`;
 const periodLabel = ({ from }: Period, range: ReportRange) => range === "year" ? from.slice(0, 4) : formatReportMonth(from);
-const monthTick = (from: string) => formatReportMonth(from).split(" ")[0]!.replace(".", "").toLocaleLowerCase("pt-BR");
 
 export function ReportsDashboard({ range, report, series, categories, analyticsLoading, analyticsUnavailable = false, spending, commitments, reloadToken }: ReportsDashboardProps) {
   const { from, to } = report ?? reportPeriod(range);
@@ -126,8 +125,8 @@ function Summary({ title, report, period, range, currency, previous, comparing, 
 }
 
 function MonthlyResults({ currency, series, loading }: { currency: string; series: Series; loading: boolean }) {
-  const { months, average } = useMemo(() => monthlyResults(series, currency), [series, currency]);
-  const rows = useMemo(() => months.map(row => ({ key: row.from, tick: monthTick(row.from), title: `${formatReportMonth(row.from)}${row.closed ? "" : " (em andamento)"}`, values: { income: row.income, expense: row.expense, net: row.net } })), [months]);
+  const average = useMemo(() => monthlyResults(series, currency).average, [series, currency]);
+  const rows = useMemo(() => resultRows(series, currency), [series, currency]);
   return <Card className="min-w-0">
     <CardHeader>
       <CardTitle><h3>Evolução mensal</h3></CardTitle>
@@ -135,15 +134,9 @@ function MonthlyResults({ currency, series, loading }: { currency: string; serie
         ? <>Média de {average.months === 1 ? "1 mês encerrado" : `${average.months} meses encerrados`}: <Money>{money(average.income, currency)}</Money> de receitas, <Money>{money(average.expense, currency)}</Money> de despesas e resultado de <Money>{money(average.net, currency)}</Money>.</>
         : "Receitas acima da linha, despesas abaixo e o resultado de cada mês."}</CardDescription>
     </CardHeader>
-    <CardContent className="mt-auto">{loading ? <ChartSkeleton /> : <SeriesChart series={resultSeries} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Receitas, despesas e resultado por mês em ${currency}`} />}</CardContent>
+    <CardContent className="mt-auto">{loading ? <SeriesChartSkeleton /> : <ResultChart rows={rows} currency={currency} />}</CardContent>
   </Card>;
 }
-
-const resultSeries: ChartSeries[] = [
-  { key: "income", label: "Receitas", color: "var(--chart-income)", type: "bar" },
-  { key: "expense", label: "Despesas", color: "var(--chart-expense)", type: "bar", below: true },
-  { key: "net", label: "Resultado", color: "var(--foreground)", type: "line" },
-];
 
 function SpendingPace({ details, period, range, currency }: { details: ReportDetails | null; period: Period; range: ReportRange; currency: string }) {
   const previousPeriod = details?.previous?.period ?? null;
@@ -170,7 +163,7 @@ function SpendingPace({ details, period, range, currency }: { details: ReportDet
         : !reference ? "O período ainda não começou."
         : <>Até {formatDate(reference.date).slice(0, 5)}, <Money>{money(reference.current, currency)}</Money>{delta == null ? "." : delta === 0n ? `, igual a ${previousLabel} no mesmo ponto.` : <>: <Money>{money(delta < 0n ? -delta : delta, currency)}</Money>{reference.percent !== null && ` (${formatPercent(reference.percent < 0n ? -reference.percent : reference.percent)})`} {delta > 0n ? "a mais" : "a menos"} que {previousLabel} no mesmo ponto.</>}</>}</CardDescription>
     </CardHeader>
-    <CardContent className="mt-auto">{details ? <SeriesChart series={series} rows={rows} currency={currency} ticks={ticks} rowHeader="Dia" ariaLabel={`Despesas acumuladas em ${currency}`} /> : <ChartSkeleton />}</CardContent>
+    <CardContent className="mt-auto">{details ? <SeriesChart series={series} rows={rows} currency={currency} ticks={ticks} rowHeader="Dia" ariaLabel={`Despesas acumuladas em ${currency}`} /> : <SeriesChartSkeleton />}</CardContent>
   </Card>;
 }
 
@@ -246,7 +239,7 @@ function CategoryTrend({ trends, currency }: { trends?: ReportTrend[]; currency:
       <CardTitle><h3>Categorias ao longo do tempo</h3></CardTitle>
       <CardDescription>Despesas de cada mês, com as maiores categorias do intervalo em destaque.</CardDescription>
     </CardHeader>
-    <CardContent>{trends ? <SeriesChart series={series} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Despesas por categoria e mês em ${currency}`} /> : <ChartSkeleton />}</CardContent>
+    <CardContent>{trends ? <SeriesChart series={series} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Despesas por categoria e mês em ${currency}`} /> : <SeriesChartSkeleton />}</CardContent>
   </Card>;
 }
 
@@ -365,7 +358,7 @@ function Wealth({ series, trends, investments, currency, loading }: {
   }, [series, trends, currency, invested]);
   const change = wealth.length > 1 ? wealth.at(-1)!.values.total! - wealth[0]!.values.total! : null;
   const activity = investments?.consolidated.activity;
-  const chart = (rows: ChartRow[], items: ChartSeries[], label: string) => loading ? <ChartSkeleton /> : <SeriesChart series={items} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`${label} por mês em ${currency}`} />;
+  const chart = (rows: ChartRow[], items: ChartSeries[], label: string) => loading ? <SeriesChartSkeleton /> : <SeriesChart series={items} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`${label} por mês em ${currency}`} />;
   return <div className={invested ? "grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]" : "grid min-w-0"}>
     <Card className={invested ? "min-w-0 lg:col-span-2 xl:col-span-1" : "min-w-0"}>
       <CardHeader>
@@ -396,10 +389,6 @@ function Wealth({ series, trends, investments, currency, loading }: {
 
 /** Keeps the room the period sentence takes once it loads. */
 const pendingText = "min-h-15 sm:min-h-10 lg:min-h-5 xl:min-h-10";
-
-function ChartSkeleton() {
-  return <div className="pb-7"><BaseChartSkeleton /></div>;
-}
 
 function Money({ children }: { children: string }) {
   return <span className="whitespace-nowrap text-foreground tabular-nums">{children}</span>;

@@ -217,3 +217,15 @@ Dados fictícios da demonstração e APIs sintéticas, em Chromium.
 - `scripts/validate-loading-layout.cjs`: não aprovado. Contas, Cartões e Faturas ficam estáveis; as outras seis rotas falham nas duas larguras, inclusive Relatórios, que ainda desloca blocos quando a quantidade de categorias difere da reserva.
 
 Não houve teste em dispositivo físico nem com leitor de tela.
+
+## Gráfico compartilhado entre Início e Relatórios — 2026-12-25
+
+Dados fictícios da demonstração e APIs sintéticas, em Chromium, sobre a versão de Relatórios acima.
+
+- Evolução mensal no Início em 390 e 1440 px, nos modos mês, ciclo e ano, sem rolagem horizontal nem erro de página. Capturas em [screenshots/grafico-compartilhado](screenshots/grafico-compartilhado).
+- Visão Pluggy com resposta simulada de 25 dias, incluindo um dia de reembolso líquido, nas mesmas larguras. Não houve teste com uma conexão real.
+- `pnpm test` com PostgreSQL 17 descartável: 201 testes aprovados, nenhum ignorado.
+- `scripts/validate-visual.ts` passou em 390 e 1440 px. `scripts/validate-demo.mjs` passou em três execuções seguidas.
+- `scripts/validate-loading-layout.cjs`: não aprovado, com as mesmas falhas nas mesmas seis rotas da versão anterior.
+
+Não houve teste em dispositivo físico nem com leitor de tela.

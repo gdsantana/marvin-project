@@ -786,7 +786,8 @@ async function main() {
             "Resumo do período", "Faturas a pagar", "Saldos atuais", "Últimas movimentações", "Evolução mensal", "Gastos por categoria",
           ]);
           const evolution = page.getByRole("region", { name: "Evolução mensal em BRL" });
-          await evolution.locator(".recharts-line").nth(1).waitFor();
+          await evolution.locator(".recharts-bar").nth(1).waitFor();
+          await evolution.locator(".recharts-line").waitFor();
           const previousMonth = page.getByRole("button", { name: "Mês anterior", exact: true });
           const nextMonth = page.getByRole("button", { name: "Próximo mês", exact: true });
           assert(await nextMonth.isDisabled());
