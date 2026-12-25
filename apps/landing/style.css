@@ -78,16 +78,15 @@ header nav { display: none }
     radial-gradient(ellipse 85% 44% at 50% 60%, #007d593b, transparent);
 }
 .hero-chart {
-  height: clamp(11rem, 38vw, 21rem);
-  bottom: -5rem;
+  height: clamp(20rem, 60vw, 26rem);
+  bottom: -6rem;
 }
-.hero-chart svg {
-  display: block;
+.hero-chart canvas { display: none }
+.hero-chart svg, .hero-chart canvas {
   width: 100%;
   height: 100%;
   stroke: none;
-  background: url(assets/series.svg) center / 100% 100% no-repeat;
-  mask-image: linear-gradient(transparent, #000 33%, transparent 92%), linear-gradient(90deg, #000, transparent 28% 72%, #000);
+  mask-image: linear-gradient(transparent, #000 33%, transparent 92%), linear-gradient(90deg, #000, #0003 30% 70%, #000);
   mask-composite: intersect;
 }
 .reading {
@@ -96,6 +95,10 @@ header nav { display: none }
   opacity: 0;
   font-size: .8rem;
   font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  .hero-chart svg { display: none }
+  .hero-chart canvas { display: block }
 }
 @media (prefers-reduced-motion: no-preference) {
   .reading { transition: opacity .14s ease-out }
@@ -142,7 +145,8 @@ header nav { display: none }
 h1 span {
   display: block;
   color: var(--mint);
-  background: linear-gradient(110deg, #8ff5c7, #37dfa7 70%, #52dfc5);
+  background: radial-gradient(circle 9rem at var(--light, -20rem) 50%, #fff, #fff0),
+    linear-gradient(110deg, #8ff5c7, #37dfa7 70%, #52dfc5);
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
@@ -294,12 +298,13 @@ footer { flex-wrap: wrap; padding-block: 2rem }
   h1 span { display: inline }
   .hero p { margin-block: 1.25rem 1.65rem }
   .hero-chart { bottom: max(-15rem, -15.5vw) }
-  .hero-chart svg { mask-image: linear-gradient(transparent, #000 40%, transparent 96%), linear-gradient(90deg, #000b, transparent 26% 74%, #000c) }
+  .hero-chart svg, .hero-chart canvas { mask-image: linear-gradient(transparent, #000 40%, transparent 96%), linear-gradient(90deg, #000d, #0002 27% 73%, #000d) }
   .picker { display: none }
   .screens { display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(.2rem, .7vw, .85rem); margin-bottom: 1rem }
-  .screens button { color: #b5c2c0; font-size: clamp(.85rem, 1.07vw, .96rem); padding: .65rem .9em; min-height: 2.75rem; border-radius: 4px; gap: .5em; font-weight: 500 }
+  .screens button { position: relative; color: #b5c2c0; font-size: clamp(.85rem, 1.07vw, .96rem); padding: .65rem .9em; min-height: 2.75rem; border-radius: 4px; gap: .5em; font-weight: 500 }
   .screens button:hover { background: #ffffff0c; color: white }
-  .screens [aria-pressed=true] { color: var(--mint); background: #55e5b115; box-shadow: inset 0 0 0 1px #55e5b139 }
+  .screens [aria-pressed=true], .screens [aria-pressed=true]:hover { color: var(--mint); background: none }
+  .screens [aria-pressed=true]::before { content: ""; position: absolute; inset: 0; border-radius: 4px; background: #55e5b115; box-shadow: inset 0 0 0 1px #55e5b139 }
   .agents { grid-template-columns: 1fr 1.85fr; gap: clamp(2rem, 4vw, 4rem) }
   .agents > div:first-child p { font-size: 1.08rem }
   .flow { font-size: 1.1rem; margin-inline: 3vw }
@@ -315,7 +320,39 @@ footer { flex-wrap: wrap; padding-block: 2rem }
 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth }
-  .button, .screens button, nav a { transition: color .18s, background-color .18s, border-color .18s }
+  .button, .screens button, nav a, #copy { transition: color .18s, background-color .18s, border-color .18s, scale .18s }
+  .button:active, #copy:active { scale: .97 }
+  .actions svg { transition: translate .25s cubic-bezier(.22,.75,.25,1) }
+  .actions .button:hover svg { translate: .2rem }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(1.25rem) } }
+  .hero h1, .hero > p, .actions, .gallery { animation: rise .75s cubic-bezier(.22,.75,.25,1) backwards }
+  .hero > p { animation-delay: .08s }
+  .actions { animation-delay: .16s }
+  .gallery { animation-delay: .24s }
+  @supports (animation-timeline: view()) {
+    .agents > *, #instalar .wrap > * { animation: rise linear backwards; animation-timeline: view(); animation-range: cover 0% cover 14% }
+  }
+  dialog[open], dialog[open]::backdrop { animation: open .22s ease-out }
+  @keyframes open { from { opacity: 0; scale: .97 } }
+
+  /* One light crosses the three links from the messenger to Marvin, then returns. */
+  .flow li + li::before {
+    content: "";
+    width: 1px;
+    height: 1.7rem;
+    top: -2.1rem;
+    left: .75rem;
+    background: linear-gradient(transparent, var(--mint), transparent) 0 0 / 100% 40% no-repeat #ffffff24;
+    animation: relay 2.7s linear infinite alternate;
+  }
+  .flow li:nth-child(2) { --link: 0 }
+  .flow li:nth-child(3) { --link: 1 }
+  .flow li:nth-child(4) { --link: 2 }
+  @keyframes relay {
+    from { background-position: 0 calc(-66.7% - 233.3% * var(--link)) }
+    to { background-position: 0 calc(633.3% - 233.3% * var(--link)) }
+  }
   .playing li { animation: arrive .32s ease-out backwards }
   .playing li:not(.bot)::after {
     content: "•••";
@@ -331,7 +368,24 @@ footer { flex-wrap: wrap; padding-block: 2rem }
   .playing li:nth-child(2) { animation-delay: 1.6s }
   .playing li:nth-child(3) { animation-delay: 3.3s }
   .playing li:nth-child(4) { animation-delay: 4.9s }
+  .playing .receipt { animation: receipt .45s 1.95s cubic-bezier(.22,.75,.25,1) backwards }
+  @keyframes receipt { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
   @keyframes arrive { from { opacity: 0; transform: translateY(6px) } }
+}
+@media (prefers-reduced-motion: no-preference) and (min-width: 700px) {
+  .flow li + li::before {
+    width: auto;
+    height: 2px;
+    min-width: 1.5rem;
+    margin-inline: .8rem .4rem;
+    background-image: linear-gradient(90deg, transparent, var(--mint), transparent);
+    background-size: 40% 100%;
+    animation-name: relay-wide;
+  }
+  @keyframes relay-wide {
+    from { background-position: calc(-66.7% - 233.3% * var(--link)) 0 }
+    to { background-position: calc(633.3% - 233.3% * var(--link)) 0 }
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   #replay { display: none }

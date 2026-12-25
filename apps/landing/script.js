@@ -7,40 +7,9 @@ const caption = document.querySelector("figcaption span");
 const dialog = document.querySelector("dialog");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-const hero = document.querySelector(".hero");
-const chart = hero.querySelector(".hero-chart");
-const reading = chart.querySelector(".reading");
-const series = chart.querySelector("polygon");
-const { width, height } = series.ownerSVGElement.viewBox.baseVal;
-// The backdrop uses one 56-unit grid column per day and R$ 20 per vertical unit.
-const days = [...series.points].filter(point => point.x > 0 && point.x < width);
-const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const hoverMotion = window.matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
-const stopTracking = () => reading.classList.remove("active");
-
-hero.addEventListener("pointermove", event => {
-  if (!hoverMotion.matches || event.pointerType !== "mouse") return;
-  const bounds = chart.getBoundingClientRect();
-  const x = (event.clientX - bounds.left) / bounds.width;
-  if (x > .2 && x < .8) return stopTracking();
-
-  const point = days.reduce((a, b) => Math.abs(a.x - x * width) < Math.abs(b.x - x * width) ? a : b);
-  const day = Math.round(point.x / 56);
-  reading.classList.add("active");
-  if (reading.dataset.day === String(day)) return;
-  reading.dataset.day = day;
-  reading.classList.toggle("right", x > .5);
-  reading.classList.toggle("high", point.y < 210);
-  reading.style.setProperty("--x", point.x / width * 100 + "%");
-  reading.style.setProperty("--y", point.y / height * 100 + "%");
-  reading.querySelector(".quote span").textContent = day + " dez · Saldo";
-  reading.querySelector("strong").textContent = currency.format((height - point.y) * 20);
-});
-hero.addEventListener("pointerleave", stopTracking);
-hoverMotion.addEventListener("change", stopTracking);
-
 function showScreen(index) {
   const screen = screens[index];
+  const previous = screens.findIndex(button => button.getAttribute("aria-pressed") === "true");
   const path = "assets/screens/" + screen.dataset.screen;
   screens.forEach(button => button.setAttribute("aria-pressed", String(button === screen)));
   picker.selectedIndex = index;
@@ -49,9 +18,20 @@ function showScreen(index) {
   screenshot.src = path + ".webp";
   screenshot.alt = screen.textContent.trim() + " do Marvin com dados fictícios";
   preview.href = screenshot.src;
-  if (!reducedMotion.matches) {
-    picture.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 240 });
-  }
+  if (reducedMotion.matches || index === previous) return;
+
+  const from = screens[previous].getBoundingClientRect();
+  const to = screen.getBoundingClientRect();
+  const easing = "cubic-bezier(.22,.75,.25,1)";
+  screen.animate([
+    { translate: `${from.left - to.left}px ${from.top - to.top}px`, width: from.width + "px" },
+    { translate: "0", width: to.width + "px" },
+  ], { duration: 380, easing, pseudoElement: "::before" });
+  // Wait for the new image so the old one does not slide in.
+  screenshot.decode().then(() => {
+    const shift = (index > previous ? 1 : -1) * 1.5 + "rem";
+    screenshot.animate([{ opacity: 0, translate: shift }, { opacity: 1, translate: "0" }], { duration: 420, easing });
+  }, () => {});
 }
 
 screens.forEach((button, index) => {
