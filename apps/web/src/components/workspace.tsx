@@ -5,8 +5,9 @@ import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
 import { ArrowLeftIcon } from "lucide-react";
+import { z } from "zod";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
+import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, reportQuerySchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -15,7 +16,6 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { ListSkeleton } from "./workspace-skeleton";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
 import { recentMonths } from "./finance-chart-data";
@@ -32,27 +32,16 @@ import { TransactionList } from "./transaction-list";
 import { SpendingBreakdown } from "./spending-breakdown";
 import { ReportsDashboard } from "./reports-dashboard";
 import { ReportCommitments } from "./report-commitments";
+import { reportRangeFor } from "./reports-data";
 import { ActionDialog, type PluggyDuplicateMatch } from "./action-dialog";
-import { settingsActions, actionLabels, canPayStatement, openingDebtCards, statementStatusLabel, type Section, type Action, type AccountOption, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
+import { settingsActions, accountTypeLabel, actionLabels, canPayStatement, dueStatements, openingDebtCards, statementStatusLabel, type Section, type Action, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
 import { useRouter } from "next/navigation";
-import { financialReportPeriod, formatCurrencyMinor, formatDate, formatMinor, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
-
-function transactionKindLabel(kind: string) {
-  switch (kind) {
-    case "income": return "Receita";
-    case "expense": return "Despesa";
-    case "investment": return "Investimento";
-    case "transfer": return "Transferência";
-    case "refund": return "Estorno";
-    case "adjustment": return "Ajuste";
-    default: return kind;
-  }
-}
+import { financialReportPeriod, formatCurrencyMinor, formatDate, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
 
 class AccessDeniedError extends Error {}
 
 export function Workspace({ section, accountId, openNew = false }: { section: Section; accountId?: string; openNew?: boolean }) {
-  const { request, subscribe, exit } = useWorkspaceClient();
+  const { request, subscribe, exit, localDemo } = useWorkspaceClient();
   const router = useRouter();
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [csrf, setCsrf] = useState("");
@@ -69,7 +58,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const { from: reportFrom, to: reportTo } = cycleStartDay === undefined
     ? reportPeriod(reportRange) : financialReportPeriod(reportRange, cycleStartDay);
   const pluggy = useWorkspacePluggy({
-    authenticated, overview: section === "overview", settingsPage: section === "settings", from: reportFrom, to: reportTo, csrf,
+    authenticated: authenticated && !localDemo, overview: section === "overview", settingsPage: section === "settings", from: reportFrom, to: reportTo, csrf,
   });
   const { showingPluggy } = pluggy;
   const reportScope = `${reportFrom}:${reportTo}:${cycleStartDay ?? "calendar"}`;
@@ -77,6 +66,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const [spendingRange, setSpendingRange] = useState<ReportRange>("month");
   const [statementRange, setStatementRange] = useState<ReportRange | DateRange>("month");
   const [entryRange, setEntryRange] = useState<ReportRange | DateRange>("month");
+  const [entryCategory, setEntryCategory] = useState("");
   const historyPeriod = useMemo(() => {
     const selection = section === "entries" ? entryRange : section === "statements" ? statementRange : "month";
     return typeof selection === "string" ? reportPeriod(selection) : selection;
@@ -117,6 +107,13 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     setMessage("");
     setDuplicate(null);
     setPluggyReviewId(section === "settings" ? new URLSearchParams(window.location.search).get("pluggyReview") : null);
+    if (section === "entries") {
+      const link = new URLSearchParams(window.location.search);
+      const category = z.union([z.uuid(), z.literal("none")]).safeParse(link.get("category"));
+      const period = reportQuerySchema.safeParse({ from: link.get("from"), to: link.get("to") });
+      setEntryCategory(category.success ? category.data : "");
+      if (period.success) setEntryRange(reportRangeFor(period.data));
+    }
     setNewTransactionIds([]);
     setForm(null);
     setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined);
@@ -458,7 +455,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       if (!response.ok) { recordDuplicate(result?.error); setMessage(result?.error?.message ?? "Não foi possível salvar."); return; }
       setDuplicate(null);
       setPendingRequest(null); setPendingPreview(null); setPendingReverseReview(null); setForm(null); setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(form === "close" ? "Fatura fechada." : form === "payment" ? "Pagamento registrado." : form === "statementAdjustment" ? "Ajuste registrado." : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(form) ? "Transação salva." : "Registro salvo."); setReloadToken(value => value + 1); if (openNew) router.replace("/entries"); else router.refresh();
-    } catch { setMessage("Falha de conexão. Tente novamente; a mesma chave de idempotência será reutilizada."); }
+    } catch { setMessage("Falha de conexão. Tente novamente. O registro não será duplicado."); }
     finally { setBusy(false); }
   }
 
@@ -481,8 +478,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         <SegmentedControl label="Modo de visualização" busy={savingPreferences} disabled={!authenticated}
           value={preferences.periodMode} onChange={periodMode => void savePreferences({ periodMode })}
           items={[
-            { value: "calendar", label: "Calendário", accessibleLabel: "Mês calendário" },
-            { value: "financial", label: "Financeiro", accessibleLabel: "Mês financeiro" },
+            { value: "calendar", label: "Mês", accessibleLabel: "Mês calendário" },
+            { value: "financial", label: "Ciclo", accessibleLabel: "Ciclo financeiro" },
           ]} />
         {pluggy.configured && <SegmentedControl label="Fonte dos dados" value={pluggy.source} onChange={pluggy.setSource}
           items={[{ value: "marvin", label: "Marvin" }, { value: "pluggy", label: "Pluggy" }]} />}
@@ -513,7 +510,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         />}
         {section === "settings" && <FinancialCycleSettings key={preferences.cycleStartDay} startDay={preferences.cycleStartDay} accounts={references.accounts}
           disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
-        {section === "settings" && authenticated && <PluggySettingsPanel
+        {section === "settings" && authenticated && !localDemo && <PluggySettingsPanel
           settings={pluggy.settings} connections={pluggy.connections} accounts={references.accounts}
           loading={pluggy.settingsLoading} error={pluggy.settingsError} onRetry={pluggy.refreshSettings}
           onSaveSettings={pluggy.saveSettings} onAddConnection={pluggy.addConnection}
@@ -547,27 +544,27 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
               <div className="grid min-w-0 gap-0.5">
                 <p className="text-sm text-muted-foreground">Saldo atual</p>
                 {selectedAccount ? <>
-                  <p className="font-mono text-xl font-medium tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(selectedAccount.balanceMinor, selectedAccount.currency)}</p>
-                  <p className="text-xs text-muted-foreground">{({ checking: "Conta corrente", savings: "Poupança", cash: "Dinheiro", investment: "Conta de investimento" } as Record<string, string>)[selectedAccount.type] ?? "Conta"}</p>
+                  <p className="text-xl font-medium tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(selectedAccount.balanceMinor, selectedAccount.currency)}</p>
+                  <p className="text-xs text-muted-foreground">{accountTypeLabel(selectedAccount.type)}</p>
                 </> : <div role="status"><span className="sr-only">Carregando saldo</span><Skeleton aria-hidden="true" className="h-7 w-32" /></div>}
               </div>
               <SpendingBreakdown key={accountId} accountId={accountId} period={reportPeriod(spendingRange)} reloadToken={reloadToken} />
             </> : <EmptyInline text="Conta não encontrada." />}
-          </div> : <ResourceSection loading={referencesLoading} title="Suas contas" detail="Saldos derivados do saldo inicial e das movimentações registradas." rows={references.accounts.filter(account => account.type !== "credit_card")} linkAccounts />)}
-          {section === "cards" && <ResourceSection loading={referencesLoading} title="Seus cartões" detail="Saldos e limites disponíveis dos cartões cadastrados." rows={references.accounts.filter(account => account.type === "credit_card")} linkCards />}
+          </div> : <AccountSection loading={referencesLoading} references={references} />)}
+          {section === "cards" && <CardSection loading={referencesLoading} references={references} />}
           {section === "entries" && <>
-            <TransactionList loading={historyLoading} newTransactionIds={newTransactionIds} rows={references.transactions} transactionActions={{ correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
+            <TransactionList key={entryCategory} initialCategoryId={entryCategory} loading={historyLoading} newTransactionIds={newTransactionIds} rows={references.transactions} transactionActions={{ correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
             <ExpenseForecasts loading={historyLoading} forecasts={forecasts} references={references} setForm={setForm} onRealize={forecast => openForecastAction("realizeForecast", forecast)} onCancel={forecast => openForecastAction("cancelForecast", forecast)} />
           </>}
           {section === "statements" && <StatementSection loading={historyLoading} rows={references.statements} period={historyPeriod} onStatementAction={openStatementAction} onAdjust={() => { setMessage(""); setForm("statementAdjustment"); }} />}
           {section === "reports" && <div className="grid gap-3 sm:gap-4">
             {(!reportError || currentReport) && <ReportsDashboard
               spending={<SpendingBreakdown period={reportPeriod(range)} reloadToken={reloadToken} />}
+              commitments={<ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />}
               series={currentAnalytics?.series ?? []} categories={currentAnalytics?.categories ?? []}
               analyticsLoading={analyticsLoading || (!currentAnalytics && !analyticsError)} analyticsUnavailable={!!analyticsError && !currentAnalytics}
               range={range} report={currentReport} reloadToken={reloadToken}
             />}
-            <ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />
           </div>}
         </>}
     {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={references} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
@@ -585,6 +582,12 @@ function StatementSection({ rows, period, loading, onStatementAction, onAdjust }
   onStatementAction: StatementRowAction;
   onAdjust: () => void;
 }) {
+  const due = dueStatements(rows);
+  const inPeriod = (row: StatementOption) => row.dueOn >= period.from && row.dueOn <= period.to;
+  const groups = [
+    { title: "Vencem no período", items: rows.filter(inPeriod) },
+    { title: "Outras faturas pendentes", items: rows.filter(row => !inPeriod(row)) },
+  ].filter(group => group.items.length > 0);
   return <Card className="gap-1">
     <CardHeader className="flex flex-wrap items-center justify-between gap-2">
       <CardTitle><h2>Faturas dos cartões</h2></CardTitle>
@@ -593,15 +596,16 @@ function StatementSection({ rows, period, loading, onStatementAction, onAdjust }
     <CardContent aria-busy={loading}>
       {loading ? <ListSkeleton rows={2} rowClassName="min-h-16" /> : !rows.length
         ? <p className="py-2 text-sm text-muted-foreground">Nenhuma fatura encontrada neste período.</p>
-        : <ul className="divide-y divide-border">{rows.map(row => {
-          const action = row.status === "open" ? "close" : canPayStatement(row) ? "payment" : null;
+        : groups.map(({ title, items }) => <section key={title} aria-label={title} className="not-first:mt-4">
+          {groups.length > 1 && <h3 className="text-sm text-muted-foreground">{title}</h3>}
+          <ul className="divide-y divide-border">{items.map(row => {
+          const action = row.status === "open" ? due.includes(row) ? "close" : null : canPayStatement(row) ? "payment" : null;
           const amount = row.creditBalanceMinor && BigInt(row.creditBalanceMinor) > 0n
             ? { label: "Crédito", minor: row.creditBalanceMinor }
             : row.remainingMinor !== undefined && BigInt(row.remainingMinor) > 0n
               ? { label: "A pagar", minor: row.remainingMinor }
               : row.billedMinor !== undefined ? { label: "Total", minor: row.billedMinor } : null;
           const dueDate = formatDate(row.dueOn);
-          const outsidePeriod = row.dueOn < period.from || row.dueOn > period.to;
           const currency = (minor: string) => formatCurrencyMinor(minor, row.currency);
           return <li key={row.id} className="grid grid-cols-[minmax(0,1fr)_minmax(7rem,0.6fr)] items-start gap-3 py-3 last:pb-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_8rem] sm:items-center sm:gap-x-4">
             <div className="grid min-w-0 gap-1">
@@ -610,65 +614,114 @@ function StatementSection({ rows, period, loading, onStatementAction, onAdjust }
                 {row.status === "overdue" ? "Venceu em" : `${statementStatusLabel(row.status)} · Vence em`} <time dateTime={row.dueOn}>{dueDate}</time>
               </p>
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere] empty:hidden">
-                {outsidePeriod && <span>Fora do período</span>}
-                {row.billedMinor !== undefined && amount?.label !== "Total" && <span>Total {currency(row.billedMinor)}</span>}
-                {row.paidMinor !== undefined && <span>Pago {currency(row.paidMinor)}</span>}
+                {row.billedMinor !== undefined && amount?.label !== "Total" && row.billedMinor !== amount?.minor && <span>Total {currency(row.billedMinor)}</span>}
+                {row.paidMinor !== undefined && row.paidMinor !== "0" && <span>Pago {currency(row.paidMinor)}</span>}
                 {row.openingDebtMinor && BigInt(row.openingDebtMinor) > 0n && <span>Dívida inicial {currency(row.openingDebtMinor)}</span>}
               </div>
             </div>
             <div className="grid min-w-0 gap-2 text-right sm:contents">
               <div className="text-right">{amount && <>
                 <p className="text-xs text-muted-foreground">{amount.label}</p>
-                <p className="font-mono font-medium tabular-nums [overflow-wrap:anywhere]">{currency(amount.minor)}</p>
+                <p className="font-medium tabular-nums [overflow-wrap:anywhere]">{currency(amount.minor)}</p>
               </>}</div>
               {action && <Button type="button" variant="outline" className="justify-self-end" onClick={() => onStatementAction(action, row.id)} aria-label={`${actionLabels[action]} de ${row.cardAccountName} com vencimento em ${dueDate}`}>
                 {actionLabels[action]}
               </Button>}
             </div>
           </li>;
-        })}</ul>}
+        })}</ul></section>)}
     </CardContent>
   </Card>;
 }
 
-function ResourceSection({ title, detail, rows, linkAccounts, linkCards, loading = false }: {
-  loading?: boolean; title: string; detail: string; linkAccounts?: boolean; linkCards?: boolean; rows: AccountOption[];
-}) {
-  return <Card><CardHeader><CardTitle><h2>{title}</h2></CardTitle><CardDescription>{detail}</CardDescription></CardHeader><CardContent className={loading || !linkCards ? "min-h-48" : undefined} aria-busy={loading}>{loading ? <ListSkeleton /> : <Rows rows={rows} empty="Ainda não há registros. Adicione o primeiro para começar." linkAccounts={linkAccounts} linkCards={linkCards} />}</CardContent></Card>;
+function AccountSection({ references, loading }: { references: References; loading: boolean }) {
+  const { accountHref } = useWorkspaceClient();
+  const institutions = new Map(references.institutions.map(item => [item.id, item.name]));
+  const accounts = references.accounts.filter(account => account.type !== "credit_card");
+  return <Card className="gap-1">
+    <CardHeader><CardTitle><h2>Suas contas</h2></CardTitle></CardHeader>
+    <CardContent aria-busy={loading}>{loading ? <ListSkeleton /> : !accounts.length ? <EmptyRegistration text="Nenhuma conta cadastrada." action="Cadastrar conta" /> : <ul className="divide-y divide-border">
+      {accounts.map(account => <li key={account.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
+        <div className="min-w-0">
+          <Link href={accountHref(account.id)} className="inline-flex min-h-11 max-w-full items-center text-sm font-medium underline-offset-4 [overflow-wrap:anywhere] hover:underline lg:min-h-0">{account.name}</Link>
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{[institutions.get(account.institutionId ?? ""), accountTypeLabel(account.type)].filter(Boolean).join(" · ")}</p>
+        </div>
+        <span className={`ml-auto text-right font-medium tabular-nums [overflow-wrap:anywhere] ${BigInt(account.balanceMinor) < 0n ? "text-destructive" : ""}`}>{formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
+      </li>)}
+    </ul>}</CardContent>
+  </Card>;
 }
 
-function Rows({ rows, empty, transactionActions, linkAccounts, linkCards }: { linkAccounts?: boolean; linkCards?: boolean; rows: (AccountOption | CategoryOption | TransactionOption)[]; empty: string; transactionActions?: { correct: (transaction: TransactionOption) => void; reverse: (transaction: TransactionOption) => void } }) {
-  const { accountHref } = useWorkspaceClient();
-  if (!rows.length) return linkAccounts || linkCards ? <Empty><EmptyDescription>{linkCards ? "Você ainda não cadastrou nenhum cartão." : "Você ainda não cadastrou nenhuma conta."}</EmptyDescription><Link href="/settings" className={buttonVariants({ variant: "outline", className: "mt-3" })}>{linkCards ? "Cadastrar cartão em configurações" : "Cadastrar conta em configurações"}</Link></Empty> : <EmptyInline text={empty} />;
-  return <ul className="divide-y divide-border">{rows.map(row => {
-    let title: string, detail: string, amount = "";
-    if ("balanceMinor" in row) { title = row.name; detail = `${row.type === "credit_card" ? "Cartão" : "Conta"} · ${row.currency}${row.type === "credit_card" && row.availableCreditMinor !== undefined ? ` · ${row.availableCreditMinor === null ? "Limite não definido" : `Limite disponível ${formatMinor(row.availableCreditMinor, row.currency)}`}` : ""}`; amount = formatMinor(row.balanceMinor, row.currency); }
-    else if ("occurredOn" in row) { title = row.description; detail = [formatDate(row.occurredOn), transactionKindLabel(row.kind), row.counterpartyName].filter(Boolean).join(" · "); amount = row.entries?.map(entry => entry.currency ? formatMinor(entry.amountMinor, entry.currency) : entry.amountMinor).join(" / ") ?? ""; }
-    else { title = row.name; detail = row.type === "income" ? "Categoria de receita" : "Categoria de despesa"; }
-    return <li id={"occurredOn" in row ? `transaction-${row.id}` : undefined} key={row.id} className="py-3">
-      <div className={linkAccounts ? "grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4" : "flex flex-wrap items-start justify-between gap-3"}><div className="min-w-0 flex-1 basis-36"><p className="break-words text-sm font-medium">{linkAccounts && "balanceMinor" in row ? <Link className="inline-flex min-h-11 max-w-full items-center font-medium text-primary underline-offset-4 hover:underline [overflow-wrap:anywhere]" href={accountHref(row.id)}><span>{title}</span></Link> : title}</p><p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{detail}</p>{"occurredOn" in row && <>{row.reviewStatus && row.reviewStatus !== "confirmed" && <Badge variant="outline" className="mt-2">Precisa revisar</Badge>}{row.notes && <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-muted-foreground">{row.notes}</p>}</>}</div>{amount && <div>{linkCards && <p className="mb-1 text-xs text-muted-foreground">Saldo do cartão</p>}<span className={`max-w-full break-words font-mono text-sm font-medium tabular-nums [overflow-wrap:anywhere] ${"balanceMinor" in row && BigInt(row.balanceMinor) < 0n ? "text-destructive" : "balanceMinor" in row && BigInt(row.balanceMinor) > 0n ? "text-success" : ""}`}>{amount}</span></div>}</div>
-      {transactionActions && "occurredOn" in row && <details className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm"><summary className="flex min-h-11 cursor-pointer items-center text-xs font-medium text-primary">Detalhes, revisões e vínculos</summary><div className="mt-3 grid gap-3 text-xs text-muted-foreground">
-        <p>O histórico preserva as revisões deste lançamento.</p>
-        <div><p className="font-medium text-foreground">Contas movimentadas</p>{row.entries?.map((entry, index) => <p key={`${entry.accountId}-${index}`} className="mt-1 flex flex-wrap justify-between gap-2 [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-words"><span>{entry.accountName}</span><span className="tabular-nums">{formatMinor(entry.amountMinor, entry.currency)}</span></p>)}</div>
-        {row.allocations?.length ? <div><p className="font-medium text-foreground">Categorias atuais</p>{row.allocations.map((allocation, index) => <p key={`${allocation.categoryId}-${index}`} className="mt-1 flex flex-wrap justify-between gap-2 [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-words"><span>{allocation.categoryName ?? "Sem categoria"}</span><span className="tabular-nums">{formatMinor(allocation.amountMinor, row.entries?.[0]?.currency ?? "BRL")}</span></p>)}</div> : null}
-        {(row.reversalOfTransactionId || row.reversedByTransactionIds?.length) && <div><p className="font-medium text-foreground">Vínculos</p>{row.reversalOfTransactionId && <a className="inline-flex min-h-11 max-w-full items-center font-medium text-primary underline-offset-4 hover:underline [overflow-wrap:anywhere]" href={`#transaction-${row.reversalOfTransactionId}`}>Reverte o lançamento {row.reversalOfTransactionId.slice(0, 8)}</a>}{row.reversedByTransactionIds?.map(id => <a key={id} className="mt-1 block inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline" href={`#transaction-${id}`}>Revertido pelo lançamento {id.slice(0, 8)}</a>)}</div>}
-        {!!row.revisions?.length && <div><p className="font-medium text-foreground">Revisões registradas</p><ol className="mt-1 grid gap-2">{row.revisions.map(revision => <li key={revision.id} className="border-l-2 border-primary/30 pl-2"><strong>Revisão {revision.revisionNumber}</strong> · {revision.reason}<br />Por {revision.actor} ({revision.source}) em {new Date(revision.createdAt).toLocaleString("pt-BR")}</li>)}</ol><p className="mt-2 text-muted-foreground">Consulte o motivo e a autoria de cada revisão acima.</p></div>}
-        <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => transactionActions.correct(row)}>Corrigir dados ou categoria</Button>{row.canReverse && <Button variant="outline" onClick={() => transactionActions.reverse(row)}>Cancelar lançamento</Button>}</div>
-      </div></details>}
-    </li>;
-  })}</ul>;
+function CardSection({ references, loading }: { references: References; loading: boolean }) {
+  const cards = references.accounts.filter(account => account.type === "credit_card");
+  const pending = references.statements.filter(statement => BigInt(statement.remainingMinor ?? "0") > 0n);
+  const next = dueStatements(pending).sort((a, b) => a.dueOn.localeCompare(b.dueOn));
+  return <Card className="gap-1">
+    <CardHeader><CardTitle><h2>Seus cartões</h2></CardTitle></CardHeader>
+    <CardContent aria-busy={loading}>{loading ? <ListSkeleton /> : !cards.length ? <EmptyRegistration text="Nenhum cartão cadastrado." action="Cadastrar cartão" /> : <ul className="divide-y divide-border">
+      {cards.map(card => {
+        const statement = next.find(item => item.cardAccountId === card.id);
+        const balance = BigInt(card.balanceMinor);
+        const used = balance < 0n ? -balance : 0n;
+        const available = card.availableCreditMinor == null ? null : BigInt(card.availableCreditMinor);
+        const limit = available === null ? null : available - balance;
+        const usedShare = limit !== null && limit > 0n ? Number(used * 1000n / limit) / 10 : null;
+        const money = (minor: bigint | string) => formatCurrencyMinor(minor.toString(), card.currency);
+        return <li key={card.id} className="grid gap-3 py-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] md:items-start md:gap-6">
+          <div className="min-w-0">
+            <p className="font-medium [overflow-wrap:anywhere]">{card.name}</p>
+            <p className="text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]">{balance > 0n ? `Crédito de ${money(balance)}` : `Dívida total ${money(used)}`}</p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">{statement ? <>{statement.status === "overdue" ? "Fatura venceu em" : "Fatura vence em"} <time dateTime={statement.dueOn}>{formatDate(statement.dueOn)}</time></> : "Sem fatura a pagar"}</p>
+            {statement && <p className={`font-medium tabular-nums [overflow-wrap:anywhere] ${statement.status === "overdue" ? "text-destructive" : ""}`}>{money(statement.remainingMinor ?? "0")}</p>}
+          </div>
+          <div className="grid min-w-0 gap-1.5 text-xs tabular-nums text-muted-foreground">
+            {available === null || limit === null ? <p>Limite não definido</p> : <>
+              <p className="flex flex-wrap justify-between gap-x-3"><span>Disponível <span className={available < 0n ? "text-destructive" : "text-foreground"}>{money(available)}</span></span><span>Limite {money(limit)}</span></p>
+              {usedShare !== null && <div role="meter" aria-label={`Limite usado de ${card.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, usedShare)} className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div className={`h-full rounded-full ${usedShare >= 100 ? "bg-destructive" : "bg-chart-1"}`} style={{ width: `${Math.min(100, usedShare)}%` }} />
+              </div>}
+            </>}
+          </div>
+        </li>;
+      })}
+    </ul>}</CardContent>
+  </Card>;
+}
+
+function EmptyRegistration({ text, action }: { text: string; action: string }) {
+  return <Empty><EmptyDescription>{text}</EmptyDescription><Link href="/settings" className={buttonVariants({ variant: "outline", className: "mt-3" })}>{action}</Link></Empty>;
 }
 
 function ExpenseForecasts({ forecasts, references, setForm, onRealize, onCancel, loading = false }: { loading?: boolean; forecasts: ExpenseForecastOption[]; references: References; setForm: (action: Action) => void; onRealize: (forecast: ExpenseForecastOption) => void; onCancel: (forecast: ExpenseForecastOption) => void }) {
-  const groups: [ExpenseForecastOption["status"], string][] = [["projected", "Projetadas"], ["realized", "Realizadas"], ["cancelled", "Canceladas"]];
-  return <Card id="previsoes" className="mt-6 scroll-mt-20"><CardHeader><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex flex-col gap-1"><CardTitle><h2>Previsões avulsas</h2></CardTitle><CardDescription>Compromissos esperados. Só alteram o saldo e as despesas quando realizados.</CardDescription></div><Button disabled={loading} onClick={() => setForm("forecast")}>Nova previsão</Button></div></CardHeader>
-    <CardContent className="grid gap-5">{groups.map(([status, title]) => {
-      const items = forecasts.filter(forecast => forecast.status === status).sort((a, b) => a.expectedOn.localeCompare(b.expectedOn));
-      return <section key={status} aria-labelledby={`forecast-${status}`}><div className="flex items-baseline gap-2"><h3 id={`forecast-${status}`} className="font-medium">{title}</h3><span className="text-xs tabular-nums text-muted-foreground">{loading ? "…" : `(${items.length})`}</span></div><div className="flow-root">{loading ? <ListSkeleton rows={1} /> : items.length ? <ul className="mt-2 divide-y divide-border">{items.map(forecast => {
-        const account = references.accounts.find(item => item.id === forecast.accountId);
-        const category = references.categories.find(item => item.id === forecast.categoryId);
-        return <li key={forecast.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate text-sm font-medium">{forecast.description}</p><p className="mt-1 text-xs text-muted-foreground">{formatDate(forecast.expectedOn)} · {account?.name ?? "Conta"} · {category?.name ?? "Sem categoria"}</p>{forecast.realizedTransactionId && <a className="mt-1 inline-block inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline text-xs" href={`/entries#transaction-${forecast.realizedTransactionId}`}>Ver despesa realizada</a>}</div><div className="flex max-w-full flex-wrap items-center gap-3"><strong className="break-words font-mono text-sm tabular-nums">{formatMinor(forecast.amountMinor, forecast.currency)}</strong>{status === "projected" && <div className="flex gap-1"><Button variant="outline" onClick={() => onRealize(forecast)}>Realizar</Button><Button variant="outline" onClick={() => onCancel(forecast)}>Cancelar</Button></div>}</div></li>;
-      })}</ul> : <p className="mt-2 text-sm text-muted-foreground">Nenhuma previsão {status === "projected" ? "projetada" : status === "realized" ? "realizada" : "cancelada"} neste período.</p>}</div></section>;
-    })}</CardContent>
+  const groups = ([["projected", "Pendentes"], ["realized", "Pagas"], ["cancelled", "Canceladas"]] as const).map(([status, title]) => ({
+    status, title, items: forecasts.filter(forecast => forecast.status === status).sort((a, b) => a.expectedOn.localeCompare(b.expectedOn)),
+  })).filter(group => group.items.length > 0);
+  return <Card id="previsoes" className="mt-6 scroll-mt-20">
+    <CardHeader className="flex flex-wrap items-start justify-between gap-4">
+      <div className="grid gap-1"><CardTitle><h2>Despesas previstas</h2></CardTitle><CardDescription>Entram no saldo quando você marcar como paga.</CardDescription></div>
+      <Button variant="outline" disabled={loading} onClick={() => setForm("forecast")}>Nova despesa prevista</Button>
+    </CardHeader>
+    <CardContent className="grid gap-5" aria-busy={loading}>
+      {loading ? <ListSkeleton rows={1} /> : !groups.length ? <p className="text-sm text-muted-foreground">Nenhuma despesa prevista neste período.</p> : groups.map(({ status, title, items }) => <section key={status} aria-labelledby={`forecast-${status}`}>
+        <h3 id={`forecast-${status}`} className="text-sm text-muted-foreground">{title}</h3>
+        <ul className="divide-y divide-border">{items.map(forecast => {
+          const account = references.accounts.find(item => item.id === forecast.accountId);
+          const category = references.categories.find(item => item.id === forecast.categoryId);
+          return <li key={forecast.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{forecast.description}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{formatDate(forecast.expectedOn)} · {account?.name ?? "Conta"} · {category?.name ?? "Sem categoria"}</p>
+              {forecast.realizedTransactionId && <a className="inline-flex min-h-11 items-center text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={`/entries#transaction-${forecast.realizedTransactionId}`}>Ver lançamento</a>}
+            </div>
+            <div className="flex max-w-full flex-wrap items-center gap-3">
+              <span className="break-words text-sm font-medium tabular-nums">{formatCurrencyMinor(forecast.amountMinor, forecast.currency)}</span>
+              {status === "projected" && <div className="flex gap-2"><Button variant="outline" onClick={() => onRealize(forecast)}>{actionLabels.realizeForecast}</Button><Button variant="ghost" onClick={() => onCancel(forecast)}>Cancelar</Button></div>}
+            </div>
+          </li>;
+        })}</ul>
+      </section>)}
+    </CardContent>
   </Card>;
 }

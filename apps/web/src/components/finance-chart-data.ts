@@ -12,6 +12,21 @@ export function chartCoordinate(value: bigint, maximum: bigint) {
   return maximum === 0n ? 0 : Number((value * 1_000_000n) / maximum) / 10_000;
 }
 
+/** Round axis values (1, 2, 2.5 or 5 times a power of ten) that contain every amount and zero. */
+export function axisTicks(minimum: bigint, maximum: bigint, count = 4) {
+  const low = minimum < 0n ? minimum : 0n, high = maximum > 0n ? maximum : 0n;
+  if (low === high) return [0n];
+  const target = (high - low + BigInt(count) - 1n) / BigInt(count);
+  let power = 1n;
+  while (power * 10n < target) power *= 10n;
+  const step = [power, power * 2n, ...(power % 10n === 0n ? [(power * 5n) / 2n] : []), power * 5n, power * 10n].find(value => value >= target)!;
+  const ticks: bigint[] = [];
+  for (let tick = -((-low + step - 1n) / step) * step; ; tick += step) {
+    ticks.push(tick);
+    if (tick >= high) return ticks;
+  }
+}
+
 export function monthlyChartData(series: FinanceSeriesPoint[], currency: string, financial = false, daily = false) {
   const dateFormat = new Intl.DateTimeFormat("pt-BR", daily
     ? { day: "2-digit", month: "2-digit", timeZone: "UTC" }
@@ -28,6 +43,22 @@ export function monthlyChartData(series: FinanceSeriesPoint[], currency: string,
     maximum,
     rows: rows.map(row => ({ ...row, income: chartCoordinate(BigInt(row.incomeMinor), maximum), expense: chartCoordinate(BigInt(row.expenseMinor), maximum) })),
   };
+}
+
+/** Round axis values in minor units, always including zero. */
+export function monthlyTicks(rows: { incomeMinor: string; expenseMinor: string }[]) {
+  const values = [0n, ...rows.flatMap(row => [BigInt(row.incomeMinor), BigInt(row.expenseMinor)])];
+  const min = values.reduce((a, b) => a < b ? a : b);
+  const max = values.reduce((a, b) => a > b ? a : b);
+  const rough = (max - min) / 4n;
+  let power = 100n;
+  while (power * 10n <= rough) power *= 10n;
+  const step = [10n, 20n, 25n, 50n, 100n].map(factor => power * factor / 10n).find(value => value >= rough)!;
+  const ticks: bigint[] = [];
+  for (let tick = -((-min + step - 1n) / step) * step; ; tick += step) {
+    ticks.push(tick);
+    if (tick >= max) return ticks;
+  }
 }
 
 export function amountChartData(rows: { label: string; amountMinor: string; fill?: string }[]) {

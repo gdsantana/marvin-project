@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lotBookSchema, accountWithBalanceSchema, categoryReportResponseSchema, createAccountSchema, createExpenseSchema, correctTransactionSchema, derivedMinorAmountSchema, minorAmountSchema, monthlySummarySchema, positiveMinorAmountSchema, reverseTransactionSchema, statementForecastEntrySchema, transactionAuditContextSchema, transactionCorrectionResponseSchema, transactionReversedResponseSchema } from "@finance/contracts";
+import { dailySpendingSchema, lotBookSchema, reportTrendsQuerySchema, reportTrendsSchema, accountWithBalanceSchema, categoryReportResponseSchema, createAccountSchema, createExpenseSchema, correctTransactionSchema, derivedMinorAmountSchema, minorAmountSchema, monthlySummarySchema, positiveMinorAmountSchema, reverseTransactionSchema, statementForecastEntrySchema, transactionAuditContextSchema, transactionCorrectionResponseSchema, transactionReversedResponseSchema } from "@finance/contracts";
 import {
   addMonths, DomainError, FinanceService, splitInstallments,
   type Statement,
@@ -218,6 +218,13 @@ test("receita, despesa, transferência, compra parcelada, reembolso, pagamento p
   const history = await service.transactionHistory("2026-10-01", "2026-10-31");
   assert.equal(history.find(item => item.kind === "expense")?.entries[0]?.accountName, "Corrente");
   assert.equal(history.find(item => item.kind === "expense")?.allocations[0]?.categoryName, "Casa");
+  const kinds = async (filter: Parameters<typeof service.transactionHistory>[2]) => (await service.transactionHistory("2026-10-01", "2026-10-31", filter)).map(item => item.kind);
+  assert.deepEqual(await kinds({ accountId: savings }), ["transfer"]);
+  assert.deepEqual(await kinds({ categoryId: expenseCategory }), ["expense"]);
+  assert.deepEqual(await kinds({ accountId: savings, categoryId: expenseCategory }), []);
+  assert.deepEqual((await service.transactionHistory("2026-10-01", "2026-10-31", { accountId: checking })), history);
+  await assert.rejects(service.transactionHistory("2026-10-01", "2026-10-31", { accountId: expenseCategory }), { code: "NOT_FOUND" });
+  await assert.rejects(service.transactionHistory("2026-10-01", "2026-10-31", { categoryId: savings }), { code: "NOT_FOUND" });
 
   const entryCountBeforePreview = repository.entries.length;
   const preview = await service.previewTransaction({ ...metadata, operation: "expense", accountId: checking, amountMinor: "2500", paymentMethod: "pix", allocations: [{ categoryId: expenseCategory, amountMinor: "2500" }] });
@@ -299,6 +306,10 @@ test("previsão avulsa só altera saldo no fluxo idempotente de realização; co
   const revised = (await service.transactionHistory("2026-10-01", "2026-10-31")).find(item => item.id === expense.value.id)!;
   assert.equal(revised.description, "Lunch"); assert.equal(revised.notes, "Revisão posterior");
   assert.deepEqual(revised.revisions.map(item => item.revisionNumber), [1, 2]);
+  const matching = async (filter: Parameters<typeof service.transactionHistory>[2]) => (await service.transactionHistory("2026-10-01", "2026-10-31", filter)).map(item => item.id);
+  assert.deepEqual(await matching({ search: " LÚNCH " }), [expense.value.id]);
+  assert.deepEqual(await matching({ search: "revisao" }), [expense.value.id]);
+  assert.deepEqual(await matching({ search: "inexistente" }), []);
   assert.equal((await service.monthlyReport("2026-10-01", "2026-10-31")).BRL?.expenseMinor, "3000");
 
   const reversed = await service.reverseTransaction({ transactionId: expense.value.id, occurredOn: "2026-10-27", reason: "Lançado em duplicidade" }, "reverse-expense", { actor: "owner", source: "manual" });
@@ -392,6 +403,9 @@ test("reembolso de cartão usa data postada e alocações efetivas também no pr
   const detail = await service.statementDetail(preview.statementId ?? [...repository.statements.values()].find(item => item.closingOn === "2026-11-20")!.id);
   assert.equal(detail.items.find(item => item.sourceTransactionId === refund.value.id)?.amountMinor, -2000n);
   assert.deepEqual((await service.transactionHistory("2026-10-01", "2026-10-31")).find(item => item.id === refund.value.id)?.allocations.map(item => [item.categoryId, item.amountMinor]), [[categoryB, 2000n]]);
+  const byCategory = async (categoryId: string) => (await service.transactionHistory("2026-10-01", "2026-10-31", { categoryId })).map(item => item.id);
+  assert.equal((await byCategory(categoryA)).includes(purchase.value.transaction.id), false);
+  assert.equal((await byCategory(categoryB)).includes(purchase.value.transaction.id), true);
 });
 
 
@@ -995,4 +1009,62 @@ test("a composição separa conta corrente da poupança na data do relatório", 
   assert.equal(after.checkingCashMinor, "40000");
   assert.equal(after.bankCashMinor, "120000");
   assert.equal(after.knownFinancialWealthMinor, "130000");
+});
+
+test("tendências mensais e gastos diários reconciliam com os relatórios existentes", async () => {
+  const repository = new MemoryRepository(), service = new FinanceService(repository);
+  const base = { currency: "BRL" as const, openingDate: "2026-08-01", institutionId: null };
+  const bank = await service.createAccount({ ...base, name: "Conta", type: "checking", openingBalanceMinor: 100000n }, "trend-bank");
+  const card = await service.createAccount({ ...base, name: "Cartão", type: "credit_card", openingBalanceMinor: 0n, cardSettings: { creditLimitMinor: null, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, "trend-card");
+  const home = await service.createCategory({ name: "Casa", type: "expense", parentId: null }, "trend-home");
+  const food = await service.createCategory({ name: "Mercado", type: "expense", parentId: null }, "trend-food");
+  const salary = await service.createCategory({ name: "Salário", type: "income", parentId: null }, "trend-salary");
+  await service.createIncome({ ...metadata, occurredOn: "2026-09-05", accountId: bank, categoryId: salary, amountMinor: "50000" }, "trend-income");
+  const split = await service.createExpense({ ...metadata, occurredOn: "2026-09-10", accountId: bank, amountMinor: "3001", paymentMethod: "pix",
+    allocations: [{ categoryId: home, amountMinor: "2000" }, { categoryId: food, amountMinor: "1001" }] }, "trend-split");
+  await service.createCreditPurchase({ ...metadata, occurredOn: "2026-10-02", cardAccountId: card, totalAmountMinor: "10000", installmentCount: 3, allocations: [{ categoryId: home, amountMinor: "10000" }] }, "trend-purchase");
+  await service.createRefund({ ...metadata, occurredOn: "2026-10-04", originalTransactionId: split.value.id, amountMinor: "3001", accountId: bank }, "trend-refund");
+  const cancelled = await service.createExpense({ ...metadata, occurredOn: "2026-10-04", accountId: bank, amountMinor: "777", paymentMethod: "debit", allocations: [{ categoryId: food, amountMinor: "777" }] }, "trend-cancelled");
+  await service.reverseTransaction({ transactionId: cancelled.value.id, occurredOn: "2026-10-05", reason: "Duplicada" }, "trend-reversal", { actor: "owner", source: "manual" });
+
+  const loads = repository.reportingLoadCount;
+  const trends = reportTrendsSchema.parse(await service.reportTrends("2026-08-01", "2026-10-31"));
+  assert.equal(repository.reportingLoadCount, loads + 1);
+  assert.deepEqual(trends.map(({ from, to }) => [from, to]), [["2026-08-01", "2026-08-31"], ["2026-09-01", "2026-09-30"], ["2026-10-01", "2026-10-31"]]);
+  for (const month of trends) {
+    assert.deepEqual(month.categories, await service.categoryReport(month.from, month.to));
+    assert.equal(month.investments, undefined);
+  }
+  assert.deepEqual(trends[0]!.categories, []);
+  assert.equal(trends[2]!.categories.find(row => row.categoryId === food)?.expenseMinor, "-1001");
+
+  assert.deepEqual(dailySpendingSchema.parse(await service.dailySpending("2026-09-01", "2026-10-31")), [
+    { date: "2026-09-10", expenseMinor: "3001" }, { date: "2026-10-02", expenseMinor: "10000" }, { date: "2026-10-04", expenseMinor: "-3001" },
+  ]);
+  assert.equal((await service.monthlyReport("2026-10-01", "2026-10-31")).BRL?.expenseMinor, "6999");
+});
+
+test("tendências separam aportes de despesas e acompanham o patrimônio de cada mês", async () => {
+  const service = new FinanceService(new MemoryRepository());
+  const base = { currency: "BRL" as const, openingDate: "2026-08-01", institutionId: null };
+  const bank = await service.createAccount({ ...base, name: "Conta", type: "checking", openingBalanceMinor: 500000n }, "wealth-bank");
+  const institutionId = await service.createInstitution({ name: "Corretora" }, "wealth-institution");
+  const broker = await service.createAccount({ ...base, institutionId, name: "Corretora", type: "investment", openingBalanceMinor: 0n, openingInvestments: { stocks: "200000" } }, "wealth-broker");
+  await service.createTransfer({ ...metadata, occurredOn: "2026-09-10", fromAccountId: bank, toAccountId: broker, amountMinor: "150000" }, "wealth-in");
+  await service.createTransfer({ ...metadata, occurredOn: "2026-10-10", fromAccountId: broker, toAccountId: bank, amountMinor: "50000" }, "wealth-out");
+  const trends = await service.reportTrends("2026-08-01", "2026-10-31");
+  assert.deepEqual(trends.map(row => [row.investments?.contributionMinor, row.investments?.cashReturnMinor, row.investments?.investedMinor, row.investments?.knownFinancialWealthMinor]), [
+    ["0", "0", "200000", "700000"], ["150000", "0", "200000", "700000"], ["0", "50000", "200000", "700000"],
+  ]);
+  assert.deepEqual(await service.dailySpending("2026-08-01", "2026-10-31"), []);
+  for (const month of trends) {
+    const summary = await service.monthlySummary(month.from, month.to);
+    assert.equal(month.investments?.knownFinancialWealthMinor, summary.investments?.knownFinancialWealthMinor);
+  }
+});
+
+test("consulta de tendências limita o intervalo a 24 meses", () => {
+  assert.equal(reportTrendsQuerySchema.safeParse({ from: "2025-01-01", to: "2026-12-31" }).success, true);
+  assert.equal(reportTrendsQuerySchema.safeParse({ from: "2024-12-31", to: "2026-12-01" }).success, false);
+  assert.equal(reportTrendsQuerySchema.safeParse({ from: "2026-12-31", to: "2026-12-01" }).success, false);
 });

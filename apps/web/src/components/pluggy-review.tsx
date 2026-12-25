@@ -286,11 +286,11 @@ export function PluggyReviewPreviewPanel({ preview, candidates, accounts, catego
       <dl className="grid gap-2 text-sm">
         {impact.entries.map((entry, index) => <div key={`${entry.accountId}-${index}`} className="flex min-w-0 flex-wrap justify-between gap-x-3">
           <dt className="break-words">{accounts.find(account => account.id === entry.accountId)?.name ?? "Conta vinculada"}</dt>
-          <dd className="min-w-0 break-words font-mono tabular-nums">{formatCurrencyMinor(entry.amountMinor, "BRL")}</dd>
+          <dd className="min-w-0 break-words tabular-nums">{formatCurrencyMinor(entry.amountMinor, "BRL")}</dd>
         </div>)}
         {impact.allocations.map((allocation, index) => <div key={`${allocation.categoryId}-${index}`} className="flex min-w-0 flex-wrap justify-between gap-x-3">
           <dt className="break-words">{categories.find(category => category.id === allocation.categoryId)?.name ?? "Sem categoria"}</dt>
-          <dd className="min-w-0 break-words font-mono tabular-nums">{formatCurrencyMinor(allocation.amountMinor, "BRL")}</dd>
+          <dd className="min-w-0 break-words tabular-nums">{formatCurrencyMinor(allocation.amountMinor, "BRL")}</dd>
         </div>)}
       </dl>
       {installment && impact.installments?.length === 1 && <p className="text-sm text-muted-foreground">
@@ -311,7 +311,7 @@ function ObservationDetails({ observation, accountName }: { observation: Observa
   return <div className="grid gap-2 border-t pt-3">
     <div className="flex min-w-0 flex-wrap justify-between gap-x-3 gap-y-1">
       <h3 className="min-w-0 break-words font-medium">{observation.description}</h3>
-      <strong className="min-w-0 break-words font-mono tabular-nums">{formatCurrencyMinor(observation.amountMinor, "BRL")}</strong>
+      <strong className="min-w-0 break-words tabular-nums">{formatCurrencyMinor(observation.amountMinor, "BRL")}</strong>
     </div>
     <p className="break-words text-sm text-muted-foreground">
       {accountName && <>{accountName} · </>}

@@ -20,6 +20,7 @@ test("login route rejects missing credentials and origins, sets secure cookies, 
       return status === "authenticated" ? { status, token: "test-token", csrfToken: "csrf" } : { status };
     },
     async readSession() { return null; },
+    async readOwnerPreferences() { return null; },
     async updateDashboardPreferences() { return null; },
     async revokeSession() {},
   };

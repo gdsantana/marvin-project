@@ -190,6 +190,10 @@ export const createStatementAdjustmentSchema = transactionMetadataSchema.extend(
 export type CreateStatementAdjustmentInput = z.infer<typeof createStatementAdjustmentSchema>;
 export const payStatementSchema = transactionMetadataSchema.extend({ statementId: idSchema, fromAccountId: idSchema, amountMinor: positiveMinorAmountSchema });
 export const reportQuerySchema = z.object({ from: dateSchema, to: dateSchema, currency: currencySchema.optional() }).refine(value => value.from <= value.to, { path: ["to"], message: "A data final deve ser igual ou posterior à inicial" });
+export const transactionFilterSchema = z.object({
+  accountId: idSchema.optional(), categoryId: idSchema.optional(), search: z.string().trim().min(1).max(100).optional(),
+});
+export type TransactionFilter = z.infer<typeof transactionFilterSchema>;
 export const idempotentRequestSchema = z.object({ idempotencyKey: idempotencyKeySchema });
 
 export const accountWithBalanceSchema = accountSchema.extend({
@@ -289,6 +293,22 @@ export const monthlySummarySchema = z.object({
   incomeMinorByCurrency: z.record(currencyMapKeySchema, derivedMinorAmountSchema), expenseMinorByCurrency: z.record(currencyMapKeySchema, derivedMinorAmountSchema),
 });
 export const monthlySeriesSchema = z.array(monthlySummarySchema);
+export const maxReportTrendMonths = 24;
+export const reportTrendsQuerySchema = reportQuerySchema.refine(({ from, to }) => {
+  const month = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+  return month(to) - month(from) < maxReportTrendMonths;
+}, { path: ["to"], message: `Consulte até ${maxReportTrendMonths} meses por vez` });
+export const reportTrendsSchema = z.array(z.object({
+  from: dateSchema, to: dateSchema, categories: categoryReportSchema,
+  investments: z.object({
+    knownFinancialWealthMinor: derivedMinorAmountSchema, investedMinor: derivedMinorAmountSchema, incomplete: z.boolean(),
+    contributionMinor: derivedMinorAmountSchema, cashReturnMinor: derivedMinorAmountSchema,
+    incomeMinor: derivedMinorAmountSchema, realizedMinor: derivedMinorAmountSchema,
+  }).optional(),
+}));
+export type ReportTrend = z.infer<typeof reportTrendsSchema>[number];
+export const dailySpendingSchema = z.array(z.object({ date: dateSchema, expenseMinor: derivedMinorAmountSchema }));
+export type DailySpending = z.infer<typeof dailySpendingSchema>[number];
 export const statementForecastEntrySchema = z.object({ statementId: idSchema, dueOn: dateSchema, billedMinor: derivedMinorAmountSchema, paidMinor: derivedMinorAmountSchema, remainingMinor: derivedMinorAmountSchema });
 export const statementForecastSchema = z.record(currencyMapKeySchema, z.array(statementForecastEntrySchema));
 export const createdIdResponseSchema = z.object({ id: idSchema });
@@ -301,12 +321,15 @@ export const createdIdResponseSchemaEnvelope = responseSchema(createdIdResponseS
 export const institutionsResponseSchema = responseSchema(z.array(institutionSchema));
 export const accountsResponseSchema = responseSchema(z.array(accountWithBalanceSchema));
 export const categoriesResponseSchema = responseSchema(z.array(categorySchema));
+export const dashboardPreferencesResponseSchema = responseSchema(dashboardPreferencesSchema);
 export const transactionsResponseSchema = responseSchema(z.array(transactionResponseSchema));
 export const monthlyReportResponseSchema = responseSchema(monthlyReportSchema);
 export const spendingReportResponseSchema = responseSchema(spendingReportSchema);
 export const categoryReportResponseSchema = responseSchema(categoryReportSchema);
 export const monthlySummaryResponseSchema = responseSchema(monthlySummarySchema);
 export const monthlySeriesResponseSchema = responseSchema(monthlySeriesSchema);
+export const reportTrendsResponseSchema = responseSchema(reportTrendsSchema);
+export const dailySpendingResponseSchema = responseSchema(dailySpendingSchema);
 export const statementForecastResponseSchema = responseSchema(statementForecastSchema);
 export const statementsResponseSchema = responseSchema(z.array(statementDetailSchema));
 export const statementResponseSchema = responseSchema(statementDetailSchema);

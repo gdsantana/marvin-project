@@ -42,3 +42,8 @@ test("transactions on the same date retain the API creation-time order", () => {
   const sameDay = ["newest", "middle", "oldest"].map(id => ({ ...rows[0]!, id }));
   assert.deepEqual(filterTransactions(sameDay, {}).map(row => row.id), ["newest", "middle", "oldest"]);
 });
+
+test("transactions without a category can be filtered", () => {
+  const loose = { ...rows[0]!, id: "loose", allocations: [{ categoryId: null, categoryName: null, categoryType: null, amountMinor: "-100" }] };
+  assert.deepEqual(filterTransactions([...rows, loose], { categoryId: "none" }).map(row => row.id), ["loose"]);
+});

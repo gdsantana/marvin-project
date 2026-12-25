@@ -35,6 +35,13 @@ export function percentChangeBasisPoints(before: bigint, after: bigint): bigint 
   return ((after - before) * 10000n) / (before < 0n ? -before : before);
 }
 
+/** One decimal place, rounded half up. */
+export function formatPercent(basisPoints: bigint) {
+  const absolute = basisPoints < 0n ? -basisPoints : basisPoints;
+  const tenths = (absolute + 5n) / 10n;
+  return `${basisPoints < 0n && tenths ? "−" : ""}${tenths / 10n}${tenths % 10n ? `,${tenths % 10n}` : ""}%`;
+}
+
 export function todayCivil(now = new Date()) {
   const parts = new Intl.DateTimeFormat("en", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
   const part = (type: string) => parts.find(item => item.type === type)!.value;

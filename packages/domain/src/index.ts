@@ -9,7 +9,7 @@ import type {
   AccountType, InvestmentFlow, InvestmentPosition, InvestmentPositionInput, Portfolio, InvestmentScope, InvestmentSummary, CreateAccountInput,
   CreateStatementAdjustmentInput, CreateCashbackInput, CreateCreditPurchaseInput, CreateExpenseInput, CreateIncomeInput, CreateRefundInput,
   AllocateOpeningDebtInput, CreateStatementInput, CreateTransferInput, DomainErrorCode, PayStatementInput,
-  PreviewTransactionInput, PreviewTransactionOutput, CreateExpenseForecastInput, CategoryReport, SpendingReport,
+  PreviewTransactionInput, PreviewTransactionOutput, CreateExpenseForecastInput, CategoryReport, DailySpending, ReportTrend, SpendingReport,
   RealizeExpenseForecastInput, CorrectTransactionInput, ReverseTransactionInput, TransactionAuditContext,
 } from "@finance/contracts";
 
@@ -120,6 +120,20 @@ export function addMonths(date: string, months: number, day: number): string {
   return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
 }
 
+function reportPeriods(from: string, to: string, startDay = 1): { from: string; to: string }[] {
+  const periods = [];
+  let start = from;
+  while (start <= to) {
+    const { to: end } = financialCycleAt(start, startDay);
+    periods.push({ from: start, to: end > to ? to : end });
+    if (end >= to) break;
+    const next = new Date(`${end}T00:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    start = next.toISOString().slice(0, 10);
+  }
+  return periods;
+}
+
 function dueDate(closingOn: string, closingDay: number, dueDay: number): string {
   const dueInClosingMonth = addMonths(closingOn, 0, dueDay);
   return dueDay <= closingDay ? addMonths(dueInClosingMonth, 1, dueDay) : dueInClosingMonth;
@@ -204,6 +218,8 @@ function mergePortfolio(total: Portfolio, current: Portfolio) {
     }
   }
 }
+
+const searchable = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export class FinanceService {
   constructor(private readonly repository: FinanceRepository) {}
@@ -419,7 +435,7 @@ export class FinanceService {
       if (purpose?.reserveNetPrincipalMinor !== undefined || purpose?.strategicNetPrincipalMinor !== undefined)
         fail("CONFLICT", "Use Corrigir posição para confirmar o principal líquido de cada finalidade.");
       if (latest && input.toPurpose === "strategic" && latest.byCategory[category] === undefined && !completePosition(account, latest))
-        fail("CONFLICT", "Confirme o saldo estratégico desta classe em Corrigir posição antes de devolver valores.");
+        fail("CONFLICT", "Confirme o saldo de longo prazo desta classe em Corrigir posição antes de devolver valores.");
       const byCategory = { ...(latest?.byCategory ?? account.openingInvestments) };
       const reserveByCategory = { ...purpose?.reserveByCategory };
       const liquidity = { ...purpose?.liquidity };
@@ -876,7 +892,11 @@ export class FinanceService {
 
   async listCategories(): Promise<Category[]> { return this.repository.transaction(tx => tx.categories.list()); }
 
-  async transactionHistory(from: string, to: string): Promise<Array<Omit<Transaction, "idempotencyKey"> & {
+  /**
+   * Filters look at the effective transaction, after corrections. An account matches either side of a transfer,
+   * and search ignores case and accents in description, counterparty and notes.
+   */
+  async transactionHistory(from: string, to: string, filter: { accountId?: UUID; categoryId?: UUID; search?: string } = {}): Promise<Array<Omit<Transaction, "idempotencyKey"> & {
     entries: Array<Entry & { accountName: string; accountType: Account["type"]; currency: string }>;
     allocations: Array<{ id?: UUID; categoryId: UUID | null; amountMinor: Minor; categoryName: string | null; categoryType: Category["type"] | null }>;
     revisions: Array<Pick<TransactionRevision, "id" | "revisionNumber" | "reason" | "actor" | "source" | "createdAt">>;
@@ -884,17 +904,22 @@ export class FinanceService {
     reversalOfTransactionId: UUID | null; reversedByTransactionIds: UUID[]; canReverse: boolean;
   }>> {
     return this.repository.transaction(async tx => {
+      if (filter.accountId) await this.requireAccount(tx, filter.accountId);
+      if (filter.categoryId && !await tx.categories.get(filter.categoryId)) return fail("NOT_FOUND", "Categoria não encontrada");
+      const search = filter.search ? searchable(filter.search.trim()) : "";
       const result = [];
       const linked = new Set((await tx.investments.events()).map(row => row.transferId));
       const allTransactions = await tx.transactions.list("0001-01-01", "9999-12-31");
       for (const transaction of allTransactions.filter(item => item.occurredOn >= from && item.occurredOn <= to)) {
         const revisions = await tx.revisions.listByTransaction(transaction.id);
         const effectiveMetadata = revisions.reduce((value, revision) => ({ ...value, ...revision.metadata }), transaction);
+        if (search && ![effectiveMetadata.description, effectiveMetadata.counterpartyName, effectiveMetadata.notes].some(text => text && searchable(text).includes(search))) continue;
         const entries = [];
         for (const entry of await tx.entries.listByTransaction(transaction.id)) {
           const account = await this.requireAccount(tx, entry.accountId);
           entries.push({ ...entry, accountName: account.name, accountType: account.type, currency: account.currency });
         }
+        if (filter.accountId && !entries.some(entry => entry.accountId === filter.accountId)) continue;
         const allocations: Array<{ id?: UUID; categoryId: UUID | null; amountMinor: Minor; categoryName: string | null; categoryType: Category["type"] | null }> = [];
         const allocationRevision = [...revisions].reverse().find(revision => revision.allocations !== null);
         for (const allocation of allocationRevision?.allocations ?? await tx.allocations.listByTransaction(transaction.id)) {
@@ -902,6 +927,7 @@ export class FinanceService {
           const allocationId = (allocation as { id?: unknown }).id;
           allocations.push({ ...(typeof allocationId === "string" ? { id: allocationId } : {}), categoryId: allocation.categoryId, amountMinor: allocation.amountMinor, categoryName: category?.name ?? null, categoryType: category?.type ?? null });
         }
+        if (filter.categoryId && !allocations.some(allocation => allocation.categoryId === filter.categoryId)) continue;
         const { idempotencyKey: _idempotencyKey, ...publicTransaction } = effectiveMetadata;
         const reversedByTransactionIds = allTransactions.filter(item => item.kind === "adjustment" && item.relatedTransactionId === transaction.id).map(item => item.id);
         const hasRefund = allTransactions.some(item => item.kind === "refund" && item.relatedTransactionId === transaction.id);
@@ -976,15 +1002,51 @@ export class FinanceService {
   async categoryReport(from: string, to: string): Promise<CategoryReport[]> {
     return this.repository.transaction(async tx => {
       const data = await tx.reporting.load();
-      const categories = new Map(data.categories.map(category => [category.id, category.name]));
-      const grouped = new Map<string, { currency: "BRL"; categoryId: UUID | null; categoryName: string | null; income: bigint; expense: bigint }>();
-      for (const row of this.economicProjection(data)) {
-        if (row.date < from || row.date > to) continue;
-        const key = `${row.currency}:${row.categoryId ?? "uncategorized"}`;
-        const group = grouped.get(key) ?? { currency: row.currency, categoryId: row.categoryId, categoryName: row.categoryId ? categories.get(row.categoryId) ?? null : null, income: 0n, expense: 0n };
-        group.income += row.income; group.expense += row.expense; grouped.set(key, group);
+      return this.categoryTotals(data, this.economicProjection(data), from, to);
+    });
+  }
+
+  private categoryTotals(data: ReportingData, projection: ReturnType<FinanceService["economicProjection"]>, from: string, to: string): CategoryReport[] {
+    const categories = new Map(data.categories.map(category => [category.id, category.name]));
+    const grouped = new Map<string, { currency: "BRL"; categoryId: UUID | null; categoryName: string | null; income: bigint; expense: bigint }>();
+    for (const row of projection) {
+      if (row.date < from || row.date > to) continue;
+      const key = `${row.currency}:${row.categoryId ?? "uncategorized"}`;
+      const group = grouped.get(key) ?? { currency: row.currency, categoryId: row.categoryId, categoryName: row.categoryId ? categories.get(row.categoryId) ?? null : null, income: 0n, expense: 0n };
+      group.income += row.income; group.expense += row.expense; grouped.set(key, group);
+    }
+    return [...grouped.values()].map(({ income, expense, ...row }) => ({ ...row, incomeMinor: income.toString(), expenseMinor: expense.toString(), netMinor: (income - expense).toString() }));
+  }
+
+  async reportTrends(from: string, to: string): Promise<ReportTrend[]> {
+    return this.repository.transaction(async tx => {
+      const data = await tx.reporting.load(), projection = this.economicProjection(data);
+      const result: ReportTrend[] = [];
+      for (const period of reportPeriods(from, to)) {
+        const wealth = BigInt(this.summaryFromData(data, projection, period.from, period.to).balancesByCurrency.BRL ?? 0);
+        const investments = await this.investmentSummary(tx, data, period.from, period.to, projection, wealth);
+        result.push({
+          ...period, categories: this.categoryTotals(data, projection, period.from, period.to),
+          ...(investments?.accounts.length ? { investments: {
+            knownFinancialWealthMinor: investments.knownFinancialWealthMinor, incomplete: investments.portfolio.incomplete,
+            investedMinor: (BigInt(investments.portfolio.strategic.amountMinor) + BigInt(investments.portfolio.reserve.amountMinor)).toString(),
+            contributionMinor: investments.consolidated.contributionMinor, cashReturnMinor: investments.consolidated.cashReturnMinor,
+            incomeMinor: investments.consolidated.activity?.incomeMinor ?? "0", realizedMinor: investments.consolidated.activity?.realizedMinor ?? "0",
+          } } : {}),
+        });
       }
-      return [...grouped.values()].map(({ income, expense, ...row }) => ({ ...row, incomeMinor: income.toString(), expenseMinor: expense.toString(), netMinor: (income - expense).toString() }));
+      return result;
+    });
+  }
+
+  async dailySpending(from: string, to: string): Promise<DailySpending[]> {
+    return this.repository.transaction(async tx => {
+      const days = new Map<string, Minor>();
+      for (const row of this.economicProjection(await tx.reporting.load())) {
+        if (row.expense === 0n || row.date < from || row.date > to) continue;
+        days.set(row.date, (days.get(row.date) ?? 0n) + row.expense);
+      }
+      return [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, amount]) => ({ date, expenseMinor: amount.toString() }));
     });
   }
 
@@ -1035,16 +1097,7 @@ export class FinanceService {
   async monthlySeries(from: string, to: string, cycleStartDay = 1) {
     return this.repository.transaction(async tx => {
       const data = await tx.reporting.load(), projection = this.economicProjection(data);
-      const result = [];
-      let start = from;
-      while (start <= to) {
-        const { to: end } = financialCycleAt(start, cycleStartDay);
-        result.push(this.summaryFromData(data, projection, start, end > to ? to : end));
-        if (end >= to) break;
-        const next = new Date(`${end}T00:00:00Z`);
-        next.setUTCDate(next.getUTCDate() + 1);
-        start = next.toISOString().slice(0, 10);
-      }
+      const result = reportPeriods(from, to, cycleStartDay).map(period => this.summaryFromData(data, projection, period.from, period.to));
       return result;
     });
   }

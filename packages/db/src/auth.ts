@@ -53,6 +53,13 @@ export function createAuthRepository(db: Database) {
         dashboardPreferences: { cycleStartDay: row.cycleStartDay, periodMode: row.periodMode },
       } : null;
     },
+    /** The database allows a single owner, so service clients read that profile without a session. */
+    async readOwnerPreferences(): Promise<DashboardPreferences | null> {
+      const result = await db.execute<DashboardPreferences>(sql`
+        SELECT financial_cycle_start_day AS "cycleStartDay", dashboard_period_mode AS "periodMode"
+        FROM auth_users WHERE is_active`);
+      return result.rows[0] ?? null;
+    },
     async updateDashboardPreferences(userId: string, update: Partial<DashboardPreferences>): Promise<DashboardPreferences | null> {
       const result = await db.execute<DashboardPreferences>(sql`
         UPDATE auth_users SET

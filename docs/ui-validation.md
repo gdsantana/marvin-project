@@ -204,3 +204,16 @@ VISUAL_ISOLATED=1 PLAYWRIGHT_MODULE=/caminho/node_modules/playwright/package.jso
 ```
 
 O servidor deve estar isolado, sem credenciais de banco pessoal, como no roteiro de transições acima.
+
+## Relatórios da issue #32 — 2026-12-25
+
+Dados fictícios da demonstração e APIs sintéticas, em Chromium.
+
+- Tela mensal em 390, 1024 e 1440 px e anual em 390 e 1440 px, sem rolagem horizontal nem erro de página. Capturas em [screenshots/issue-32](screenshots/issue-32).
+- Em 390 e 1440 px, a categoria abre por teclado, o total do diálogo coincide com o relatório, Escape devolve o foco à categoria e o link abre Transações com categoria e período filtrados. Em 1440 px, também foram acionados o fluxo do dinheiro e uma célula do detalhamento mensal.
+- Os itens abaixo foram repetidos em 25/12/2026 sobre a revisão da interface, com os tokens e textos dela aplicados a Relatórios. As capturas são dessa versão.
+- `scripts/validate-visual.ts`: todos os cenários passaram em 390 e 1440 px.
+- `scripts/validate-demo.mjs`: a primeira execução, em paralelo com o roteiro visual, excedeu o tempo em Configurações. As três seguintes passaram em 390 e 1440 px.
+- `scripts/validate-loading-layout.cjs`: não aprovado. Contas, Cartões e Faturas ficam estáveis; as outras seis rotas falham nas duas larguras, inclusive Relatórios, que ainda desloca blocos quando a quantidade de categorias difere da reserva.
+
+Não houve teste em dispositivo físico nem com leitor de tela.

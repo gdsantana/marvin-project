@@ -128,6 +128,8 @@ Issue: [#25](https://github.com/gdsantana/marvin-project/issues/25).
 
 ### Finalidade das posições agregadas (#63)
 
+Atualização de 25/12/2026: a interface e o MCP passaram a chamar a carteira estratégica de "Carteira de longo prazo". O identificador `strategic` permanece na API e no banco.
+
 O extrato continua agregado por conta, data e classe. Os valores da carteira estratégica e da reserva são informados separadamente, mesmo quando ambos pertencem à mesma classe. A reserva tem liquidez declarada. Essa granularidade permite reclassificar parte da renda fixa sem criar ativos fictícios. A posição é uma fotografia completa da classificação naquela data. A finalidade anterior não determina automaticamente o valor da reserva no próximo extrato.
 
 Para a visão patrimonial, o caixa do extrato substitui o caixa da corretora até aquela data. Somam-se os lançamentos posteriores e as posições vigentes uma única vez. O saldo contábil continua independente. O rendimento acumulado em reais pode vir do extrato ou da diferença entre saldo e principal líquido confirmado por finalidade. A variação entre extratos inclui fluxos e não determina o ganho. Essa decisão não estabelece política de custo por lote nem taxa de retorno anualizada.
