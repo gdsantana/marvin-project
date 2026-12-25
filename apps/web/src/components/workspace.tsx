@@ -5,8 +5,9 @@ import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
 import { ArrowLeftIcon } from "lucide-react";
+import { z } from "zod";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
+import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, reportQuerySchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -31,6 +32,7 @@ import { TransactionList } from "./transaction-list";
 import { SpendingBreakdown } from "./spending-breakdown";
 import { ReportsDashboard } from "./reports-dashboard";
 import { ReportCommitments } from "./report-commitments";
+import { reportRangeFor } from "./reports-data";
 import { ActionDialog, type PluggyDuplicateMatch } from "./action-dialog";
 import { settingsActions, accountTypeLabel, actionLabels, canPayStatement, dueStatements, openingDebtCards, statementStatusLabel, type Section, type Action, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
 import { useRouter } from "next/navigation";
@@ -64,6 +66,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const [spendingRange, setSpendingRange] = useState<ReportRange>("month");
   const [statementRange, setStatementRange] = useState<ReportRange | DateRange>("month");
   const [entryRange, setEntryRange] = useState<ReportRange | DateRange>("month");
+  const [entryCategory, setEntryCategory] = useState("");
   const historyPeriod = useMemo(() => {
     const selection = section === "entries" ? entryRange : section === "statements" ? statementRange : "month";
     return typeof selection === "string" ? reportPeriod(selection) : selection;
@@ -104,6 +107,13 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     setMessage("");
     setDuplicate(null);
     setPluggyReviewId(section === "settings" ? new URLSearchParams(window.location.search).get("pluggyReview") : null);
+    if (section === "entries") {
+      const link = new URLSearchParams(window.location.search);
+      const category = z.union([z.uuid(), z.literal("none")]).safeParse(link.get("category"));
+      const period = reportQuerySchema.safeParse({ from: link.get("from"), to: link.get("to") });
+      setEntryCategory(category.success ? category.data : "");
+      if (period.success) setEntryRange(reportRangeFor(period.data));
+    }
     setNewTransactionIds([]);
     setForm(null);
     setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined);
@@ -543,18 +553,18 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           </div> : <AccountSection loading={referencesLoading} references={references} />)}
           {section === "cards" && <CardSection loading={referencesLoading} references={references} />}
           {section === "entries" && <>
-            <TransactionList loading={historyLoading} newTransactionIds={newTransactionIds} rows={references.transactions} transactionActions={{ correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
+            <TransactionList key={entryCategory} initialCategoryId={entryCategory} loading={historyLoading} newTransactionIds={newTransactionIds} rows={references.transactions} transactionActions={{ correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
             <ExpenseForecasts loading={historyLoading} forecasts={forecasts} references={references} setForm={setForm} onRealize={forecast => openForecastAction("realizeForecast", forecast)} onCancel={forecast => openForecastAction("cancelForecast", forecast)} />
           </>}
           {section === "statements" && <StatementSection loading={historyLoading} rows={references.statements} period={historyPeriod} onStatementAction={openStatementAction} onAdjust={() => { setMessage(""); setForm("statementAdjustment"); }} />}
           {section === "reports" && <div className="grid gap-3 sm:gap-4">
             {(!reportError || currentReport) && <ReportsDashboard
               spending={<SpendingBreakdown period={reportPeriod(range)} reloadToken={reloadToken} />}
+              commitments={<ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />}
               series={currentAnalytics?.series ?? []} categories={currentAnalytics?.categories ?? []}
               analyticsLoading={analyticsLoading || (!currentAnalytics && !analyticsError)} analyticsUnavailable={!!analyticsError && !currentAnalytics}
               range={range} report={currentReport} reloadToken={reloadToken}
             />}
-            <ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />
           </div>}
         </>}
     {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={references} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}

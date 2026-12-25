@@ -16,7 +16,7 @@ function subscribeMotion(callback: () => void) {
   media.addEventListener("change", callback);
   return () => media.removeEventListener("change", callback);
 }
-function useChartAnimation() {
+export function useChartAnimation() {
   return !useSyncExternalStore(subscribeMotion, () => window.matchMedia(motionQuery).matches, () => true);
 }
 
@@ -26,7 +26,7 @@ const monthlyConfig = {
 } satisfies ChartConfig;
 const monthlyKeys = ["income", "expense"] as const;
 
-const compactMoney = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
+export const compactMoney = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
 
 function monthlyTickLabel(amount: bigint, currency: string) {
   if (amount === 0n) return "0";
@@ -169,6 +169,6 @@ export function ExpenseDonutChart({ rows, portfolio = false, centerMinor, highli
   </div>;
 }
 
-function ChartEmpty() {
+export function ChartEmpty() {
   return <Empty className="h-full min-h-40"><EmptyDescription>Sem movimentações neste período.</EmptyDescription></Empty>;
 }

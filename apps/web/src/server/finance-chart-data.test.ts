@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { rankedSpending } from "../components/category-spending-list";
-import { monthlyChartData, monthlyTicks, recentMonths } from "../components/finance-chart-data";
+import { axisTicks, monthlyChartData, monthlyTicks, recentMonths } from "../components/finance-chart-data";
 import { dueStatements, type StatementOption } from "../components/workspace-types";
 
 test("annual chart includes all twelve months instead of only July through December", () => {
@@ -63,4 +63,14 @@ test("due statements keep closed ones and only the next open one of each card", 
     statement("atual", "a", "2026-12-05", "open"),
     statement("outro cartão", "b", "2027-02-05", "open"),
   ]).map(item => item.id), ["vencida", "atual", "outro cartão"]);
+});
+
+test("axis uses round values that contain the data and zero", () => {
+  assert.deepEqual(axisTicks(0n, 804000n), [0n, 250000n, 500000n, 750000n, 1000000n]);
+  assert.deepEqual(axisTicks(-475480n, 804000n), [-500000n, 0n, 500000n, 1000000n]);
+  assert.deepEqual(axisTicks(-30n, -10n), [-30n, -20n, -10n, 0n]);
+  assert.deepEqual(axisTicks(0n, 3n), [0n, 1n, 2n, 3n]);
+  assert.deepEqual(axisTicks(0n, 0n), [0n]);
+  const huge = 9223372036854775808n;
+  assert.ok(axisTicks(0n, huge).at(-1)! >= huge);
 });

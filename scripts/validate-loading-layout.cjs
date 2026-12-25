@@ -27,13 +27,15 @@ async function main() {
           let data = [];
           if (url.pathname === "/api/auth/session") data = { authenticated: true, csrfToken: "synthetic" };
           else {
-            const group = url.pathname.endsWith("/summary") ? "summary" : /monthly-series|reports\/categories/.test(url.pathname) ? "analytics" : url.pathname.endsWith("/spending") ? "spending" : "references";
+            const group = url.pathname.endsWith("/summary") ? "summary" : /monthly-series|reports\/(categories|trends|daily-spending)/.test(url.pathname) ? "analytics" : url.pathname.endsWith("/spending") ? "spending" : "references";
             await gates[group];
             if (url.pathname.endsWith("/accounts")) data = accounts;
             if (url.pathname.endsWith("/categories")) data = url.pathname.includes("/reports/") ? [{ categoryId, categoryName: "Moradia", currency: "BRL", expenseMinor: "7655", incomeMinor: "0", netMinor: "-7655" }] : [{ id: categoryId, name: "Moradia", type: "expense" }];
             if (url.pathname.endsWith("/transactions")) data = [0, 1].map(index => ({ id: `transaction-${index}`, kind: "expense", occurredOn: "2026-11-23", description: "Compra sintética", entries: [{ accountId, accountName: "Conta 1", amountMinor: "-2000", currency: "BRL" }] }));
             if (url.pathname.endsWith("/summary")) data = summary;
             if (url.pathname.endsWith("/monthly-series")) data = [{ ...summary, from: "2026-10-01", to: "2026-10-31" }, { ...summary, from: "2026-11-01", to: "2026-11-30" }];
+            if (url.pathname.endsWith("/trends")) data = ["2026-10", "2026-11"].map((month, index) => ({ from: `${month}-01`, to: `${month}-${31 - index}`, categories: [{ categoryId, categoryName: "Moradia", currency: "BRL", expenseMinor: "7655", incomeMinor: "0", netMinor: "-7655" }] }));
+            if (url.pathname.endsWith("/daily-spending")) data = [{ date: summary.from, expenseMinor: "7655" }];
             if (url.pathname.endsWith("/spending")) data = { categories: [{ categoryId, categoryName: "Moradia", amountMinor: "7655" }], paymentMethods: ["credit", "debit", "pix", "other"].map(method => ({ method, amountMinor: "2000" })) };
           }
           await route.fulfill({ json: { ok: true, data } });

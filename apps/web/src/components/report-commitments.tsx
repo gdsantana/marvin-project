@@ -23,7 +23,7 @@ export function ReportCommitments({ statements, forecasts, loading }: { statemen
           {months.map(({ month, statementsMinor, forecastsMinor }) => <li key={month} className="grid min-w-0 gap-2 py-3 first:pt-0 last:pb-0 lg:px-4 lg:py-0 lg:first:pl-0 lg:last:pr-0">
             <p className="text-sm font-medium">{formatReportMonth(`${month}-01`)}</p>
             <dl className="grid gap-1 text-sm">{([["Faturas a pagar", statementsMinor], ["Despesas previstas", forecastsMinor], ["Total", statementsMinor + forecastsMinor]] as const).map(([label, value]) =>
-              <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2 last:mt-1 last:border-t last:pt-1.5">
+              <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2 lg:flex-col lg:items-start 2xl:flex-row 2xl:items-baseline last:mt-1 last:border-t last:pt-1.5">
                 <dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 tabular-nums [overflow-wrap:anywhere]">{currency(value)}</dd>
               </div>)}
             </dl>
