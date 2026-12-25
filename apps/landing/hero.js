@@ -16,7 +16,8 @@
   const headline = hero.querySelector("h1 span");
   const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
   const date = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "short" });
-  const motion = window.matchMedia("(prefers-reduced-motion: no-preference)");
+  // Same condition that swaps the SVG for the canvas in style.css.
+  const motion = window.matchMedia("(prefers-reduced-motion: no-preference) and (scripting: enabled)");
   const hover = window.matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)");
 
   const balance = readSeries(chart.querySelector(".balance"));
@@ -96,6 +97,7 @@
     glow = context.createLinearGradient(0, 0, 0, height);
     glow.addColorStop(.15, "#27edae3d");
     glow.addColorStop(1, "#00936b00");
+    draw(); // Resizing clears the canvas.
   }
 
   function circle(x, y, radius, fill, stroke) {
@@ -200,7 +202,7 @@
   }
 
   function updateReading() {
-    const x = pointer === null || !hover.matches ? .5 : pointer / width;
+    const x = pointer === null || !hover.matches || elapsed < SWEEP ? .5 : pointer / width;
     const active = x <= .2 || x >= .8;
     reading.classList.toggle("active", active);
     if (!active) return false;

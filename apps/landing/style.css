@@ -331,7 +331,7 @@ footer { flex-wrap: wrap; padding-block: 2rem }
   .actions { animation-delay: .16s }
   .gallery { animation-delay: .24s }
   @supports (animation-timeline: view()) {
-    .agents > *, #instalar .wrap > * { animation: rise linear backwards; animation-timeline: view(); animation-range: cover 0% cover 14% }
+    .agents > *, #instalar .wrap > * { animation: rise linear backwards; animation-timeline: view(); animation-range: cover 0% cover 10rem }
   }
   dialog[open], dialog[open]::backdrop { animation: open .22s ease-out }
   @keyframes open { from { opacity: 0; scale: .97 } }

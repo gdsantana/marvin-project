@@ -46,7 +46,9 @@ try {
           return node.getContext("2d").getImageData(left * scale, top * scale, 1, 1).data[3];
         }, [center.x - chart.x, center.y - chart.y]);
         assert(alpha > 200, `marker is off the line (${alpha})`);
-        assert.match(await reading.innerText(), /^\d+ [a-z]{3} · Saldo\s+R\$\s[\d.]+,00$/);
+        const [, day, price] = (await reading.innerText()).match(/^(\d+) dez · Saldo\s+R\$\s([\d.]+),00$/);
+        const y = await hero.locator(".balance").evaluate((node, left) => [...node.points].find(point => point.x === left).y, day * 56);
+        assert.equal(Number(price.replace(".", "")), (540 - y) * 20);
       }
       assert.notEqual(await line(), start);
       await move(width / 2);
