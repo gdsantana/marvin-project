@@ -29,6 +29,7 @@
   --color-ring: var(--ring);
   --color-chart-income: var(--chart-income);
   --color-chart-expense: var(--chart-expense);
+  --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
@@ -43,7 +44,6 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -78,9 +78,10 @@
   --ring: #4edea3;
   --chart-income: #10b981;
   --chart-expense: #e11d48;
-  --chart-2: #7bd0ff;
-  --chart-3: #f59e0b;
-  --chart-4: #a1a1aa;
+  --chart-1: #3987e5;
+  --chart-2: #d95926;
+  --chart-3: #9085e9;
+  --chart-4: #c98500;
   --surface: #18181b;
   --overlay: #000000;
   --sidebar: #101012;

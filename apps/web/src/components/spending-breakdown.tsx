@@ -16,7 +16,7 @@ import { CategorySkeleton, ChartSkeleton, ListSkeleton } from "./workspace-skele
 import { formatCurrencyMinor } from "./finance-format";
 
 const paymentMethods = {
-  credit: { label: "Crédito", fill: "var(--chart-income)" },
+  credit: { label: "Crédito", fill: "var(--chart-1)" },
   debit: { label: "Débito", fill: "var(--chart-2)" },
   pix: { label: "Pix", fill: "var(--chart-3)" },
   other: { label: "Outros", fill: "var(--chart-4)" },
@@ -66,11 +66,11 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
     {error && <Alert variant="destructive"><AlertDescription>{data ? "Não foi possível atualizar os gastos. Os dados exibidos podem estar desatualizados." : "Não foi possível carregar os gastos."} <Button variant="outline" onClick={() => setRetry(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>}
     {(!error || data) && <div className={accountId ? "grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]" : "grid min-w-0"}>
       {accountId && <Card className="min-w-0">
-        <CardHeader><CardTitle><h2>Gastos por categoria</h2></CardTitle><CardDescription>Despesas do período com descontos de estornos.</CardDescription></CardHeader>
+        <CardHeader><CardTitle><h2>Gastos por categoria</h2></CardTitle><CardDescription>Já desconta reembolsos.</CardDescription></CardHeader>
         <CardContent aria-busy={loading}>{loading ? <CategorySkeleton /> : <CategorySpendingList rows={categories} currency="BRL" />}</CardContent>
       </Card>}
       <Card className="min-w-0">
-        <CardHeader><CardTitle>{accountId ? <h2>Gastos por meio de pagamento</h2> : <h3>Gastos por meio de pagamento</h3>}</CardTitle><CardDescription>Participação no valor bruto gasto no período, antes de estornos.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>{accountId ? <h2>Gastos por meio de pagamento</h2> : <h3>Gastos por meio de pagamento</h3>}</CardTitle><CardDescription>Valor bruto, antes de reembolsos.</CardDescription></CardHeader>
         <CardContent className="@container" aria-busy={loading}>
           {total > 0n || loading ? <div className="grid items-center gap-3 @min-[22rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             {loading ? <ChartSkeleton donut compact /> : <ExpenseDonutChart highlight={highlight} rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact />}
@@ -80,7 +80,7 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
                 const basisPoints = (BigInt(row.amountMinor) * 10000n + total / 2n) / total;
                 return <li key={row.label} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <span className="flex items-center gap-2"><span aria-hidden="true" className="size-2.5 rounded-full" style={{ backgroundColor: row.fill }} /><span className={textOpacity}>{row.label}</span></span>
-                  <span className={`min-w-0 font-mono text-xs tabular-nums [overflow-wrap:anywhere] ${textOpacity}`}>{formatCurrencyMinor(row.amountMinor, "BRL")} · {basisPoints === 0n ? "< 0,01%" : <AnimatedPercentage value={Number(basisPoints) / 100} />}</span>
+                  <span className={`min-w-0 text-xs tabular-nums [overflow-wrap:anywhere] ${textOpacity}`}>{formatCurrencyMinor(row.amountMinor, "BRL")} · {basisPoints < 5n ? "< 0,1%" : <AnimatedPercentage value={Number(basisPoints) / 100} />}</span>
                 </li>;
               })}
             </ul>}

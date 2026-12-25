@@ -21,9 +21,11 @@ O cliente HTTP envia Bearer para a API, valida o envelope e valida `data` com sc
 - `get_card_settings`: recebe `accountId` e consulta limite disponível configurado, dias de fechamento/vencimento, fuso e modo do cartão.
 - `get_categories`: lista categorias para classificação.
 - `get_transactions`: recebe `from` e `to` e consulta o intervalo.
-- `get_statements`: recebe `from` e `to` e lista faturas detalhadas por vencimento. `includePending` é opcional e booleano; quando `true`, inclui faturas ainda pendentes mesmo com vencimento fora do período.
+- `get_statements`: recebe `from` e `to` e lista faturas detalhadas por vencimento. `includePending` é opcional e booleano; quando `true`, inclui faturas ainda pendentes mesmo com vencimento fora do período. `includeOpeningDebtTargets`, também opcional, inclui as faturas que podem receber a dívida inicial em `allocate_opening_debt`.
 - `get_monthly_summary`: recebe `from` e `to` e retorna saldos/fluxos por moeda.
-- `get_monthly_series`: recebe `from` e `to` e retorna um array de resumos mensais, cada um com o período e mapas de saldo, receita e despesa.
+- `get_monthly_series`: recebe `from` e `to` e retorna um array de resumos mensais, cada um com o período e mapas de saldo, receita e despesa. `cycleStartDay` (1 a 31, opcional) agrupa por ciclo financeiro.
+- `get_category_report`: recebe `from` e `to` e retorna receita, despesa e resultado por categoria e moeda.
+- `get_spending_report`: recebe `from`, `to` e, opcionalmente, `accountId`; retorna gastos por categoria, já com reembolsos descontados, e por meio de pagamento, em valor bruto.
 - `get_expense_forecasts`: recebe `from`, `to` e opcionalmente `currency`; lista previsões avulsas projetadas, realizadas e canceladas. `includePending` é opcional e booleano; quando `true`, inclui previsões ainda projetadas mesmo que a data esperada fique fora do período.
 
 ### Preview
@@ -56,6 +58,14 @@ Previsões são despesas esperadas avulsas: não são parcelas de fatura nem alt
 Actor e origem para correção/reversão são derivados pelo backend a partir do bearer autenticado (`hermes`); não são campos de entrada MCP. Todas as ferramentas de escrita acima exigem `idempotencyKey`, encaminhada em `Idempotency-Key`. Respostas e erros são validados pelo cliente MCP com os contracts; `409` de idempotência/conflito e `422` de regra de domínio retornam como erro da ferramenta sem detalhes internos.
 
 Escritas são encaminhadas para as rotas documentadas em [docs/api.md](api.md). O MCP não fala com PostgreSQL nem importa pacotes `db`/`domain`. Falhas da API retornam `isError: true` para o cliente MCP, sem incluir tokens ou detalhes internos.
+
+### Anotações e limites
+
+Cada ferramenta declara em `annotations` se é somente leitura, se acrescenta registros ou se altera registros existentes (`destructiveHint`). O cliente pode usar isso para pedir confirmação; a autorização continua na API.
+
+Quando a API identifica que um lançamento pode duplicar outro importado pela Pluggy, a ferramenta informa que nada foi gravado. Confirmar que são lançamentos diferentes só é possível pela Web.
+
+Credenciais, conexões, sincronização e aprovação de revisões da Pluggy, além das preferências do painel, também ficam só na Web. A comparação completa está na [revisão da interface e da paridade](frontend/revisao-interface-e-mcp.md).
 
 ## Execução local
 

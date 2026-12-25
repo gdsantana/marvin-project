@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef } from "react";
 
-const percent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
+const percent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 
 // Interpolate only the visual percentage; financial values keep their exact integers.
 export function AnimatedPercentage({ value }: { value: number }) {

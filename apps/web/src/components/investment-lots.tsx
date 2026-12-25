@@ -142,7 +142,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
       <div className="flex flex-wrap justify-between gap-2">
         <div><h3 className="font-medium">{asset.name} · {institution(asset.issuerId) ?? asset.type}</h3>
           <p className="text-muted-foreground">{purposes[lot.purpose]} · {investmentCategoryLabels[asset.category]} · {formatDate(lot.contractedOn)} · {lot.id.slice(0, 8)}</p></div>
-        <strong className="font-mono text-base">{money(lot.valueMinor)}</strong>
+        <strong className="text-base">{money(lot.valueMinor)}</strong>
       </div>
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[["Quantidade", lot.quantity.replace(".", ",")], ["Custo restante", money(lot.costMinor)], ["Liquidez", lot.liquidity],

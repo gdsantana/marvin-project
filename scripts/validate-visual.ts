@@ -42,10 +42,11 @@ const fixtures: Record<string, unknown> = {
   "/api/v1/institutions": [{ id: ids[8], name: "Instituição sintética" }],
   "/api/v1/statements": ["open", "partially_paid"].map((status, i) => ({ id: `10000000-0000-4000-8000-00000000000${i}`, cardAccountId: ids[2], cardAccountName: "Cartão sintético", currency: "BRL", dueOn: "2026-11-10", status, remainingMinor: "10001", items: [] })),
   "/api/v1/expense-forecasts": [{ id: "20000000-0000-4000-8000-000000000000", accountId: ids[0], expectedOn: "2026-11-01", amountMinor: "3333", categoryId: ids[7], description: "Previsão sintética", currency: "BRL", status: "projected", realizedTransactionId: null, createdAt: "2026-10-01T12:00:00Z" }],
+  "/api/integrations/pluggy/settings": { clientId: null, configured: false, reconciliationEnabled: false, fromOn: null, lastRunAt: null },
   "/api/v1/cards/settings": { accountId: ids[2], creditLimitMinor: "100000", closingDay: 25, dueDay: 10, billingTimezone: "America/Sao_Paulo", billingMode: "manual" },
 };
 const summary = (url: URL, income = "12345") => ({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), balancesByCurrency: { BRL: "900719925474099301" }, incomeMinorByCurrency: { BRL: income }, expenseMinorByCurrency: { BRL: "6789" } });
-const json = (route: Route, data: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ data }) });
+const json = (route: Route, data: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ ok: true, data }) });
 type WriteAttempt = { path: string; body: Record<string, unknown>; key: string | undefined; csrf: string | undefined };
 type State = { authenticated: boolean; empty: boolean; failReport: boolean; writes: WriteAttempt[]; previews: Record<string, unknown>[]; unexpected: string[]; reportHook?: (route: Route, url: URL) => Promise<void> };
 
@@ -75,9 +76,9 @@ async function intercept(context: BrowserContext): Promise<State> {
       if (state.reportHook && url.pathname.endsWith("/summary")) return state.reportHook(route, url);
       if (state.failReport) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "Não foi possível carregar os dados. Tente novamente." } }) });
       const data = state.empty ? { ...summary(url), balancesByCurrency: {}, incomeMinorByCurrency: {}, expenseMinorByCurrency: {} } : summary(url);
-      return json(route, url.pathname.endsWith("/monthly-series") ? [data] : data);
+      return json(route, url.pathname.endsWith("/monthly-series") ? [data, { ...data, from: "2026-08-01", to: "2026-08-31", incomeMinorByCurrency: {}, expenseMinorByCurrency: {} }] : data);
     }
-    if (request.method() === "GET" && url.pathname in fixtures) return json(route, state.empty ? [] : fixtures[url.pathname]);
+    if (request.method() === "GET" && url.pathname in fixtures) return json(route, state.empty && Array.isArray(fixtures[url.pathname]) ? [] : fixtures[url.pathname]);
     if (request.method() === "POST" && url.pathname === "/api/v1/transactions/preview") {
       const body = request.postDataJSON();
       state.previews.push(body);
@@ -258,7 +259,7 @@ async function main() {
             await cancel.click();
             await page.getByRole("dialog").waitFor();
             await page.getByRole("button", { name: "Fechar", exact: true }).first().click();
-            await page.getByRole("link", { name: "Ver previsões", exact: true }).click();
+            await page.getByRole("link", { name: "Ver despesas previstas", exact: true }).click();
             await page.waitForURL(`${base.origin}/entries#previsoes`);
           }
           results.push({ scenario: `${viewport.width}-audit-${route}`, passed: true });
@@ -300,7 +301,7 @@ async function main() {
           const signOut = (await signOutButton.boundingBox())!;
           assert(signOut.y + signOut.height <= 500);
           const operations = header.getByRole("combobox", { name: "Outras operações" });
-          assert.deepEqual(await operations.locator("optgroup").evaluateAll(groups => groups.map(group => group.getAttribute("label"))), ["Transações", "Faturas", "Previsões"]);
+          assert.deepEqual(await operations.locator("optgroup").evaluateAll(groups => groups.map(group => group.getAttribute("label"))), ["Transações", "Faturas", "Despesas previstas"]);
           assert.equal(await sidebar.getByRole("link", { name: "Nova transação", exact: true }).count(), 0);
           await page.goto(`${base.origin}/settings`);
           await page.getByRole("button", { name: "Nova conta ou cartão", exact: true }).click();
@@ -389,8 +390,8 @@ async function main() {
           const options = await trigger.locator("option").evaluateAll(elements => elements.filter((element): element is HTMLOptionElement => element instanceof HTMLOptionElement && !!element.value).map(element => ({ value: element.value, title: element.textContent! })));
           assert.equal(options.length, 10, "P4: inventário de ações mudou");
           for (const option of options) { await trigger.selectOption(option.value); await dialogCheck(page, option.title, join(output, `${viewport.width}-${colorScheme}-dialog-${option.value}.png`)); }
-          await page.locator(`#transaction-${ids[3]} summary`).click();
-          for (const [button, title] of [["Corrigir dados ou categoria", "Corrigir lançamento"], ["Reverter lançamento", "Reverter lançamento"], ["Realizar", "Realizar previsão"], ["Cancelar", "Cancelar previsão"]]) {
+          await page.locator(`[data-transaction-id="${ids[3]}"]:visible summary`).click();
+          for (const [button, title] of [["Corrigir dados ou categoria", "Corrigir lançamento"], ["Cancelar lançamento", "Cancelar lançamento"], ["Marcar como paga", "Marcar como paga"], ["Cancelar", "Cancelar despesa prevista"]]) {
             await page.getByRole("button", { name: button, exact: true }).first().click();
             await dialogCheck(page, title!, join(output, `${viewport.width}-${colorScheme}-dialog-${title!.normalize("NFD").replace(/[^a-zA-Z]/g, "")}.png`));
           }
@@ -465,7 +466,7 @@ async function main() {
           assert(box && box.y < 235, "A primeira fatura deve aparecer perto do cabeçalho");
           await invoices.getByText("R$ 12,00", { exact: true }).waitFor();
           assert.equal(await invoices.getByRole("listitem").filter({ hasText: "Cartão sintético com crédito" }).getByRole("button").count(), 0);
-          await invoices.getByRole("listitem").filter({ hasText: "Cartão sintético vencido" }).getByText("Fora do período", { exact: true }).waitFor();
+          await invoices.getByRole("region", { name: "Outras faturas pendentes" }).getByRole("listitem").filter({ hasText: "Cartão sintético vencido" }).waitFor();
           await noOverflow(page);
           await page.screenshot({ path: join(output, `${viewport.width}-statements.png`), fullPage: true });
 
@@ -585,7 +586,7 @@ async function main() {
           const comparison = page.getByRole("button", { name: "Comparação", exact: true });
           await comparison.click();
           await visibleText(page, "+R$ 17,89");
-          await visibleText(page, "+35,78%");
+          await visibleText(page, "+35,8%");
           assert.equal(await comparison.getAttribute("aria-pressed"), "true");
           assert(requestedPeriods.has("2026-10-01"));
           await page.getByRole("combobox", { name: "Período do relatório" }).selectOption("year");
@@ -593,7 +594,7 @@ async function main() {
           await visibleText(page, "+R$ 17,89");
           await visibleText(page, "R$ 150,00");
           assert(requestedPeriods.has("2025-01-01"));
-          assert.equal(await page.getByRole("link", { name: "Ver previsões" }).getAttribute("href"), "/entries#previsoes");
+          assert.equal(await page.getByRole("link", { name: "Ver despesas previstas" }).getAttribute("href"), "/entries#previsoes");
           await noOverflow(page);
         });
         await scenario("P2-out-of-order", async (page, state) => {
@@ -732,9 +733,9 @@ async function main() {
           const bills = page.locator('[data-slot="card"]').filter({ has: page.getByRole("heading", { name: "Faturas a pagar" }) });
           await bills.getByText("R$ 200,02", { exact: true }).waitFor();
           assert.equal(await bills.getByRole("listitem").count(), 2);
-          await page.getByRole("region", { name: "Gastos por categoria em BRL" }).getByText("100%", { exact: true }).waitFor();
+          await page.getByRole("region", { name: "Gastos por categoria em BRL" }).getByText("100%", { exact: true }).first().waitFor();
           assert.deepEqual(await page.getByRole("main").getByRole("heading", { level: 2 }).allTextContents(), [
-            "Resumo do período", "Evolução mensal", "Gastos por categoria", "Faturas a pagar", "Últimas movimentações", "Saldos atuais",
+            "Resumo do período", "Faturas a pagar", "Saldos atuais", "Últimas movimentações", "Evolução mensal", "Gastos por categoria",
           ]);
           const evolution = page.getByRole("region", { name: "Evolução mensal em BRL" });
           await evolution.locator(".recharts-line").nth(1).waitFor();
@@ -752,8 +753,8 @@ async function main() {
           assert.equal(await page.getByText(/patrimônio líquido|sincronizar banco|análise por ia|meta de economia/i).count(), 0);
           await page.goto(`${base.origin}/entries`);
           await visibleText(page, "Transferência própria sintética");
-          assert.match(await page.locator(`#transaction-${ids[5]}`).innerText(), /Transferência/);
-          assert.match(await page.locator(`#transaction-${ids[6]}`).innerText(), /Transferência/);
+          assert.match(await page.locator(`[data-transaction-id="${ids[5]}"]:visible`).innerText(), /Transferência/);
+          assert.match(await page.locator(`[data-transaction-id="${ids[6]}"]:visible`).innerText(), /Pagamento de fatura/);
           assert.equal(await page.getByRole("searchbox").count(), 0, "P5: busca sem suporte no contrato atual");
         });
         await scenario("account-detail", async page => {
@@ -799,7 +800,7 @@ async function main() {
           state.empty = false;
           state.failReport = true;
           await page.reload();
-          const summaryError = page.getByRole("alert").filter({ hasText: "Não foi possível carregar o relatório. Tente novamente." });
+          const summaryError = page.getByRole("alert").filter({ hasText: /Não foi possível carregar.*relatório/ });
           await summaryError.waitFor();
           assert.equal(await page.getByText("R$ 0,00", { exact: true }).count(), 0);
           state.failReport = false;

@@ -89,8 +89,8 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
             <Button type="button" variant="outline" disabled={!canWrite || loading || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>{position.id ? "Corrigir posição" : "Classificar abertura"}</Button>}
         </div>
         <dl className="grid gap-3 sm:grid-cols-2">
-          <div><dt className="text-sm text-muted-foreground">{position.usesOpeningCash ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
-          <div><dt className="text-sm text-muted-foreground">{position.totalMinor === null ? "Patrimônio conhecido (parcial)" : "Patrimônio na data"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.knownTotalMinor)}</dd></div>
+          <div><dt className="text-sm text-muted-foreground">{position.usesOpeningCash ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="[overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
+          <div><dt className="text-sm text-muted-foreground">{position.totalMinor === null ? "Patrimônio conhecido (parcial)" : "Patrimônio na data"}</dt><dd className="[overflow-wrap:anywhere]">{money(position.knownTotalMinor)}</dd></div>
         </dl>
         {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação considera apenas a carteira estratégica e inclui movimentações.</p>}
         <ul className="divide-y divide-border border-t">
@@ -99,7 +99,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
             const change = position.changeByCategory[category];
             return <li key={category} className="grid gap-1 py-3 text-sm sm:grid-cols-[1fr_1fr_1.3fr] sm:gap-3">
               <span className="font-medium">{investmentCategoryLabels[category]}</span>
-              <span className="font-mono tabular-nums [overflow-wrap:anywhere]">
+              <span className="tabular-nums [overflow-wrap:anywhere]">
                 Estratégico {money(position.byCategory[category])}
                 {position.purpose?.reserveByCategory[category] && <span className="block">Reserva {money(position.purpose.reserveByCategory[category])}</span>}
                 {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)} {position.totalMinor === null ? "do valor estratégico informado" : "da carteira estratégica"}</span>}

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { BriefcaseBusinessIcon, LandmarkIcon, LayersIcon, type LucideIcon } from "lucide-react";
 import { investmentCategorySchema, type InvestmentScope, type InvestmentSummary } from "@finance/contracts";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,7 +14,7 @@ import { InvestmentPositions } from "./investment-positions";
 import { investmentCategoryLabels } from "./investment-categories";
 import type { References } from "./workspace-types";
 
-const colors = ["var(--chart-income)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
+const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
 const brl = (minor: string | bigint) => formatCurrencyMinor(String(minor), "BRL");
 
 export function WealthComposition({ investment, to }: { investment: InvestmentSummary; to: string }) {
@@ -39,20 +38,20 @@ export function WealthComposition({ investment, to }: { investment: InvestmentSu
         ariaLabel={checkingCashMinor === undefined ? "Distribuição das aplicações" : "Distribuição das aplicações e da conta corrente"}
         rows={parts.map(({ label, amount, fill }) => ({ id: label, label, amountMinor: amount.toString(), fill }))} />
         : <>
-          <p>{totalLabel} <strong className="font-mono">{brl(knownFinancialWealthMinor)}</strong></p>
+          <p>{totalLabel} <strong className="tabular-nums">{brl(knownFinancialWealthMinor)}</strong></p>
           <dl className="divide-y">
             {parts.map(({ label, amount }) => <div key={label} className="flex flex-wrap justify-between gap-x-2 py-1.5 text-xs">
-              <dt>{label}</dt><dd className="font-mono">{brl(amount)}</dd>
+              <dt>{label}</dt><dd className="tabular-nums">{brl(amount)}</dd>
             </div>)}
           </dl>
         </>}
       {other !== 0n && <dl className="grid gap-1 text-xs text-muted-foreground">
         <div className="flex flex-wrap justify-between gap-x-2">
           <dt>{checkingCashMinor === undefined ? "Aplicações" : "Aplicações e conta corrente"}{showShares && " (base dos percentuais)"}</dt>
-          <dd className="font-mono">{brl(total)}</dd>
+          <dd className="tabular-nums">{brl(total)}</dd>
         </div>
         <div className="flex flex-wrap justify-between gap-x-2">
-          <dt>Demais saldos líquidos</dt><dd className="font-mono">{brl(other)}</dd>
+          <dt>Demais saldos líquidos</dt><dd className="tabular-nums">{brl(other)}</dd>
         </div>
       </dl>}
     </CardContent>
@@ -99,7 +98,7 @@ export function InvestmentCashSummary({ scope, bankCashMinor, to, embedded }: { 
   const { activity } = scope;
   const metrics = [
     ...(bankCashMinor === undefined ? [] : [{ label: "Corrente e poupança", amount: bankCashMinor }]),
-    { label: embedded ? "Caixa disponível pelos lançamentos" : "Caixa pelos lançamentos", amount: scope.cashMinor },
+    { label: "Saldo nas corretoras", amount: scope.cashMinor },
     { label: "Transferido para corretoras", amount: scope.contributionMinor, count: scope.contributionCount },
     { label: "Transferido para o banco", amount: scope.cashReturnMinor, count: scope.cashReturnCount },
   ];
@@ -151,23 +150,23 @@ export function InvestmentAccountFilter({ investment, references, value, onChang
   </NativeSelect>;
 }
 
-function Indicator({ title, amount, caption, icon: Icon, details }: {
-  title: string; amount: string; caption: string; icon: LucideIcon; details?: ReactNode;
+function Indicator({ title, amount, caption, details }: {
+  title: string; amount: string; caption: string; details?: ReactNode;
 }) {
   const content = <>
-    <span className="flex items-center justify-between gap-2 text-base font-medium">{title}<Icon aria-hidden className="size-5 text-primary" /></span>
-    <strong className="text-[clamp(1.75rem,2.2vw,2.25rem)] leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">{brl(amount)}</strong>
-    <span className="text-muted-foreground">{caption}</span>
+    <span className="text-muted-foreground">{title}</span>
+    <strong className="text-2xl leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">{brl(amount)}</strong>
+    <span className="text-xs text-muted-foreground">{caption}</span>
   </>;
   return <Card className="min-w-0 gap-0 py-0">
     {details ? <Dialog>
       <DialogTrigger aria-label={`Consultar composição do patrimônio líquido, ${brl(amount)}, ${caption}`}
-        className="grid h-full cursor-pointer gap-2 p-5 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">{content}</DialogTrigger>
+        className="grid h-full cursor-pointer content-start gap-1 p-4 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">{content}</DialogTrigger>
       <DialogContent className="sm:max-w-2xl">
         <DialogTitle>Composição do patrimônio</DialogTitle>
         {details}
       </DialogContent>
-    </Dialog> : <div className="grid h-full gap-2 p-5">{content}</div>}
+    </Dialog> : <div className="grid h-full content-start gap-1 p-4">{content}</div>}
   </Card>;
 }
 
@@ -212,12 +211,12 @@ export function InvestmentOverview({ investment, references, from, to, loading, 
   const writeToken = createDisabled ? undefined : csrf;
   return <div className="@container grid min-w-0 gap-4 pb-6">
     <div className="grid auto-rows-fr gap-4 @lg:grid-cols-2 @lg:[&>*:last-child]:col-span-2 @4xl:grid-cols-3 @4xl:[&>*:last-child]:col-span-1">
-      <Indicator title="Patrimônio líquido" amount={investment.knownFinancialWealthMinor} icon={LayersIcon}
+      <Indicator title="Patrimônio líquido" amount={investment.knownFinancialWealthMinor}
         caption={`${investment.portfolio.incomplete ? "Parcial · " : ""}Em ${formatDate(to)}`}
         details={<WealthComposition investment={investment} to={to} />} />
-      <Indicator title="Total investido" amount={invested.toString()} icon={BriefcaseBusinessIcon}
-        caption={`${portfolio.incomplete ? "Parcial · " : ""}Carteira + reserva${selected ? " na conta selecionada" : ""}`} />
-      <Indicator title="Conta corrente" amount={investment.bankCashMinor} icon={LandmarkIcon} caption="Conta corrente e poupança" />
+      <Indicator title="Total investido" amount={invested.toString()}
+        caption={`${portfolio.incomplete ? "Parcial · " : ""}Carteira e reserva${selected ? " na conta selecionada" : ""}`} />
+      <Indicator title="Saldo em bancos" amount={investment.bankCashMinor} caption="Conta corrente e poupança" />
     </div>
     <InvestmentSummaryCards investment={investment} accounts={accounts} selected={selected}
       categories={references.categories} csrf={writeToken} refreshReport={refreshReport} />

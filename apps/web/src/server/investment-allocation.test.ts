@@ -78,7 +78,7 @@ test("resumo distingue transferência, caixa e compra registrada", () => {
   const activity = { purchasesMinor: "489500", exitsMinor: "0", incomeMinor: "0", realizedMinor: "0" };
   const html = renderToStaticMarkup(createElement(InvestmentCashSummary, { scope: { ...scope, activity }, to }));
   assert.match(html, /Saldos em .*31\/01\/2025.*Transferências do período/);
-  assert.match(html, /Caixa pelos lançamentos.*105,00.*Transferido para corretoras.*5\.000,00.*Aportes em ativos.*4\.895,00/);
+  assert.match(html, /Saldo nas corretoras.*105,00.*Transferido para corretoras.*5\.000,00.*Aportes em ativos.*4\.895,00/);
 });
 
 test("proporções usam apenas a carteira, a reserva e a conta corrente", () => {
@@ -143,7 +143,7 @@ test("donut de investimentos mostra só as classes da carteira selecionada", () 
     control: "Carteira estratégica", allocation: { fixed_income: "550000", stocks: "480000", real_estate_funds: "325000" },
   }));
   assert.match(html, /whitespace-nowrap[^>]*>R\$ 13\.550,00<\/p>/);
-  assert.match(html, /13\.550,00[\s\S]*Renda fixa.*40,59%.*Ações.*35,42%.*Fundos imobiliários.*23,99%/);
+  assert.match(html, /13\.550,00[\s\S]*Renda fixa.*40,6%.*Ações.*35,4%.*Fundos imobiliários.*24%/);
 });
 
 test("reserva mostra o progresso real e limita a barra e o valor restante", () => {

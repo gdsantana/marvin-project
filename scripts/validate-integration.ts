@@ -326,7 +326,8 @@ async function main() {
     const partial = { ...baseMeta, description: "Partial payment", statementId: firstStatementId, fromAccountId: checkingId, amountMinor: "10000" };
     const partialPayment = await post("statements/payment", partial, statementPaymentCreatedResponseSchema);
     const afterPartialStatement = (await fetch(`${base}/api/v1/statements?from=${date}&to=2027-12-31`, { headers: bearerHeaders }).then(r => r.json()).then(v => statementsResponseSchema.parse(v).data)).find(statement => statement.id === firstStatementId);
-    check(afterPartialStatement?.status === "partially_paid" && afterPartialStatement.paidMinor === "10000", "pagamento parcial deve atualizar valor pago sem criar despesa");
+    // The fixture due date is fixed, so the same partial payment is overdue once that day has passed.
+    check(["partially_paid", "overdue"].includes(afterPartialStatement?.status ?? "") && afterPartialStatement.paidMinor === "10000", "pagamento parcial deve atualizar valor pago sem criar despesa");
     const concurrent = await Promise.all(["15000", "15000"].map((amountMinor, i) => fetch(`${base}/api/v1/statements/payment`, { method: "POST", headers: { ...webHeaders, "idempotency-key": `parallel-${i}-${randomUUID()}` }, body: JSON.stringify({ ...baseMeta, description: "Concurrent payment", statementId: firstStatementId, fromAccountId: checkingId, amountMinor }) }))).then(async responses => Promise.all(responses.map(async r => ({ status: r.status, body: await json(r, "concurrent statement payment") }))));
     check(concurrent.filter(r => r.status === 201).length === 1 && concurrent.filter(r => r.status === 409 || r.status === 422).length === 1, `pagamentos concorrentes: statuses ${concurrent.map(r => r.status).join(",")}; esperado um sucesso e um conflito`);
     await post("statements/payment", { ...baseMeta, description: "Complete the 33333 installment", statementId: firstStatementId, fromAccountId: checkingId, amountMinor: "8333" }, statementPaymentCreatedResponseSchema);
@@ -367,7 +368,7 @@ async function main() {
     const oldStatementBeforeConfig = (await fetch(`${base}/api/v1/statements?from=${date}&to=2027-12-31`, { headers: bearerHeaders }).then(r => r.json()).then(v => statementsResponseSchema.parse(v).data)).find(statement => statement.id === historyStatementId)!;
     await post("cards/configuration", { accountId: historyCardId, creditLimitMinor: "100000", closingDay: 15, dueDay: 25, billingTimezone: "America/Sao_Paulo", billingMode: "manual" }, responseSchema(creditCardSettingsSchema));
     const oldStatementAfterConfig = (await fetch(`${base}/api/v1/statements?from=${date}&to=2027-12-31`, { headers: bearerHeaders }).then(r => r.json()).then(v => statementsResponseSchema.parse(v).data)).find(statement => statement.id === historyStatementId)!;
-    check(oldStatementBeforeConfig.status === "closed" && oldStatementAfterConfig.status === "closed" && oldStatementAfterConfig.closingOn === oldStatementBeforeConfig.closingOn && oldStatementAfterConfig.dueOn === oldStatementBeforeConfig.dueOn && JSON.stringify(oldStatementAfterConfig.items) === JSON.stringify(oldStatementBeforeConfig.items), "reconfigurar cartão não pode reescrever fatura encerrada");
+    check(["closed", "overdue"].includes(oldStatementBeforeConfig.status) && oldStatementAfterConfig.status === oldStatementBeforeConfig.status && oldStatementAfterConfig.closingOn === oldStatementBeforeConfig.closingOn && oldStatementAfterConfig.dueOn === oldStatementBeforeConfig.dueOn && JSON.stringify(oldStatementAfterConfig.items) === JSON.stringify(oldStatementBeforeConfig.items), "reconfigurar cartão não pode reescrever fatura encerrada");
 
     const mcpCloseRaw = mcpResultJson(await bounded(mcpClient.callTool({ name: "close_statement", arguments: { statementId: secondStatement, idempotencyKey: randomUUID() } }), "MCP close statement"), "MCP close statement");
     const mcpClosed = statementCloseResponseSchema.parse({ ok: true, data: mcpCloseRaw });
@@ -496,6 +497,14 @@ async function main() {
     const revokedAccess = await fetch(`${base}/api/v1/accounts`, { headers: { cookie: jar.join("; ") } });
     check(revokedAccess.status === 401, "API deve rejeitar sessão revogada");
     if (failures.length) throw new Error(failures.join("; "));
+    const period = { from: date, to: "2026-12-31" };
+    for (const [name, route] of [["get_category_report", "reports/categories"], ["get_spending_report", "reports/spending"]] as const) {
+      const viaMcp = mcpResultJson(await bounded(mcpClient.callTool({ name, arguments: period }), `MCP ${name}`), name);
+      const viaHttp = await fetch(`${base}/api/v1/${route}?${new URLSearchParams(period)}`, { headers: bearerHeaders }).then(response => json(response, route));
+      assert.deepEqual(viaMcp, viaHttp.data, `${name} deve devolver o mesmo relatório da API`);
+    }
+    const cycles = mcpResultJson(await bounded(mcpClient.callTool({ name: "get_monthly_series", arguments: { from: "2026-10-21", to: "2026-12-20", cycleStartDay: 21 } }), "MCP get_monthly_series por ciclo"), "get_monthly_series");
+    assert.deepEqual(cycles.map((cycle: any) => [cycle.from, cycle.to]), [["2026-10-21", "2026-11-20"], ["2026-11-21", "2026-12-20"]]);
     console.log(`Integração ${mode}: PASS (PostgreSQL real + migration + web + MCP; nenhuma credencial exibida)`);
   } finally { await cleanup(); }
 }

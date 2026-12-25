@@ -76,6 +76,9 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     }] });
     if (url.pathname === "/api/v1/reports/summary") return Response.json({ ok: false, error: { code: "NOT_FOUND", message: "Summary unavailable" } }, { status: 503 });
     if (url.pathname === "/api/v1/reports/monthly-series") return Response.json({ ok: true, data: [{ from: "2026-10-01", to: "2026-10-31", balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "0" }, expenseMinorByCurrency: { BRL: "0" } }] });
+    if (url.pathname === "/api/v1/reports/categories") return Response.json({ ok: true, data: [{ currency: "BRL", categoryId: null, categoryName: null, incomeMinor: "0", expenseMinor: "4200", netMinor: "-4200" }] });
+    if (url.pathname === "/api/v1/reports/spending") return Response.json({ ok: true, data: { categories: [], paymentMethods: [{ method: "pix", amountMinor: "4200" }] } });
+    if (url.pathname === "/api/v1/transactions/expense") return Response.json({ ok: false, error: { code: "PLUGGY_POSSIBLE_DUPLICATE", message: "Um lançamento semelhante já está vinculado à Pluggy.", details: { matches: [{ transactionId: "private-match" }] } } }, { status: 409 });
     if (url.pathname === "/api/v1/statements") return Response.json({ ok: true, data: [] });
     if (url.pathname === "/api/v1/statements/payment") return Response.json({ ok: true, data: { value: {
       transaction: {
@@ -158,6 +161,15 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     for (const name of ["get_expense_forecasts", "create_expense_forecast", "realize_expense_forecast", "cancel_expense_forecast", "correct_transaction", "reverse_transaction"]) {
       assert.ok(tools.some(tool => tool.name === name), `missing ${name}`);
     }
+
+    for (const tool of tools) {
+      assert.equal(tool.annotations?.readOnlyHint, /^(get|preview)_/.test(tool.name), tool.name);
+      assert.equal(tool.annotations?.openWorldHint, false, tool.name);
+    }
+    for (const name of ["close_statement", "reverse_transaction", "correct_opening_balance", "configure_card"]) {
+      assert.equal(tools.find(tool => tool.name === name)?.annotations?.destructiveHint, true, name);
+    }
+    assert.equal(tools.find(tool => tool.name === "create_expense")?.annotations?.destructiveHint, false);
 
     const correction = { accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", expectedOpeningBalanceMinor: "10000", openingBalanceMinor: "-10000", reason: "Corrigir sinal", idempotencyKey: "opening-correction-1" };
     const correctedOpening = await client.callTool({ name: "correct_opening_balance", arguments: correction });
@@ -247,6 +259,26 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const statements = await client.callTool({ name: "get_statements", arguments: { from: "2026-10-01", to: "2026-10-31", includePending: true } });
     assert.equal(statements.isError, undefined);
     assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/statements?from=2026-10-01&to=2026-10-31&includePending=true");
+    await client.callTool({ name: "get_statements", arguments: { from: "2026-10-01", to: "2026-10-31", includeOpeningDebtTargets: true } });
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/statements?from=2026-10-01&to=2026-10-31&includePending=false&includeOpeningDebtTargets=true");
+    await client.callTool({ name: "get_monthly_series", arguments: { from: "2026-10-01", to: "2026-10-31", cycleStartDay: 11 } });
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/reports/monthly-series?from=2026-10-01&to=2026-10-31&cycleStartDay=11");
+    const categoryReport = await client.callTool({ name: "get_category_report", arguments: { from: "2026-10-01", to: "2026-10-31" } });
+    assert.equal(categoryReport.isError, undefined);
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/reports/categories?from=2026-10-01&to=2026-10-31");
+    assert.match((categoryReport.content as Array<{ text?: string }>)[0]?.text ?? "", /"expenseMinor":"4200"/);
+    const spending = await client.callTool({ name: "get_spending_report", arguments: { from: "2026-10-01", to: "2026-10-31", accountId } });
+    assert.equal(spending.isError, undefined);
+    assert.equal(requests.at(-1)?.url, `http://web.test/api/v1/reports/spending?from=2026-10-01&to=2026-10-31&accountId=${accountId}`);
+    const invertedPeriod = await client.callTool({ name: "get_spending_report", arguments: { from: "2026-10-31", to: "2026-10-01" } });
+    assert.equal(invertedPeriod.isError, true);
+    const duplicate = await client.callTool({ name: "create_expense", arguments: {
+      idempotencyKey: "expense-duplicate", accountId, amountMinor: "4200", paymentMethod: "pix", occurredOn: "2026-10-01",
+      description: "Mercado", allocations: [{ categoryId: null, amountMinor: "4200" }],
+    } });
+    assert.equal(duplicate.isError, true);
+    assert.match((duplicate.content as Array<{ text?: string }>)[0]?.text ?? "", /PLUGGY_POSSIBLE_DUPLICATE.*Nada foi gravado.*pela Web/);
+    assert.doesNotMatch(JSON.stringify(duplicate), /private-match/);
     const forecastWrite = await client.callTool({ name: "create_expense_forecast", arguments: {
       idempotencyKey: "forecast-1", accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", expectedOn: "2026-10-10",
       amountMinor: "2500", categoryId: null, description: "Lanche",

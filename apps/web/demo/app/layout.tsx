@@ -1,6 +1,5 @@
 import { Suspense, type ReactNode } from "react";
 import "@fontsource-variable/geist/wght.css";
-import "@fontsource-variable/jetbrains-mono/wght.css";
 import "./demo.css";
 import { DemoWorkspace } from "./demo-workspace";
 
