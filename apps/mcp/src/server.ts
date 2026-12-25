@@ -11,7 +11,7 @@ import {
   createExpenseForecastSchema, correctTransactionSchema, expenseForecastCreatedResponseSchema, expenseForecastSchema,
   idempotencyKeySchema, payStatementSchema, persistedResultSchema, realizeExpenseForecastSchema, reverseTransactionSchema,
   transactionCorrectionResponseSchema, transactionReversedResponseSchema,
-  previewTransactionResponseSchema, previewTransactionSchema, reportQuerySchema, statementDetailSchema,
+  previewTransactionResponseSchema, previewTransactionSchema, reportQuerySchema, dashboardPreferencesSchema, transactionFilterSchema, statementDetailSchema,
   statementItemResponseSchema, statementPaymentResponseSchema, transactionResponseSchema,
   pluggyAgentObservationSchema, pluggyAgentProposalResultSchema, pluggyAgentProposalSchema,
   creditPurchaseCreatedResponseSchema, monthlySummarySchema as apiMonthlySummarySchema, monthlySeriesSchema,
@@ -26,6 +26,11 @@ const periodSchema = z.object({ from: reportQuerySchema.shape.from, to: reportQu
 const pendingPeriodSchema = periodSchema.extend({ includePending: z.boolean().default(false) });
 const statementsQuerySchema = pendingPeriodSchema.extend({
   includeOpeningDebtTargets: z.boolean().default(false).describe("Inclui faturas vazias que podem receber a dívida inicial em allocate_opening_debt."),
+});
+const transactionQuerySchema = periodSchema.extend({
+  accountId: transactionFilterSchema.shape.accountId.describe("Conta ou cartão, em qualquer lado da transferência. Copie de get_accounts."),
+  categoryId: transactionFilterSchema.shape.categoryId.describe("Categoria exata, sem subcategorias. Copie de get_categories."),
+  search: transactionFilterSchema.shape.search.describe("Trecho da descrição, contraparte ou notas. Ignora acentos e maiúsculas."),
 });
 const seriesQuerySchema = periodSchema.extend({
   cycleStartDay: financialCycleStartDaySchema.optional().describe("Dia de início do ciclo financeiro. Sem valor, agrupa por mês calendário."),
@@ -132,21 +137,27 @@ export function createFinanceMcpServer(api: WebApiClient) {
   }, () => apiToolResult(() => api.request("v1/categories", z.array(categorySchema))));
   server.registerTool("get_transactions", {
     annotations: readOnly,
-    description: "Lista lançamentos pela data da compra ou movimentação, com contas, categorias e revisões. Para totais, use get_category_report ou get_monthly_summary.", inputSchema: periodSchema.shape,
+    description: "Lista lançamentos pela data da compra ou movimentação, com contas, categorias e revisões. Quando a pergunta citar conta, categoria ou estabelecimento, use os filtros em vez de ler o período inteiro. Para totais, use get_category_report ou get_monthly_summary.", inputSchema: transactionQuerySchema.shape,
   }, input => apiToolResult(() => {
     const { from, to } = validatedPeriod(input);
-    return api.request(`v1/transactions?from=${from}&to=${to}`, transactionOutputSchema);
+    const { accountId, categoryId, search } = transactionQuerySchema.parse(input);
+    const query = new URLSearchParams({ from, to, ...(accountId && { accountId }), ...(categoryId && { categoryId }), ...(search && { search }) });
+    return api.request(`v1/transactions?${query}`, transactionOutputSchema);
   }));
+  server.registerTool("get_dashboard_preferences", {
+    annotations: readOnly,
+    description: "Consulta o dia em que começa o ciclo financeiro (cycleStartDay) e se o painel mostra mês calendário ou ciclo (periodMode). Use quando o usuário falar em \"meu mês\" ou \"meu ciclo\". Só a Web altera a preferência.", inputSchema: {},
+  }, () => apiToolResult(() => api.request("auth/preferences", dashboardPreferencesSchema)));
   server.registerTool("get_monthly_summary", {
     annotations: readOnly,
-    description: "Consulta resumo financeiro no período informado, incluindo caixa, transferências bancárias (contributionMinor e cashReturnMinor), aportes em ativos (activity.purchasesMinor), vendas, rendimentos, resultado realizado e patrimônio, reserva de emergência, cobertura, meta e carteira estratégica, consolidados e por conta de investimento. Se financialWealthMinor for null, identifique knownFinancialWealthMinor como patrimônio parcial.", inputSchema: periodSchema.shape,
+    description: "Consulta resumo financeiro no período informado, incluindo caixa, transferências bancárias (contributionMinor e cashReturnMinor), aportes em ativos (activity.purchasesMinor), vendas, rendimentos, resultado realizado e patrimônio, reserva de emergência, cobertura, meta e carteira de longo prazo (strategic), consolidados e por conta de investimento. Se financialWealthMinor for null, identifique knownFinancialWealthMinor como patrimônio parcial.", inputSchema: periodSchema.shape,
   }, input => apiToolResult(() => {
     const { from, to } = validatedPeriod(input);
     return api.request(`v1/reports/summary?from=${from}&to=${to}`, apiMonthlySummarySchema);
   }));
   server.registerTool("get_monthly_series", {
     annotations: readOnly,
-    description: "Compara receitas, despesas e saldo mês a mês. Com cycleStartDay, agrupa por ciclo financeiro. Pergunte o dia ao usuário, pois a preferência salva na Web não é exposta aqui.", inputSchema: seriesQuerySchema.shape,
+    description: "Compara receitas, despesas e saldo mês a mês. Com cycleStartDay, agrupa por ciclo financeiro. Para usar o ciclo do painel, copie cycleStartDay de get_dashboard_preferences.", inputSchema: seriesQuerySchema.shape,
   }, input => apiToolResult(() => {
     const { from, to } = validatedPeriod(input);
     const { cycleStartDay } = seriesQuerySchema.parse(input);
@@ -223,7 +234,7 @@ export function createFinanceMcpServer(api: WebApiClient) {
     ["record_investment_operation", "Simule e confirme antes de gravar. Na versão zero, copie basePositionId de get_investment_lots quando presente. O corte congela o extrato. Em opening só envie reconcileDebitMinor igual a reconciliation.debitMinor se o usuário confirmar que o excesso de caixa já estava aplicado. Amortização integral exige exit. opening detalha saldo anterior, buy usa caixa, transferId existente ou nova transferência de bankId. Taxas percentuais em decimal, preço unitário em reais, totais em centavos. Confirme useForWealth no reajuste. Nunca deduza preço, taxa, venda ou liquidez. Use lotes explícitos e repita a mesma chave em tentativas.", "investments/lots", lotCommandSchema],
     ["reclassify_investment_position", "Mova somente o valor confirmado entre strategic e reserve na mesma classe, sem duplicar saldo. Consulte get_investment_positions e get_investment_lots. Copie referenceOn e expectedPositionId (id mais recente ou null na abertura sem ID). amountMinor em centavos. Confirme a liquidez se informada. Para contas com lotes use a operação reclassify por quantidade. Se houver principal líquido, confirme a posição completa. Reutilize idempotencyKey ao repetir.", "investments/positions/reclassify", reclassifyPositionSchema],
     ["configure_emergency_reserve", "Configura apenas meta e despesas essenciais. Para classificar valores use reclassify_investment_position. Use goalMinor em centavos ou goalMonths inteiro com goalMinor null. Para remover a meta envie goalMinor null sem goalMonths. Consulte investments.reserve.settings em get_monthly_summary e envie a versão atual, inclusive null na primeira configuração.", "investments/reserve", reserveSettingsSchema],
-    ["record_investment_position", "Registra posição manual da carteira na conta e data confirmadas pelo usuário. Informe caixa do extrato e valores em centavos por categoria, sem duplicar o caixa. Em byCategory informe apenas a carteira estratégica. Para mover valores já registrados use reclassify_investment_position. Em purpose.reserveByCategory informe separadamente a reserva por classe, e em purpose.liquidity o prazo confirmado por classe. Use reserveGainMinor e strategicGainMinor para ganhos acumulados ou reserveNetPrincipalMinor e strategicNetPrincipalMinor para principal líquido em posição completa. Confirme antes de zerar a reserva. Omita valores desconhecidos. Para corrigir, consulte o histórico, confirme a substituição e envie replacesId com o ID atual. Se usesOpeningCash for true, mantenha true para a abertura ou envie false somente com extrato confirmado. Reutilize a chave de idempotência ao repetir a requisição.", "investments/positions", investmentPositionInputSchema],
+    ["record_investment_position", "Registra posição manual da carteira na conta e data confirmadas pelo usuário. Informe caixa do extrato e valores em centavos por categoria, sem duplicar o caixa. Em byCategory informe apenas a carteira de longo prazo. Para mover valores já registrados use reclassify_investment_position. Em purpose.reserveByCategory informe separadamente a reserva por classe, e em purpose.liquidity o prazo confirmado por classe. Use reserveGainMinor e strategicGainMinor para ganhos acumulados ou reserveNetPrincipalMinor e strategicNetPrincipalMinor para principal líquido em posição completa. Confirme antes de zerar a reserva. Omita valores desconhecidos. Para corrigir, consulte o histórico, confirme a substituição e envie replacesId com o ID atual. Se usesOpeningCash for true, mantenha true para a abertura ou envie false somente com extrato confirmado. Reutilize a chave de idempotência ao repetir a requisição.", "investments/positions", investmentPositionInputSchema],
     ["correct_opening_balance", "Corrige o saldo inicial da conta existente. Informe o saldo anterior exato, o novo saldo assinado e o motivo confirmado pelo usuário. Dívida de cartão é negativa. Altera saldos históricos desde a abertura, sem criar despesa nem itens de fatura.", "accounts/opening-balance", correctOpeningBalanceSchema],
     ["create_institution", "Cadastra um banco ou corretora. Consulte get_institutions antes para não duplicar.", "institutions", createInstitutionSchema],
     ["create_account", "Cadastra conta, cartão ou corretora. Para type investment, informe a instituição, a data de abertura e apenas o caixa em openingBalanceMinor. openingInvestments aceita valores positivos em centavos por classe de abertura confirmada. Para reserva, informe também openingReserveByCategory com a parcela de cada total destinada à reserva. Nunca some essa parcela novamente. Para cartões, informe no saldo inicial negativo somente a dívida da fatura do ciclo de abertura, sem parcelas futuras.", "accounts", createAccountSchema],

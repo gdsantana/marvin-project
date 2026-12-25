@@ -503,6 +503,24 @@ async function main() {
       const viaHttp = await fetch(`${base}/api/v1/${route}?${new URLSearchParams(period)}`, { headers: bearerHeaders }).then(response => json(response, route));
       assert.deepEqual(viaMcp, viaHttp.data, `${name} deve devolver o mesmo relatório da API`);
     }
+    const history = async (filter: Record<string, string>) => {
+      const viaMcp = mcpResultJson(await bounded(mcpClient.callTool({ name: "get_transactions", arguments: { ...period, ...filter } }), "MCP get_transactions filtrado"), "get_transactions");
+      const viaHttp = await fetch(`${base}/api/v1/transactions?${new URLSearchParams({ ...period, ...filter })}`, { headers: bearerHeaders }).then(response => json(response, "transactions"));
+      assert.deepEqual(viaMcp, viaHttp.data, "get_transactions deve devolver o mesmo recorte da API");
+      return viaMcp;
+    };
+    const everything = await history({});
+    const sample = everything.find((item: any) => item.entries.length && item.allocations.some((allocation: any) => allocation.categoryId));
+    assert.ok(sample, "Histórico sem lançamento categorizado");
+    const accountFilter = sample.entries[0].accountId, categoryFilter = sample.allocations.find((item: any) => item.categoryId).categoryId;
+    assert.deepEqual(await history({ accountId: accountFilter, categoryId: categoryFilter, search: sample.description.toUpperCase() }),
+      everything.filter((item: any) => item.entries.some((entry: any) => entry.accountId === accountFilter) && item.allocations.some((entry: any) => entry.categoryId === categoryFilter)
+        && [item.description, item.counterpartyName, item.notes].some(text => text?.toUpperCase().includes(sample.description.toUpperCase()))));
+    assert.equal((await fetch(`${base}/api/v1/transactions?${new URLSearchParams({ ...period, accountId: "invalid" })}`, { headers: bearerHeaders })).status, 400);
+    const preferences = mcpResultJson(await bounded(mcpClient.callTool({ name: "get_dashboard_preferences", arguments: {} }), "MCP get_dashboard_preferences"), "get_dashboard_preferences");
+    assert.deepEqual(Object.keys(preferences).sort(), ["cycleStartDay", "periodMode"]);
+    assert.equal((await fetch(`${base}/api/auth/preferences`)).status, 401);
+    assert.equal((await fetch(`${base}/api/auth/preferences`, { method: "PATCH", headers: { ...bearerHeaders, "content-type": "application/json" }, body: JSON.stringify({ cycleStartDay: 5 }) })).status, 403);
     const cycles = mcpResultJson(await bounded(mcpClient.callTool({ name: "get_monthly_series", arguments: { from: "2026-10-21", to: "2026-12-20", cycleStartDay: 21 } }), "MCP get_monthly_series por ciclo"), "get_monthly_series");
     assert.deepEqual(cycles.map((cycle: any) => [cycle.from, cycle.to]), [["2026-10-21", "2026-11-20"], ["2026-11-21", "2026-12-20"]]);
     console.log(`Integração ${mode}: PASS (PostgreSQL real + migration + web + MCP; nenhuma credencial exibida)`);

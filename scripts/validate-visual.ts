@@ -14,6 +14,7 @@ VISUAL_ISOLATED=1 PLAYWRIGHT_MODULE=/caminho/node_modules/playwright/package.jso
 --help não abre navegador nem acessa servidor. --self-check verifica somente fixtures.
 --entries verifica apenas Transações em quatro larguras.
 --statements verifica Faturas e seus diálogos em quatro larguras.
+--scenario=<nome> executa um único cenário do roteiro completo.
 VISUAL_ISOLATED=1 é obrigatório para execução de navegador.
 Evidências sintéticas são gravadas em diretório temporário informado ao terminar.
 O roteiro não inicia servidor, PostgreSQL, migrations ou testes financeiros.
@@ -98,6 +99,19 @@ async function intercept(context: BrowserContext): Promise<State> {
 
 async function visibleText(page: Page, text: string) {
   await page.getByText(text, { exact: true }).filter({ visible: true }).first().waitFor({ state: "visible" });
+}
+
+const newTransaction = (page: Page) => page.getByRole("button", { name: "Nova transação", exact: true });
+
+/** Below 768 px, routes outside the bottom bar are reached through "Mais opções". */
+async function navigationLink(page: Page, route: string) {
+  const link = page.locator(`nav a[href="${route}"]:visible`).first();
+  if (page.viewportSize()!.width < 768 && !["/", "/entries", "/reports"].includes(route)) {
+    const more = page.getByRole("button", { name: "Mais opções", exact: true });
+    if (await more.getAttribute("aria-expanded") === "false") await more.click();
+  }
+  await link.waitFor();
+  return link;
 }
 
 async function noOverflow(page: Page) {
@@ -319,33 +333,35 @@ async function main() {
   }
 
   const statementsOnly = process.argv.includes("--statements");
+  const onlyScenario = process.argv.find(argument => argument.startsWith("--scenario="))?.slice("--scenario=".length);
   const viewports = statementsOnly
     ? [{ width: 320, height: 740 }, { width: 390, height: 844 }, { width: 768, height: 844 }, { width: 1902, height: 866 }]
     : [{ width: 390, height: 844 }, { width: 1440, height: 900 }];
   try {
-    for (const viewport of viewports) {
-      for (const colorScheme of (statementsOnly ? ["dark"] : ["light", "dark"]) as ("light" | "dark")[]) {
+    // Each scenario has its own browser context, so viewport and scheme combinations run side by side.
+    await Promise.all(viewports.flatMap(viewport => ((statementsOnly ? ["dark"] : ["light", "dark"]) as ("light" | "dark")[]).map(async colorScheme => {
         async function scenario(name: string, run: (page: Page, state: State) => Promise<void>) {
           if (statementsOnly && !["P4-statement-adjustment", "statement-dialogs", "statement-period-layout"].includes(name)) return;
+          if (onlyScenario && name !== onlyScenario) return;
           const label = `${viewport.width}-${colorScheme}-${name}`;
           const context = await browser.newContext({ viewport, colorScheme, reducedMotion: "reduce", locale: "pt-BR", timezoneId: "America/Sao_Paulo", serviceWorkers: "block" });
           const state = await intercept(context);
           const page = await context.newPage();
           page.setDefaultTimeout(7000);
           const errors: string[] = [];
+          let result: (typeof results)[number] = { scenario: label, passed: false };
           page.on("pageerror", () => errors.push("Erro JavaScript na página"));
           try {
             await run(page, state);
             assert.deepEqual(state.unexpected, [], "Requisições sem fixture");
             assert.deepEqual(errors, [], "Erros de execução");
-            results.push({ scenario: label, passed: true });
+            result = { scenario: label, passed: true };
           } catch (error) {
-            results.push({ scenario: label, passed: false, error: error instanceof Error ? error.message : "Falha desconhecida" });
+            result = { scenario: label, passed: false, error: error instanceof Error ? error.message : "Falha desconhecida" };
           } finally {
             await page.screenshot({ path: join(output, `${label}.png`), fullPage: true }).catch(() => undefined);
-            await writeFile(join(output, "results.json"), JSON.stringify(results, null, 2));
-            const result = results.at(-1);
-            if (result) console.log(`${result.passed ? "PASS" : "FAIL"} ${result.scenario}${result.error ? `: ${result.error}` : ""}`);
+            results.push(result);
+            console.log(`${result.passed ? "PASS" : "FAIL"} ${result.scenario}${result.error ? `: ${result.error}` : ""}`);
             await context.close();
           }
         }
@@ -359,11 +375,11 @@ async function main() {
               assert.deepEqual(await page.locator("main h2, main h3").allTextContents(), [
                 "Resumo do período", "Evolução mensal", "Gastos por categoria", "Indicadores do período", "Gastos por meio de pagamento", "Compromissos futuros",
               ]);
-            } else await page.getByRole("combobox", { name: "Outras operações" }).waitFor();
+            } else await newTransaction(page).waitFor();
+            if (viewport.width >= 768) await page.getByRole("combobox", { name: "Outras operações" }).waitFor();
             await visibleText(page, route === "/reports" ? "R$ 123,45" : route === "/entries" ? "Receita sintética" : route === "/cards" || route === "/statements" ? "Cartão sintético" : route === "/accounts" ? "Conta sintética BRL" : "R$ 9.007.199.254.740.993,01");
-            for (const destination of route === "/reports" && viewport.width < 768 ? [route] : routes) {
-              const link = page.locator(`nav a[href="${destination}"]:visible`).first();
-              await link.waitFor();
+            for (const destination of routes) {
+              const link = await navigationLink(page, destination);
               if (destination === route) assert.equal(await link.getAttribute("aria-current"), "page");
             }
           }
@@ -373,12 +389,12 @@ async function main() {
         await scenario("P4-navigation", async page => {
           await page.goto(base.origin);
           for (const destination of [...routes.slice(1), "/"]) {
-            const link = page.locator(`nav a[href="${destination}"]:visible`).first();
+            const link = await navigationLink(page, destination);
             await link.focus();
             await page.keyboard.press("Enter");
             await page.waitForURL(`${base.origin}${destination}`);
-            await page.getByRole("combobox", { name: "Outras operações" }).waitFor();
-            assert.equal(await page.locator(`nav a[href="${destination}"]:visible`).first().getAttribute("aria-current"), "page");
+            await newTransaction(page).waitFor();
+            assert.equal(await (await navigationLink(page, destination)).getAttribute("aria-current"), "page");
             await controls(page);
             await appearance(page);
           }
@@ -386,10 +402,18 @@ async function main() {
         await scenario("P4-dialogs", async page => {
           await page.goto(`${base.origin}/entries`);
           await visibleText(page, "Receita sintética");
-          const trigger = page.getByRole("combobox", { name: "Outras operações" });
-          const options = await trigger.locator("option").evaluateAll(elements => elements.filter((element): element is HTMLOptionElement => element instanceof HTMLOptionElement && !!element.value).map(element => ({ value: element.value, title: element.textContent! })));
-          assert.equal(options.length, 10, "P4: inventário de ações mudou");
-          for (const option of options) { await trigger.selectOption(option.value); await dialogCheck(page, option.title, join(output, `${viewport.width}-${colorScheme}-dialog-${option.value}.png`)); }
+          await newTransaction(page).click();
+          await dialogCheck(page, "Nova transação", join(output, `${viewport.width}-${colorScheme}-dialog-new.png`));
+          if (viewport.width >= 768) {
+            const trigger = page.getByRole("combobox", { name: "Outras operações" });
+            const options = await trigger.locator("option").evaluateAll(elements => elements.filter((element): element is HTMLOptionElement => element instanceof HTMLOptionElement && !!element.value).map(element => ({ value: element.value, title: element.textContent! })));
+            assert.equal(options.length, 10, "P4: inventário de ações mudou");
+            for (const option of options) {
+              await trigger.selectOption(option.value);
+              const title = ["income", "expense"].includes(option.value) ? "Nova transação" : option.title;
+              await dialogCheck(page, title, join(output, `${viewport.width}-${colorScheme}-dialog-${option.value}.png`));
+            }
+          }
           await page.locator(`[data-transaction-id="${ids[3]}"]:visible summary`).click();
           for (const [button, title] of [["Corrigir dados ou categoria", "Corrigir lançamento"], ["Cancelar lançamento", "Cancelar lançamento"], ["Marcar como paga", "Marcar como paga"], ["Cancelar", "Cancelar despesa prevista"]]) {
             await page.getByRole("button", { name: button, exact: true }).first().click();
@@ -463,12 +487,12 @@ async function main() {
           const first = invoices.getByRole("listitem").first();
           await first.getByText("Dívida inicial R$ 80,00", { exact: true }).waitFor();
           const box = await first.boundingBox();
-          assert(box && box.y < 235, "A primeira fatura deve aparecer perto do cabeçalho");
+          assert(box && box.y < 235, `A primeira fatura deve aparecer perto do cabeçalho (y=${box?.y})`);
           await invoices.getByText("R$ 12,00", { exact: true }).waitFor();
           assert.equal(await invoices.getByRole("listitem").filter({ hasText: "Cartão sintético com crédito" }).getByRole("button").count(), 0);
           await invoices.getByRole("region", { name: "Outras faturas pendentes" }).getByRole("listitem").filter({ hasText: "Cartão sintético vencido" }).waitFor();
           await noOverflow(page);
-          await page.screenshot({ path: join(output, `${viewport.width}-statements.png`), fullPage: true });
+          await page.screenshot({ path: join(output, `${viewport.width}-${colorScheme}-statements.png`), fullPage: true });
 
           await page.getByRole("button", { name: "Mês anterior" }).click();
           assert.equal(await period.inputValue(), "last-month");
@@ -570,30 +594,35 @@ async function main() {
           await noOverflow(page);
         });
         await scenario("reports-comparison-commitments", async page => {
-          await page.clock.setFixedTime(new Date("2026-11-27T15:00:00Z"));
+          // The server renders period labels with the real date, so fixtures follow it instead of freezing the browser clock.
+          const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(Date.now() + offset * 86_400_000);
+          const [year, month] = day(0).split("-").map(Number) as [number, number];
+          const currentMonth = `${day(0).slice(0, 7)}-01`;
+          const previousMonth = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+          const previousYear = `${year - 1}-01-01`;
           const requestedPeriods = new Set<string>();
           await page.route("**/api/v1/reports/categories?*", async route => {
             const from = new URL(route.request().url()).searchParams.get("from")!;
             requestedPeriods.add(from);
             const categories = fixtures["/api/v1/reports/categories"] as { expenseMinor: string }[];
-            await route.fulfill({ json: { ok: true, data: categories.map(category => ({ ...category, expenseMinor: ["2026-10-01", "2025-01-01"].includes(from) ? "5000" : "6789" })) } });
+            await route.fulfill({ json: { ok: true, data: categories.map(category => ({ ...category, expenseMinor: [previousMonth, previousYear].includes(from) ? "5000" : "6789" })) } });
           });
-          await page.route("**/api/v1/statements?*", route => json(route, [{ ...(fixtures["/api/v1/statements"] as object[])[0], dueOn: "2026-12-15", remainingMinor: "10000" }]));
-          await page.route("**/api/v1/expense-forecasts?*", route => json(route, [{ ...(fixtures["/api/v1/expense-forecasts"] as object[])[0], expectedOn: "2026-12-21", amountMinor: "5000" }]));
+          await page.route("**/api/v1/statements?*", route => json(route, [{ ...(fixtures["/api/v1/statements"] as object[])[0], dueOn: day(10), remainingMinor: "10000" }]));
+          await page.route("**/api/v1/expense-forecasts?*", route => json(route, [{ ...(fixtures["/api/v1/expense-forecasts"] as object[])[0], expectedOn: day(15), amountMinor: "5000" }]));
           await page.goto(`${base.origin}/reports`);
           await visibleText(page, "R$ 150,00");
-          assert.deepEqual([...requestedPeriods], ["2026-11-01"]);
+          assert.deepEqual([...requestedPeriods], [currentMonth]);
           const comparison = page.getByRole("button", { name: "Comparação", exact: true });
           await comparison.click();
           await visibleText(page, "+R$ 17,89");
           await visibleText(page, "+35,8%");
           assert.equal(await comparison.getAttribute("aria-pressed"), "true");
-          assert(requestedPeriods.has("2026-10-01"));
+          assert(requestedPeriods.has(previousMonth));
           await page.getByRole("combobox", { name: "Período do relatório" }).selectOption("year");
-          await visibleText(page, "2026 vs. 2025");
+          await visibleText(page, `${year} vs. ${year - 1}`);
           await visibleText(page, "+R$ 17,89");
           await visibleText(page, "R$ 150,00");
-          assert(requestedPeriods.has("2025-01-01"));
+          assert(requestedPeriods.has(previousYear));
           assert.equal(await page.getByRole("link", { name: "Ver despesas previstas" }).getAttribute("href"), "/entries#previsoes");
           await noOverflow(page);
         });
@@ -692,18 +721,21 @@ async function main() {
         await scenario("P3-preview-retry", async (page, state) => {
           await page.goto(`${base.origin}/entries`);
           await visibleText(page, "Receita sintética");
-          await page.getByRole("combobox", { name: "Outras operações" }).selectOption("income");
-          const dialog = page.getByRole("dialog", { name: "Registrar receita", exact: true });
-          await dialog.getByLabel("Valor (R$)", { exact: true }).fill("123,45");
+          await newTransaction(page).click();
+          const dialog = page.getByRole("dialog", { name: "Nova transação", exact: true });
+          await dialog.getByRole("button", { name: "Receita", exact: true }).click();
+          await dialog.getByLabel("Valor", { exact: true }).fill("123,45");
           await dialog.getByLabel("Descrição", { exact: true }).fill("Receita mockada");
-          await dialog.getByRole("button", { name: "Revisar operação", exact: true }).click();
+          await dialog.getByLabel("Conta", { exact: true }).selectOption(ids[0]!);
+          await dialog.getByRole("button", { name: "Revisar transação", exact: true }).click();
           await dialog.getByRole("button", { name: "Confirmar e salvar", exact: true }).waitFor();
           assert.equal(state.previews.length, 1);
           assert.equal(state.writes.length, 0);
+          await dialog.getByRole("button", { name: "Editar dados", exact: true }).click();
           await dialog.getByLabel("Descrição", { exact: true }).fill("Receita mockada revisada");
-          await dialog.getByRole("button", { name: "Revisar operação", exact: true }).waitFor();
+          await dialog.getByRole("button", { name: "Revisar transação", exact: true }).waitFor();
           assert.equal(await dialog.getByText("Revise antes de gravar", { exact: true }).count(), 0);
-          await dialog.getByRole("button", { name: "Revisar operação", exact: true }).click();
+          await dialog.getByRole("button", { name: "Revisar transação", exact: true }).click();
           await dialog.getByRole("button", { name: "Confirmar e salvar", exact: true }).click();
           await dialog.getByRole("alert").waitFor();
           assert.equal(await dialog.getByLabel("Descrição", { exact: true }).inputValue(), "Receita mockada revisada");
@@ -711,7 +743,7 @@ async function main() {
           assert.equal(state.writes.length, 1);
           await dialog.getByRole("button", { name: "Confirmar e salvar", exact: true }).click();
           await dialog.waitFor({ state: "hidden" });
-          await visibleText(page, "Registro salvo.");
+          await visibleText(page, "Transação salva.");
           assert.equal(state.writes.length, 2);
           assert(state.writes[0]!.key);
           assert.equal(state.writes[0]!.key, state.writes[1]!.key);
@@ -816,19 +848,19 @@ async function main() {
           await page.getByRole("button", { name: "Entrar", exact: true }).click();
           await page.waitForURL(`${base.origin}/`);
           await visibleText(page, "R$ 9.007.199.254.740.993,01");
+          if (viewport.width < 768) await page.getByRole("button", { name: "Mais opções", exact: true }).click();
           await page.getByRole("button", { name: "Sair", exact: true }).filter({ visible: true }).first().click();
           await page.waitForURL(`${base.origin}/login`);
           assert.equal(state.authenticated, false);
         });
-      }
-    }
+    })));
   } finally {
     await browser.close();
     await writeFile(join(output, "results.json"), JSON.stringify(results, null, 2));
   }
   for (const result of results) console.log(`${result.passed ? "PASS" : "FAIL"} ${result.scenario}${result.error ? `: ${result.error}` : ""}`);
   console.log(`Evidências: ${output}`);
-  if (results.some(result => !result.passed)) process.exitCode = 1;
+  if (!results.length || results.some(result => !result.passed)) process.exitCode = 1;
 }
 
 main().catch(error => { console.error(error instanceof Error ? error.message : "Falha na preparação"); process.exitCode = 1; });

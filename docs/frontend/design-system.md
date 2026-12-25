@@ -13,7 +13,8 @@ Os tokens ficam em `apps/web/src/app/globals.css`. Os componentes de interface u
 | background | #09090b | Fundo |
 | card | #121215 | Cartões |
 | surface | #18181b | Superfícies internas |
-| primary e success | #4edea3 | Destaque e entradas |
+| primary e ring | #fafafa | Item ativo, links e foco |
+| success | #4edea3 | Valores de entrada e resultado positivo |
 | destructive | #ffb2b7 | Valores de saída e erros |
 | chart-income | #10b981 | Séries de entradas |
 | chart-expense | #e11d48 | Séries de saídas |
@@ -24,7 +25,7 @@ Geist Variable é a única fonte da interface; valores usam `tabular-nums` para 
 
 ## Regras de conteúdo
 
-- Verde indica receita, progresso e item ativo; vermelho, despesa em resumos, atraso e erro. Não use essas cores para categorias ou links.
+- Verde indica só dinheiro que entra ou resultado positivo; vermelho, despesa em resumos, atraso e erro. Não use essas cores para categorias, links, foco, item ativo ou progresso. Na identidade da marca, o verde fica restrito ao logotipo.
 - Compare categorias com barras em ordem de valor. Reserve a rosca para poucas partes de um total.
 - Mostre estado, ícone ou selo só quando ele muda o que a pessoa faz. "Precisa revisar" aparece; "Confirmado", não.
 - Mostre o mesmo dado uma vez por tela. Transferência tem um valor e "Origem → Destino".

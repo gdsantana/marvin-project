@@ -1,6 +1,6 @@
 # Revisão da interface e da paridade com o MCP
 
-Revisão feita em 25/12/2026. Cobre as oito telas da Web em 390 px e 1440 px e todas as ferramentas de `apps/mcp`. Não altera regras financeiras, schema, migrations nem endpoints.
+Revisão feita em 25/12/2026. Cobre as oito telas da Web em 390 px e 1440 px e todas as ferramentas de `apps/mcp`. Não altera regras financeiras, schema nem migrations. A API ganhou filtros opcionais em transações e a leitura das preferências do painel.
 
 ## Referências
 
@@ -64,25 +64,33 @@ Um bom painel financeiro responde, nesta ordem: quanto tenho, o que preciso paga
 | Pluggy: aprovar revisão | Não, por decisão do [ADR 0019](../adr/0019-meu-pluggy-open-finance.md) |
 | Pluggy: credenciais, conexões, vínculos, sincronização, painel do extrato | Não |
 | Confirmar que um possível duplicado da Pluggy é outro lançamento | Não; o MCP explica que nada foi gravado e orienta usar a Web |
-| Preferências do painel (dia e modo do ciclo) | Não; pertencem à sessão Web |
+| Buscar transações por conta, categoria e texto | **Novo:** `accountId`, `categoryId` e `search` em `get_transactions` |
+| Ver as preferências do painel (dia e modo do ciclo) | **Novo:** `get_dashboard_preferences` |
+| Alterar as preferências do painel | Não; só na sessão Web |
 | Entrar e sair | Não se aplica |
 
 Não há escrita financeira manual da Web sem ferramenta correspondente. Renomear ou arquivar contas e categorias não existe em nenhum dos dois.
 
 As ferramentas também passaram a declarar se são só leitura, se acrescentam registros ou se alteram registros existentes. As descrições dizem quando usar cada uma, em vez de repetir "pela API financeira".
 
-## Decisões em aberto
+## Decisões tomadas depois da revisão
 
-1. O verde da marca é o mesmo de receita. Separar os dois pede decisão de identidade visual.
-2. "Carteira estratégica" é um termo interno. "Carteira" ou "Investimentos de longo prazo" seria mais claro, mas o nome também aparece na API e na documentação.
-3. `get_transactions` só filtra por período. Filtros por conta, categoria e texto no servidor reduziriam o volume lido pelo Hermes; exigem mudança na API.
-4. O Hermes não conhece o dia do ciclo configurado na Web. Expor a preferência em leitura evitaria perguntar.
+| Questão | Decisão |
+| --- | --- |
+| O verde da marca era o mesmo de receita | Item ativo, links e foco passam a `#fafafa`. Verde só para dinheiro que entra e resultado positivo; na marca, só no logotipo ([ADR 0008](../adr/0008-web-visual-system.md)) |
+| "Carteira estratégica" era um termo interno | "Carteira de longo prazo" na Web, no MCP e na documentação. `strategic` permanece na API e no banco, sem migration |
+| `get_transactions` só filtrava por período | Filtros `accountId`, `categoryId` e `search` na [API](../api.md) e no MCP |
+| O Hermes não conhecia o dia do ciclo | `GET /auth/preferences` e `get_dashboard_preferences`, só leitura. A alteração segue restrita à sessão web ([ADR 0018](../adr/0018-financial-cycle.md)) |
+
+A busca da API e a da tela de Transações têm alcances diferentes. A API procura em descrição, contraparte e notas e ignora acentos. A tela filtra no navegador e também procura em categoria, tipo e valor.
 
 ## Verificação
 
 - `pnpm typecheck`, `pnpm lint`, `pnpm build` e `pnpm build:demo`: sem erros.
-- Testes com PostgreSQL 16 descartável: domínio 46, banco 27, Web 110 e MCP 5, sem falhas nem skips.
-- `validate-integration.ts --production`: passou, com as ferramentas novas comparadas à API. O roteiro exige PostgreSQL 17 ou 18; aqui rodou sobre o 16 por um wrapper temporário. Duas asserções dependiam da data do sistema e foram corrigidas.
+- Testes com PostgreSQL 16 descartável: domínio 46, banco 27, Web 111 e MCP 5, sem falhas nem skips.
+- `validate-integration.ts --production`: passou, com filtros, preferência e relatórios do MCP comparados à API. O roteiro exige PostgreSQL 17 ou 18; aqui rodou sobre o 16 por um wrapper temporário.
 - `validate-demo.mjs`: passou em 390 px e 1440 px.
-- `validate-visual.ts`: `--audit`, `--entries` e `--statements` passam. No roteiro completo, os cenários aprovados subiram de 24 para 62, de 88, e nenhum que passava deixou de passar. Os 26 restantes já falhavam antes: esperam "Outras operações" no celular e o diálogo "Registrar receita", que não existem mais, ou congelam só o relógio do navegador. O roteiro precisa de uma atualização própria.
+- `validate-visual.ts`: 88 de 88 cenários em três execuções seguidas, além de `--audit`, `--entries` e `--statements`. O roteiro foi atualizado para a navegação móvel e o diálogo "Nova transação", e roda as combinações de tela e tema em paralelo.
+- `validate-new-transaction.cjs`: passou em 320, 390 e 1440 px, depois de atualizar o nome de um link.
+- O roteiro visual revelou um defeito anterior: com "reduzir movimento" ativo, a página podia aparecer sem estilo por um quadro. Corrigido em `globals.css`.
 - Leitor de tela e aparelhos físicos não foram testados.

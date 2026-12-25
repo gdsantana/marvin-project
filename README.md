@@ -78,7 +78,7 @@ A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runti
 
 ### Reserva de emergência
 
-Em **Investimentos → Outras operações → Cadastrar conta**, informe o caixa separado dos valores aplicados. Escolha carteira estratégica, reserva de emergência ou distribuição personalizada. Na divisão personalizada, o total da classe já inclui a parcela reservada.
+Em **Investimentos → Outras operações → Cadastrar conta**, informe o caixa separado dos valores aplicados. Escolha carteira de longo prazo, reserva de emergência ou distribuição personalizada. Na divisão personalizada, o total da classe já inclui a parcela reservada.
 
 Para um valor existente, abra **Configurar reserva → Composição da reserva**, selecione a conta, o destino e a classe. Informe parte do saldo ou escolha **Usar total**. A operação mantém o total aplicado e o caixa. Se outra sessão alterar a posição, clique em **Recarregar posição**, confira a data e o saldo e informe o valor novamente. Em contas com lotes, selecione a conta e use **Posições → classe do ativo → Reclassificar**. Se houver principal líquido informado, confira a divisão em **Corrigir posição**.
 

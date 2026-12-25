@@ -218,6 +218,13 @@ test("receita, despesa, transferência, compra parcelada, reembolso, pagamento p
   const history = await service.transactionHistory("2026-10-01", "2026-10-31");
   assert.equal(history.find(item => item.kind === "expense")?.entries[0]?.accountName, "Corrente");
   assert.equal(history.find(item => item.kind === "expense")?.allocations[0]?.categoryName, "Casa");
+  const kinds = async (filter: Parameters<typeof service.transactionHistory>[2]) => (await service.transactionHistory("2026-10-01", "2026-10-31", filter)).map(item => item.kind);
+  assert.deepEqual(await kinds({ accountId: savings }), ["transfer"]);
+  assert.deepEqual(await kinds({ categoryId: expenseCategory }), ["expense"]);
+  assert.deepEqual(await kinds({ accountId: savings, categoryId: expenseCategory }), []);
+  assert.deepEqual((await service.transactionHistory("2026-10-01", "2026-10-31", { accountId: checking })), history);
+  await assert.rejects(service.transactionHistory("2026-10-01", "2026-10-31", { accountId: expenseCategory }), { code: "NOT_FOUND" });
+  await assert.rejects(service.transactionHistory("2026-10-01", "2026-10-31", { categoryId: savings }), { code: "NOT_FOUND" });
 
   const entryCountBeforePreview = repository.entries.length;
   const preview = await service.previewTransaction({ ...metadata, operation: "expense", accountId: checking, amountMinor: "2500", paymentMethod: "pix", allocations: [{ categoryId: expenseCategory, amountMinor: "2500" }] });
@@ -299,6 +306,10 @@ test("previsão avulsa só altera saldo no fluxo idempotente de realização; co
   const revised = (await service.transactionHistory("2026-10-01", "2026-10-31")).find(item => item.id === expense.value.id)!;
   assert.equal(revised.description, "Lunch"); assert.equal(revised.notes, "Revisão posterior");
   assert.deepEqual(revised.revisions.map(item => item.revisionNumber), [1, 2]);
+  const matching = async (filter: Parameters<typeof service.transactionHistory>[2]) => (await service.transactionHistory("2026-10-01", "2026-10-31", filter)).map(item => item.id);
+  assert.deepEqual(await matching({ search: " LÚNCH " }), [expense.value.id]);
+  assert.deepEqual(await matching({ search: "revisao" }), [expense.value.id]);
+  assert.deepEqual(await matching({ search: "inexistente" }), []);
   assert.equal((await service.monthlyReport("2026-10-01", "2026-10-31")).BRL?.expenseMinor, "3000");
 
   const reversed = await service.reverseTransaction({ transactionId: expense.value.id, occurredOn: "2026-10-27", reason: "Lançado em duplicidade" }, "reverse-expense", { actor: "owner", source: "manual" });
@@ -392,6 +403,9 @@ test("reembolso de cartão usa data postada e alocações efetivas também no pr
   const detail = await service.statementDetail(preview.statementId ?? [...repository.statements.values()].find(item => item.closingOn === "2026-11-20")!.id);
   assert.equal(detail.items.find(item => item.sourceTransactionId === refund.value.id)?.amountMinor, -2000n);
   assert.deepEqual((await service.transactionHistory("2026-10-01", "2026-10-31")).find(item => item.id === refund.value.id)?.allocations.map(item => [item.categoryId, item.amountMinor]), [[categoryB, 2000n]]);
+  const byCategory = async (categoryId: string) => (await service.transactionHistory("2026-10-01", "2026-10-31", { categoryId })).map(item => item.id);
+  assert.equal((await byCategory(categoryA)).includes(purchase.value.transaction.id), false);
+  assert.equal((await byCategory(categoryB)).includes(purchase.value.transaction.id), true);
 });
 
 

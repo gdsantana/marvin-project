@@ -61,7 +61,7 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
           <CardContent>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] lg:gap-x-4">
               <Metric loading={pending} label={`${report?.investments?.accounts.length ? "Saldo líquido" : "Patrimônio"} em ${formatDate(period.to)}`} value={formatCurrencyMinor(report?.balancesByCurrency[currency] ?? "0", currency)} />
-              <Metric loading={pending} label="Receitas" value={formatCurrencyMinor(income.toString(), currency)} className="text-primary" />
+              <Metric loading={pending} label="Receitas" value={formatCurrencyMinor(income.toString(), currency)} className="text-success" />
               <Metric loading={pending} label="Despesas" value={formatCurrencyMinor(expense.toString(), currency)} className="text-destructive" />
               <Metric loading={pending} label="Resultado" value={formatCurrencyMinor(net.toString(), currency)} className={net < 0n ? "text-destructive" : undefined} />
             </dl>

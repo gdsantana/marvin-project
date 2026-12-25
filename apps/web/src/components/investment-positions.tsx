@@ -92,7 +92,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
           <div><dt className="text-sm text-muted-foreground">{position.usesOpeningCash ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="[overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
           <div><dt className="text-sm text-muted-foreground">{position.totalMinor === null ? "Patrimônio conhecido (parcial)" : "Patrimônio na data"}</dt><dd className="[overflow-wrap:anywhere]">{money(position.knownTotalMinor)}</dd></div>
         </dl>
-        {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação considera apenas a carteira estratégica e inclui movimentações.</p>}
+        {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação considera apenas a carteira de longo prazo e inclui movimentações.</p>}
         <ul className="divide-y divide-border border-t">
           {categories.map(category => {
             const share = position.sharesInTenthsOfPercent[category];
@@ -100,9 +100,9 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
             return <li key={category} className="grid gap-1 py-3 text-sm sm:grid-cols-[1fr_1fr_1.3fr] sm:gap-3">
               <span className="font-medium">{investmentCategoryLabels[category]}</span>
               <span className="tabular-nums [overflow-wrap:anywhere]">
-                Estratégico {money(position.byCategory[category])}
+                Longo prazo {money(position.byCategory[category])}
                 {position.purpose?.reserveByCategory[category] && <span className="block">Reserva {money(position.purpose.reserveByCategory[category])}</span>}
-                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)} {position.totalMinor === null ? "do valor estratégico informado" : "da carteira estratégica"}</span>}
+                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)} {position.totalMinor === null ? "do valor informado" : "da carteira de longo prazo"}</span>}
               </span>
               {previous && <span className="text-muted-foreground [overflow-wrap:anywhere]">
                 Anterior {money(previous.byCategory[category])}
@@ -215,7 +215,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
             <input type="checkbox" checked={!opening} onChange={event => setOpening(!event.target.checked)} />
             Substituir a abertura por um extrato com caixa de fim do dia
           </label>}
-          <h3 className="col-span-2 font-medium">Carteira estratégica</h3>
+          <h3 className="col-span-2 font-medium">Carteira de longo prazo</h3>
           <p className="col-span-2 text-muted-foreground">Exclua a reserva destes valores. Use zero nas classes sem saldo para calcular o patrimônio.</p>
           {categories.map(category => <Field key={category} className="min-w-0">
             <FieldLabel htmlFor={`position-${category}`}>{investmentCategoryLabels[category]} (R$)</FieldLabel>
@@ -243,7 +243,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
           <p className="col-span-2 text-muted-foreground">{principal
             ? "Informe o principal líquido por finalidade em reais (aplicações menos retiradas, ajustado por reclassificações). Preencha todas as classes."
             : "Informe o rendimento em reais já incluído no saldo de cada finalidade."}</p>
-          <label key={"strategic" + principal}>Estratégico<Input name="strategicGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.strategicNetPrincipalMinor : purpose?.strategicGainMinor) ?? null)} /></label>
+          <label key={"strategic" + principal}>Longo prazo<Input name="strategicGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.strategicNetPrincipalMinor : purpose?.strategicGainMinor) ?? null)} /></label>
           <label key={"reserve" + principal}>Reserva<Input name="reserveGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.reserveNetPrincipalMinor : purpose?.reserveGainMinor) ?? null)} /></label>
         </fieldset>
         {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}

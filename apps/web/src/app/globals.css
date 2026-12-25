@@ -59,7 +59,7 @@
   --card-foreground: #fafafa;
   --popover: #1c1b1d;
   --popover-foreground: #fafafa;
-  --primary: #4edea3;
+  --primary: #fafafa;
   --primary-foreground: #09090b;
   --secondary: #353437;
   --secondary-foreground: #fafafa;
@@ -75,7 +75,7 @@
   --warning-foreground: #09090b;
   --border: #27272a;
   --input: #27272a;
-  --ring: #4edea3;
+  --ring: #fafafa;
   --chart-income: #10b981;
   --chart-expense: #e11d48;
   --chart-1: #3987e5;
@@ -86,12 +86,12 @@
   --overlay: #000000;
   --sidebar: #101012;
   --sidebar-foreground: #fafafa;
-  --sidebar-primary: #4edea3;
+  --sidebar-primary: #fafafa;
   --sidebar-primary-foreground: #09090b;
   --sidebar-accent: #18181b;
   --sidebar-accent-foreground: #fafafa;
   --sidebar-border: #27272a;
-  --sidebar-ring: #4edea3;
+  --sidebar-ring: #fafafa;
 
 }
 
@@ -122,7 +122,8 @@ button { user-select: none; -webkit-user-select: none; }
 :is([data-slot="input"], [data-slot="input-group-control"]):focus-visible { outline: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  /* Zero, not a tiny duration: elements default to "transition-property: all", so .01ms would hold unstyled values for a frame. */
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
 
 @keyframes transaction-arrival {

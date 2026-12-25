@@ -261,7 +261,7 @@ export function DashboardSummary({ balances, incomes, expenses, results, loading
       </div>
       <div className="grid min-w-0 gap-0.5">
         <p className="text-sm text-muted-foreground">Receitas</p>
-        <SummaryValues loading={loading} values={incomes} unavailable={reportError} className="text-lg text-primary" />
+        <SummaryValues loading={loading} values={incomes} unavailable={reportError} className="text-lg text-success" />
       </div>
       <div className="grid min-w-0 gap-0.5">
         <p className="text-sm text-muted-foreground">Despesas</p>

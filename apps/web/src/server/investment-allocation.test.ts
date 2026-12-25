@@ -26,7 +26,7 @@ test("investment accounts with the same name identify the broker and disambiguat
   }));
   assert.match(html, /aria-label="Configurar reserva"/);
   assert.doesNotMatch(html, /Detalhes da reserva|Composição da reserva|Configurar meta/);
-  assert.match(html, /Carteira estratégica/);
+  assert.match(html, /Carteira de longo prazo/);
   assert.match(html, /Sem média/);
   assert.match(html, /Alfa · Carteira<\/option>/);
   assert.match(html, /Beta · Carteira · bbbb0002<\/option>/);
@@ -53,7 +53,7 @@ test("strategic investment card shows an empty state when no holdings were regis
   assert.doesNotMatch(html, /Alocação por classe/);
 });
 
-test("distribuição estratégica usa as classes informadas no painel e na corretora", () => {
+test("distribuição da carteira de longo prazo usa as classes informadas no painel e na corretora", () => {
   Object.assign(globalThis, { React });
   const allocation = { crypto: "317599" };
   for (const referenceOn of [undefined, "2026-10-31"]) {
@@ -93,7 +93,7 @@ test("proporções usam apenas a carteira, a reserva e a conta corrente", () => 
       knownFinancialWealthMinor: "19000", financialWealthMinor: null },
   }));
   const html = render("1000");
-  assert.match(html, /Patrimônio total.*Total parcial.*190,00.*Carteira estratégica.*60%.*Reserva de emergência.*30%.*Conta corrente.*10%/);
+  assert.match(html, /Patrimônio total.*Total parcial.*190,00.*Carteira de longo prazo.*60%.*Reserva de emergência.*30%.*Conta corrente.*10%/);
   assert.match(html, /base dos percentuais.*100,00.*Demais saldos líquidos.*90,00/);
   assert.doesNotMatch(render("-1000"), /%/);
   assert.doesNotMatch(render("0", "0", "0"), /%|NaN/);
@@ -140,7 +140,7 @@ test("cobertura parcial só aparece quando calculada sobre posição incompleta"
 test("donut de investimentos mostra só as classes da carteira selecionada", () => {
   Object.assign(globalThis, { React });
   const html = renderToStaticMarkup(createElement(InvestmentAllocationCard, {
-    control: "Carteira estratégica", allocation: { fixed_income: "550000", stocks: "480000", real_estate_funds: "325000" },
+    control: "Carteira de longo prazo", allocation: { fixed_income: "550000", stocks: "480000", real_estate_funds: "325000" },
   }));
   assert.match(html, /whitespace-nowrap[^>]*>R\$ 13\.550,00<\/p>/);
   assert.match(html, /13\.550,00[\s\S]*Renda fixa.*40,6%.*Ações.*35,4%.*Fundos imobiliários.*24%/);

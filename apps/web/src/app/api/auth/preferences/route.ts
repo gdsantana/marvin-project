@@ -1,6 +1,18 @@
-import { dashboardPreferencesUpdateSchema } from "@finance/contracts";
+import { dashboardPreferencesResponseSchema, dashboardPreferencesUpdateSchema } from "@finance/contracts";
 import { authApplication } from "@/server/auth";
 import { apiError, authorize, readJsonBody } from "@/server/http";
+
+export async function GET(request: Request) {
+  try {
+    const access = await authorize(request);
+    if (!access.ok) return access.response;
+    const data = await authApplication().readOwnerPreferences();
+    if (!data) return apiError("NOT_FOUND", "Usuário não configurado.", 404);
+    return Response.json(dashboardPreferencesResponseSchema.parse({ ok: true, data }), { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return apiError("AUTH_UNAVAILABLE", "Não foi possível consultar a preferência. Tente novamente.", 503);
+  }
+}
 
 export async function PATCH(request: Request) {
   try {

@@ -71,7 +71,7 @@ function OpeningBalanceFields({ accounts }: { accounts: AccountOption[] }) {
 
 function TransactionAmountField({ action }: { action: "income" | "expense" | "purchase" }) {
   return <div className="min-w-0">
-    <FormField label={action === "purchase" ? "Valor total" : "Valor"} name={action === "purchase" ? "totalAmountMinor" : "amountMinor"} placeholder="0,00" prefix="R$" inputClassName={`min-h-11 py-1 text-2xl tabular-nums ${action !== "income" ? "text-destructive" : "text-primary"}`} />
+    <FormField label={action === "purchase" ? "Valor total" : "Valor"} name={action === "purchase" ? "totalAmountMinor" : "amountMinor"} placeholder="0,00" prefix="R$" inputClassName={`min-h-11 py-1 text-2xl tabular-nums ${action !== "income" ? "text-destructive" : "text-success"}`} />
   </div>;
 }
 
@@ -218,8 +218,8 @@ function AccountFields({ references, investment }: { references: References; inv
     {type === "investment" && <FieldSet className="sm:col-span-2">
       <FieldLegend>Valores aplicados na abertura</FieldLegend>
       <FormField label="Finalidade dos valores iniciais" name="openingPurpose" value={purpose} onChange={event => setPurpose(event.target.value)}
-        options={[["strategic", "Carteira estratégica"], ["reserve", "Reserva de emergência"], ["split", "Distribuição personalizada"]]} />
-      <FieldDescription>{purpose === "split" ? "Informe o total de cada classe e quanto dele pertence à reserva. O restante fica na carteira estratégica." :
+        options={[["strategic", "Carteira de longo prazo"], ["reserve", "Reserva de emergência"], ["split", "Distribuição personalizada"]]} />
+      <FieldDescription>{purpose === "split" ? "Informe o total de cada classe e quanto dele pertence à reserva. O restante fica na carteira de longo prazo." :
         "Informe apenas o que já estava aplicado na abertura. O caixa inicial fica separado."}</FieldDescription>
       <FieldGroup className="grid gap-3 sm:grid-cols-2">
         {investmentCategorySchema.options.map(category => <div key={category} className="grid min-w-0 gap-2">
@@ -487,7 +487,7 @@ export function ActionDialog({ action, busy, message, close, submit, references,
         {loading ? <p role="status" className="text-sm text-muted-foreground">Carregando formulário…</p>
           : missingTransactionAccount ? <div className="grid gap-2">
               <p>{action === "purchase" ? "Cadastre um cartão para registrar compras no crédito." : "Cadastre uma conta para registrar transações."}</p>
-              <Link href="/settings" onClick={() => close(false)} className="inline-flex min-h-11 w-fit items-center text-primary hover:underline">Ir para configurações</Link>
+              <Link href="/settings" onClick={() => close(false)} className="inline-flex min-h-11 w-fit items-center text-primary underline underline-offset-4">Ir para configurações</Link>
             </div>
           : form}
       </div>

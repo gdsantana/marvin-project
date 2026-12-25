@@ -56,9 +56,13 @@ JSON: `{"username":"owner","password":"senha local"}`. Valida credenciais no ban
 
 Retorna `{"ok":true,"data":{"authenticated":true,"csrfToken":"...","user":{"id":"UUID","username":"owner"},"dashboardPreferences":{"cycleStartDay":1,"periodMode":"calendar"}}}` quando a sessão é válida. Sem sessão, `authenticated` é `false` e os demais campos são `null`. Indisponibilidade do banco retorna `503 AUTH_UNAVAILABLE`. Respostas de sessão não são armazenáveis em cache.
 
+### `GET /auth/preferences`
+
+Devolve `cycleStartDay` e `periodMode` da única pessoa usuária, no mesmo formato do `PATCH`. Aceita sessão web ou bearer MCP. Sem usuário ativo, retorna `404 NOT_FOUND`.
+
 ### `PATCH /auth/preferences`
 
-Atualiza a preferência da conta autenticada no navegador e devolve `{ "ok": true, "data": { "cycleStartDay": 21, "periodMode": "financial" } }`. Cada requisição aceita um campo, `cycleStartDay` com inteiro de 1 a 31 ou `periodMode` com `calendar` ou `financial`. Exige sessão web, origem válida e CSRF.
+Atualiza a preferência da conta autenticada no navegador e devolve `{ "ok": true, "data": { "cycleStartDay": 21, "periodMode": "financial" } }`. Cada requisição aceita um campo, `cycleStartDay` com inteiro de 1 a 31 ou `periodMode` com `calendar` ou `financial`. Exige sessão web, origem válida e CSRF; o bearer MCP recebe `403 FORBIDDEN`.
 
 ### `DELETE /auth/session`
 
@@ -83,6 +87,14 @@ Lista nome, instituição, tipo, moeda, saldo inicial, data-base, status de arqu
 Lista nome, tipo, categoria superior e status de arquivamento.
 
 ### `GET /v1/transactions?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Filtros opcionais, combinados com "e":
+
+- `accountId`: lançamentos que movimentam a conta ou o cartão, inclusive em qualquer lado de uma transferência.
+- `categoryId`: lançamentos com ao menos uma alocação nessa categoria exata, sem incluir subcategorias.
+- `search`: trecho de 1 a 100 caracteres da descrição, contraparte ou notas, sem diferenciar acentos nem maiúsculas.
+
+Os filtros consideram os dados já corrigidos e devolvem o lançamento inteiro. `canReverse` continua calculado pelo histórico completo. Filtro inválido retorna `400 VALIDATION_ERROR`; conta ou categoria inexistente, `404 NOT_FOUND`.
 
 Consulta o intervalo inclusivo por data econômica e retorna `id`, tipo, data econômica e de postagem, descrição, contraparte, notas, forma de pagamento, origem, estado de revisão, lançamentos por conta/moeda e alocações por categoria. Valores das entradas/alocações são strings em unidades mínimas; transferências preservam suas duas pontas. A ordenação é decrescente pela data econômica e, no mesmo dia, pelo instante de criação do registro; empates usam o ID como critério estável.
 
@@ -416,7 +428,7 @@ As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/a
 
 - `GET /api/v1/reports/summary` inclui em `investments` o patrimônio `financialWealthMinor`, o consolidado `portfolio` e `accounts[].portfolio` por conta na última posição até `to`. Filtre por `strategic` ou `reserve` para consultar `amountMinor`, `byCategory` e `gainMinor`. Se já existir configuração da reserva, o resumo inclui `investments.reserve.settings` mesmo sem corretoras cadastradas. Confira `incomplete`, `liquidity` e a data `accounts[].referenceOn`. O campo `investments.reserve` contém `settings`, `progressBasisPoints` (7500 = 75%), `monthlyEssentialMinor`, `coverageHundredths` (600 = 6 meses) e intervalo de despesas com fim exclusivo. Indicadores indisponíveis usam null.
 - `POST /api/v1/investments/reserve` substitui a configuração com `{"goalMinor":"4000000","essentialCategoryIds":[],"version":null}`. Envie o UUID da versão vigente após a primeira gravação. Para meta dinâmica use `"goalMinor":null,"goalMonths":6`. Meta nula sem meses remove o alvo. O resumo traz `reserve.targetMinor` em centavos ou nulo sem alvo calculável. Requer Idempotency-Key e retorna 201 com o novo id.
-- `POST /api/v1/investments/positions` aceita, por exemplo, `"purpose":{"reserveByCategory":{"fixed_income":"3000000"},"liquidity":{"fixed_income":"diária"},"reserveGainMinor":"50000"}`. Informe em `byCategory` apenas a carteira estratégica. A reserva é adicional e pode ter uma classe própria. Para zerar, envie `reserveByCategory` vazio. Após classificação, confirme a finalidade nas próximas posições. Informe ganhos acumulados assinados em `reserveGainMinor` e `strategicGainMinor` ou principal líquido em `reserveNetPrincipalMinor` e `strategicNetPrincipalMinor` com todas as classes preenchidas. No histórico, `sharesInTenthsOfPercent` usa a soma positiva das classes estratégicas informadas mesmo quando `totalMinor` é nulo e `changeByCategory` continua medindo a variação estratégica por classe.
+- `POST /api/v1/investments/positions` aceita, por exemplo, `"purpose":{"reserveByCategory":{"fixed_income":"3000000"},"liquidity":{"fixed_income":"diária"},"reserveGainMinor":"50000"}`. Informe em `byCategory` apenas a carteira de longo prazo, identificada como `strategic` nos campos. A reserva é adicional e pode ter uma classe própria. Para zerar, envie `reserveByCategory` vazio. Após classificação, confirme a finalidade nas próximas posições. Informe ganhos acumulados assinados em `reserveGainMinor` e `strategicGainMinor` ou principal líquido em `reserveNetPrincipalMinor` e `strategicNetPrincipalMinor` com todas as classes preenchidas. No histórico, `sharesInTenthsOfPercent` usa a soma positiva das classes informadas da carteira de longo prazo mesmo quando `totalMinor` é nulo e `changeByCategory` continua medindo a variação da carteira de longo prazo por classe.
 
 ## Ativos e lotes
 

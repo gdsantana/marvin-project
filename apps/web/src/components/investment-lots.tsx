@@ -23,7 +23,7 @@ const names = { terms: "Corrigir condições", asset: "Cadastrar ativo", buy: "R
 type Mode = keyof typeof names;
 type Sources = Pick<References, "institutions" | "accounts">;
 const money = (amount?: string) => amount === undefined ? "Sem avaliação" : formatCurrencyMinor(amount, "BRL");
-const purposes = { strategic: "Carteira estratégica", reserve: "Reserva de emergência" };
+const purposes = { strategic: "Carteira de longo prazo", reserve: "Reserva de emergência" };
 const modes = { fixed: "Prefixado", cdi_percent: "% do CDI", cdi_plus: "CDI +", ipca_plus: "IPCA +" };
 
 async function investmentRequest<T>(request: ReturnType<typeof useWorkspaceClient>["request"], path: string, schema: ZodType<T>, options: RequestInit) {
@@ -234,7 +234,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
             <caption className="sr-only">Posições em {formatDate(to)} por classe e conta</caption>
             <thead className="hidden text-muted-foreground @3xl:table-header-group">
               <tr className="border-b [&>th]:py-3 [&>th]:pr-2 [&>th]:font-medium">
-                <th className="w-[25%]">Classe</th><th>Conta</th><th className="w-[22%]">Carteira estratégica</th><th>Reserva</th><th>Total</th>
+                <th className="w-[25%]">Classe</th><th>Conta</th><th className="w-[22%]">Longo prazo</th><th>Reserva</th><th>Total</th>
               </tr>
             </thead>
             <tbody className="block @3xl:table-row-group">
@@ -250,7 +250,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
                       </button>
                     </th>
                     <td className="text-right text-muted-foreground @3xl:text-left @3xl:text-foreground">{account.name}</td>
-                    <td><span className="block text-xs text-muted-foreground @3xl:hidden">Carteira estratégica</span>{main && main !== "0" ? money(main) : "—"}</td>
+                    <td><span className="block text-xs text-muted-foreground @3xl:hidden">Longo prazo</span>{main && main !== "0" ? money(main) : "—"}</td>
                     <td className="text-right @3xl:text-left"><span className="block text-xs text-muted-foreground @3xl:hidden">Reserva</span>{saved && saved !== "0" ? money(saved) : "—"}</td>
                     <td className="col-span-2 font-semibold"><span className="text-muted-foreground @3xl:hidden">Total </span>{money(total.toString())}{incomplete && <span className="ml-1 text-xs font-normal text-muted-foreground">Parcial</span>}</td>
                   </tr>

@@ -44,3 +44,7 @@ A UI reutiliza CSS, Web Animations API e Recharts, sem nova dependência. Entrad
 O grupo `(workspace)` mantém a composição financeira em um layout client persistente, evitando reiniciar sessão e SSE a cada troca de rota. Páginas servidor mantêm validação de rota e 404. A animação se restringe ao painel de conteúdo, com opacidade de 0,9 a 1 em 180 ms; o shell permanece estável. Listagens aguardam a consulta do escopo correto antes de exibir registros, evitando mostrar dados de outro período ou seção durante a navegação.
 
 Skeletons devem ocupar a estrutura final de cada componente, em vez de substituir a tela por um grid genérico. Títulos, filtros, cartões e seções permanecem montados; apenas valores, gráficos e linhas desconhecidos são substituídos. Áreas de gráficos têm a mesma altura mínima nos estados de carregamento, vazio e com dados; listas usam reservas mínimas sem limitar a quantidade de registros. O formulário usa sua própria geometria para os placeholders, com controles desabilitados até carregar referências. Atualizações SSE mantêm os dados atuais visíveis.
+
+## Cor de interação separada da cor de receita
+
+Atualização de 25/12/2026. `primary`, `ring` e os papéis equivalentes da barra lateral deixam de repetir o verde `#4edea3` de `success` e passam a `#fafafa`, a mesma cor das ações principais. O verde fica reservado a dinheiro que entra e resultado positivo, para que o item ativo do menu ou um link não pareça uma receita. O logotipo mantém o verde.

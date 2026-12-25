@@ -76,6 +76,8 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     }] });
     if (url.pathname === "/api/v1/reports/summary") return Response.json({ ok: false, error: { code: "NOT_FOUND", message: "Summary unavailable" } }, { status: 503 });
     if (url.pathname === "/api/v1/reports/monthly-series") return Response.json({ ok: true, data: [{ from: "2026-10-01", to: "2026-10-31", balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "0" }, expenseMinorByCurrency: { BRL: "0" } }] });
+    if (url.pathname === "/api/auth/preferences") return Response.json({ ok: true, data: { cycleStartDay: 11, periodMode: "financial" } });
+    if (url.pathname === "/api/v1/transactions") return Response.json({ ok: true, data: [historyTransaction] });
     if (url.pathname === "/api/v1/reports/categories") return Response.json({ ok: true, data: [{ currency: "BRL", categoryId: null, categoryName: null, incomeMinor: "0", expenseMinor: "4200", netMinor: "-4200" }] });
     if (url.pathname === "/api/v1/reports/spending") return Response.json({ ok: true, data: { categories: [], paymentMethods: [{ method: "pix", amountMinor: "4200" }] } });
     if (url.pathname === "/api/v1/transactions/expense") return Response.json({ ok: false, error: { code: "PLUGGY_POSSIBLE_DUPLICATE", message: "Um lançamento semelhante já está vinculado à Pluggy.", details: { matches: [{ transactionId: "private-match" }] } } }, { status: 409 });
@@ -263,6 +265,15 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/statements?from=2026-10-01&to=2026-10-31&includePending=false&includeOpeningDebtTargets=true");
     await client.callTool({ name: "get_monthly_series", arguments: { from: "2026-10-01", to: "2026-10-31", cycleStartDay: 11 } });
     assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/reports/monthly-series?from=2026-10-01&to=2026-10-31&cycleStartDay=11");
+    const preferences = await client.callTool({ name: "get_dashboard_preferences", arguments: {} });
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/auth/preferences");
+    assert.deepEqual(JSON.parse((preferences.content as Array<{ text: string }>)[0]!.text), { cycleStartDay: 11, periodMode: "financial" });
+    await client.callTool({ name: "get_transactions", arguments: { from: "2026-10-01", to: "2026-10-31" } });
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/transactions?from=2026-10-01&to=2026-10-31");
+    const filtered = await client.callTool({ name: "get_transactions", arguments: { from: "2026-10-01", to: "2026-10-31", accountId, search: "pão & café" } });
+    assert.equal(filtered.isError, undefined);
+    const filteredUrl = new URL(requests.at(-1)!.url);
+    assert.deepEqual(Object.fromEntries(filteredUrl.searchParams), { from: "2026-10-01", to: "2026-10-31", accountId, search: "pão & café" });
     const categoryReport = await client.callTool({ name: "get_category_report", arguments: { from: "2026-10-01", to: "2026-10-31" } });
     assert.equal(categoryReport.isError, undefined);
     assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/reports/categories?from=2026-10-01&to=2026-10-31");

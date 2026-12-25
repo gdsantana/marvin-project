@@ -99,7 +99,7 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
       </div>
       {progress !== null && <progress aria-label="Progresso da reserva" max={10000}
         value={Number(BigInt(progress) > 10000n ? 10000n : BigInt(progress))}
-        className="h-2.5 w-full overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary" />}
+        className="h-2.5 w-full overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-chart-1 [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-chart-1" />}
       <dl className="grid grid-cols-2 gap-4 tabular-nums">
         <div><dt className="text-muted-foreground">Meta</dt>
           <dd className="font-semibold">{target !== null ? money(target.toString()) : settings.goalMonths ? `${settings.goalMonths} ${settings.goalMonths === 1 ? "mês" : "meses"}` : "Sem meta"}</dd></div>

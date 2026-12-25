@@ -20,7 +20,7 @@ const brl = (minor: string | bigint) => formatCurrencyMinor(String(minor), "BRL"
 export function WealthComposition({ investment, to }: { investment: InvestmentSummary; to: string }) {
   const { portfolio, checkingCashMinor, knownFinancialWealthMinor } = investment;
   const parts = [
-    { label: "Carteira estratégica", amount: BigInt(portfolio.strategic.amountMinor), fill: colors[0] },
+    { label: "Carteira de longo prazo", amount: BigInt(portfolio.strategic.amountMinor), fill: colors[0] },
     { label: "Reserva de emergência", amount: BigInt(portfolio.reserve.amountMinor), fill: colors[1] },
     ...(checkingCashMinor === undefined ? [] : [{ label: "Conta corrente", amount: BigInt(checkingCashMinor), fill: colors[2] }]),
   ];
@@ -71,7 +71,7 @@ export function InvestmentAllocationCard({ allocation, incomplete = false, purpo
   return <Card className="min-w-0 gap-2 [--card-spacing:1.25rem]">
     <CardHeader className="flex flex-wrap items-center justify-between gap-2">
       <CardTitle className="min-w-0 max-w-full">{control ? <><h2 className="sr-only">Distribuição por classe</h2>{control}</>
-        : <h2>{purpose === "strategic" ? "Carteira estratégica" : "Reserva de emergência"}</h2>}</CardTitle>
+        : <h2>{purpose === "strategic" ? "Carteira de longo prazo" : "Reserva de emergência"}</h2>}</CardTitle>
       {referenceOn && <time className="text-muted-foreground" dateTime={referenceOn}>{formatDate(referenceOn)}</time>}
       {incomplete && <span className="text-muted-foreground">Parcial<span className="sr-only">, apenas as classes informadas</span></span>}
     </CardHeader>
@@ -183,7 +183,7 @@ export function InvestmentSummaryCards({ investment, accounts, selected, categor
         control={<NativeSelect aria-label="Finalidade da distribuição" value={purpose}
           className="-my-1.5 -ml-2.5 max-w-[calc(100%+0.625rem)] [&>select]:border-transparent [&>select]:bg-transparent [&>select]:text-base [&>select]:font-medium"
           onChange={event => setPurpose(event.target.value === "reserve" ? "reserve" : "strategic")}>
-          <option value="strategic">Carteira estratégica</option>
+          <option value="strategic">Carteira de longo prazo</option>
           <option value="reserve">Reserva de emergência</option>
         </NativeSelect>} />
       <EmergencyReserve selectedId={selected?.accountId} investment={investment} accounts={accounts} refreshReport={refreshReport}
