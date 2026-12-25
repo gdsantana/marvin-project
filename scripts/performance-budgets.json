@@ -1,0 +1,175 @@
+{
+  "margin": {
+    "calls": {
+      "add": 1
+    },
+    "sql": {
+      "percent": 15
+    },
+    "kb": {
+      "percent": 15
+    },
+    "htmlKb": {
+      "percent": 15
+    },
+    "scriptKb": {
+      "percent": 10
+    }
+  },
+  "reference": {
+    "tela /": {
+      "calls": 1,
+      "sql": 35,
+      "htmlKb": 149.4,
+      "scriptKb": 1334.9
+    },
+    "tela /entries": {
+      "calls": 0,
+      "sql": 20,
+      "htmlKb": 548.9,
+      "scriptKb": 835.1
+    },
+    "tela /accounts": {
+      "calls": 0,
+      "sql": 14,
+      "htmlKb": 96.7,
+      "scriptKb": 835.1
+    },
+    "tela /statements": {
+      "calls": 0,
+      "sql": 14,
+      "htmlKb": 111.1,
+      "scriptKb": 835.1
+    },
+    "tela /investments": {
+      "calls": 1,
+      "sql": 49,
+      "htmlKb": 132.3,
+      "scriptKb": 1236.4
+    },
+    "tela /reports": {
+      "calls": 0,
+      "sql": 52,
+      "htmlKb": 184,
+      "scriptKb": 1284.5
+    },
+    "rota v1/accounts": {
+      "sql": 5,
+      "kb": 1.9
+    },
+    "rota v1/categories": {
+      "sql": 3,
+      "kb": 1.9
+    },
+    "rota v1/transactions?from=0001-01-01&to=2026-10-28": {
+      "sql": 10,
+      "kb": 1323.1
+    },
+    "rota v1/statements?from=2026-10-01&to=2028-12-31&includePending=true&includeOpeningDebtTargets=true": {
+      "sql": 7,
+      "kb": 51.9
+    },
+    "rota v1/institutions": {
+      "sql": 3,
+      "kb": 0.2
+    },
+    "rota v1/expense-forecasts?from=2026-10-01&to=2026-10-28&includePending=true": {
+      "sql": 3,
+      "kb": 1.3
+    },
+    "rota v1/reports/summary?from=2026-10-01&to=2026-10-28": {
+      "sql": 12,
+      "kb": 2.1
+    },
+    "rota v1/reports/categories?from=2026-10-01&to=2026-10-28": {
+      "sql": 9,
+      "kb": 2.3
+    },
+    "rota v1/reports/monthly-series?from=2026-05-01&to=2026-10-28": {
+      "sql": 9,
+      "kb": 1
+    },
+    "rota v1/transactions?from=2026-10-01&to=2026-10-28": {
+      "sql": 10,
+      "kb": 53.3
+    },
+    "rota v1/reports/spending?from=2026-10-01&to=2026-10-28": {
+      "sql": 9,
+      "kb": 1.5
+    },
+    "rota v1/reports/trends?from=2026-05-01&to=2026-10-28": {
+      "sql": 17,
+      "kb": 14.7
+    },
+    "rota v1/reports/daily-spending?from=2026-10-01&to=2026-10-28": {
+      "sql": 9,
+      "kb": 1.3
+    },
+    "rota v1/workspace?from=2026-10-01&to=2026-10-28&statementsTo=2028-12-31&latestTransactions=8": {
+      "sql": 18,
+      "kb": 63.2
+    },
+    "rota v1/workspace?from=2026-10-01&to=2026-10-28&includeTransactions=true": {
+      "sql": 18,
+      "kb": 110.4
+    },
+    "rota v1/reports/dashboard?from=2026-10-01&to=2026-10-28&seriesFrom=2026-05-01": {
+      "sql": 12,
+      "kb": 5.4
+    },
+    "rota v1/reports/details?from=2026-10-01&to=2026-10-28&trendsFrom=2026-05-01": {
+      "sql": 17,
+      "kb": 16
+    },
+    "rota v1/overview?from=2026-10-01&to=2026-10-28": {
+      "sql": 16,
+      "kb": 11.1
+    },
+    "mcp tools/list": {
+      "sql": 0,
+      "kb": 67.4
+    },
+    "mcp get_dashboard_preferences": {
+      "sql": 1,
+      "kb": 0
+    },
+    "mcp get_accounts": {
+      "sql": 5,
+      "kb": 1.8
+    },
+    "mcp get_monthly_summary": {
+      "sql": 12,
+      "kb": 2.1
+    },
+    "mcp get_category_report": {
+      "sql": 9,
+      "kb": 2.3
+    },
+    "mcp get_monthly_series": {
+      "sql": 9,
+      "kb": 1
+    },
+    "mcp get_statements": {
+      "sql": 7,
+      "kb": 51.9
+    },
+    "mcp get_expense_forecasts": {
+      "sql": 3,
+      "kb": 1.3
+    },
+    "mcp get_transactions": {
+      "sql": 10,
+      "kb": 53.3
+    },
+    "mcp visão geral": {
+      "calls": 1,
+      "sql": 17,
+      "kb": 11.1
+    },
+    "mcp visão geral com lançamentos": {
+      "calls": 1,
+      "sql": 23,
+      "kb": 31.2
+    }
+  }
+}

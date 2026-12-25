@@ -251,4 +251,11 @@ Verificação:
 - Em 390 e 1440 px, com banco real descartável: entrada, saída e nova entrada com dados atuais, link com período, atualização por SSE, reembolso, ausência de erro de hidratação e de rolagem horizontal.
 - Após a revisão de código, com a Web em UTC e o navegador em São Paulo: lançamento com revisão sem erro de hidratação; gravação entre a leitura da página e a conexão do SSE aparece na tela; com um banco que aceita a conexão e não responde, a página abre em 1,6 s e a sessão retorna erro em 5 s.
 
+Verificação dos limites de [performance.md](performance.md), com PostgreSQL 17.10 local fora do Docker:
+
+- Quatro gravações seguidas da referência foram idênticas nas 84 medidas, e o `check` passou nas duas execuções com o código atual.
+- A versão anterior à melhoria é reprovada em chamadas, SQL e JavaScript de todas as telas. Uma regressão isolada, com a carga inicial desligada, também é reprovada: de 3 a 11 chamadas por tela.
+- Nova medição de tempo: 6.996 → 560 ms até ver os dados (12,5x), 8.576 → 1.162 ms até a tela ficar pronta (7,4x) e 122,5 → 11,0 ms na análise pelo MCP com lançamentos (11,1x).
+- `infra/compose.performance.yml` ainda não foi executado: não havia um motor Docker na máquina.
+
 Não houve teste em aparelho físico, no homelab nem com dados reais.

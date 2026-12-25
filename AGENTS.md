@@ -95,6 +95,7 @@ Este arquivo governa contribuições de agentes neste monorepo. Aplica-se a toda
 
 - Rodar `pnpm typecheck`, `pnpm lint`, `pnpm test` e `pnpm build` na raiz, ou nos workspaces afetados com `pnpm --filter`.
 - Em alterações financeiras, validar ao menos casos de receita, despesa, transferência, crédito, parcelamento, pagamento parcial e idempotência.
+- Em mudanças de telas, rotas de leitura, consultas ou ferramentas MCP, seguir `docs/performance.md` e rodar `pnpm perf:check`. Não aumentar limites de `scripts/performance-budgets.json` sem justificar no PR.
 - Não alegar que testes passaram se não foram executados.
 - Não adicionar suite/framework pesado de testes sem necessidade; testes de invariantes financeiros são prioritários.
 - Informar falhas, comandos executados e decisões pendentes na entrega.
@@ -107,6 +108,7 @@ Atualize:
 - `docs/data-model.md` para entidades/invariantes.
 - `docs/api.md` para endpoints implementados.
 - `docs/mcp.md` para ferramentas MCP implementadas.
+- `docs/performance.md` para o padrão de carregamento e seus limites.
 - `docs/deployment.md` para containers, rede, backup e variáveis.
 - `docs/adr/NNNN-*.md` para decisões arquiteturais duráveis.
 

@@ -46,4 +46,4 @@ O [ADR 0010](0010-platform-consistency-and-brl.md) previa rever a leitura integr
 - `reports/categories` e as rotas derivadas dela agora seguem a ordem dos lançamentos. Antes a ordem não era garantida.
 - Implementações de `TransactionContext` precisam oferecer as novas portas. O repositório em memória foi atualizado.
 
-Medições e método em [verification.md](../verification.md#2026-12-25--desempenho-do-painel-e-do-mcp).
+Regras para novas mudanças e limites verificados em [performance.md](../performance.md). Medições e método em [verification.md](../verification.md#2026-12-25--desempenho-do-painel-e-do-mcp).

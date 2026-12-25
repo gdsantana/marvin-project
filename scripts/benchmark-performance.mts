@@ -1,19 +1,25 @@
 /**
  * Mede o carregamento do painel e das ferramentas MCP com dados fictícios. Não use com dados reais.
  *
- *   pnpm --filter @finance/web exec tsx ../../scripts/benchmark-performance.mts seed
- *   pnpm build
+ *   pnpm perf:up      sobe um PostgreSQL descartável no Docker
+ *   pnpm perf:check   gera o build e reprova o que passar dos limites de performance-budgets.json
+ *   pnpm perf:down    remove o PostgreSQL descartável
+ *
+ * `check` conta chamadas, consultas SQL e bytes, sempre com os mesmos dados e a mesma data, então o resultado não depende
+ * da máquina. `check --update` grava os valores medidos como nova referência. Para medir tempo:
+ *
+ *   pnpm --filter @finance/web exec tsx ../../scripts/benchmark-performance.mts seed --disposable
  *   pnpm --filter @finance/web exec tsx ../../scripts/benchmark-performance.mts run [--root <checkout>] [--output <arquivo.json>]
  *
- * BENCHMARK_ADMIN_URL aponta para um PostgreSQL descartável, com conexão administrativa. `seed` recria o banco `marvin_benchmark` e troca as senhas
- * dos usuários `marvin_app` e `marvin_migrator`. Se eles já existirem, exige `--disposable`.
- * Com pg_stat_statements em shared_preload_libraries, o relatório também conta as consultas SQL.
- * PLAYWRIGHT_MODULE e CHROMIUM_EXECUTABLE são opcionais e medem o painel no navegador.
+ * BENCHMARK_ADMIN_URL troca o PostgreSQL. `seed` e `check` recriam o banco `marvin_benchmark` e trocam as senhas dos usuários
+ * `marvin_app` e `marvin_migrator`. Em outro servidor que já tenha esses usuários, é preciso confirmar com `--disposable`.
+ * As consultas SQL exigem pg_stat_statements em shared_preload_libraries.
+ * PLAYWRIGHT_MODULE (package.json do playwright-core) e CHROMIUM_EXECUTABLE medem o painel no navegador. `check` exige o primeiro.
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
@@ -24,12 +30,14 @@ import { provisionDatabaseRoles } from "../packages/db/src/database-roles.ts";
 import { createDatabase, createFinanceRepository, provisionOwner } from "../packages/db/src/index.ts";
 import { migrateDatabase } from "../packages/db/src/migrate-database.ts";
 import { addMonths, FinanceService } from "../packages/domain/src/index.ts";
+import { fixedClock } from "./fixed-clock.mjs";
+import { compareWithBudgets, type Budgets, type Measures } from "./performance-budgets.mts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-  root: { type: "string" }, output: { type: "string" }, months: { type: "string", default: "24" }, disposable: { type: "boolean", default: false }, samples: { type: "string", default: "15" },
+  root: { type: "string" }, output: { type: "string" }, months: { type: "string", default: "24" }, disposable: { type: "boolean", default: false }, update: { type: "boolean", default: false }, samples: { type: "string", default: "15" },
 } });
-const adminUrl = process.env.BENCHMARK_ADMIN_URL;
-if (!adminUrl) throw new Error("Defina BENCHMARK_ADMIN_URL com um PostgreSQL descartável.");
+const checking = positionals[0] === "check";
+const adminUrl = process.env.BENCHMARK_ADMIN_URL ?? `postgresql://postgres:benchmark@127.0.0.1:${process.env.BENCHMARK_DB_PORT ?? "55440"}/postgres`;
 const database = "marvin_benchmark";
 // Fixed credentials: this database only ever holds fictitious data.
 const appPassword = "benchmark-app-".padEnd(40, "a"), migrationPassword = "benchmark-migrator-".padEnd(40, "b"), ownerPassword = "benchmark-owner-password";
@@ -40,14 +48,16 @@ const connection = (user?: string, password?: string) => {
   if (user) { url.username = user; url.password = password ?? ""; }
   return url.href;
 };
-const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
+// Late in the month, so the current period is full.
+const checkNow = "2026-10-28T15:00:00Z";
+const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(checking ? new Date(checkNow) : new Date());
 
 async function seed(months: number) {
-  const maintenance = createDatabase(adminUrl!);
+  const maintenance = createDatabase(adminUrl);
   try {
     // Roles belong to the whole server, so their passwords would change for a real Marvin there too.
     const roles = await maintenance.pool.query("SELECT 1 FROM pg_roles WHERE rolname IN ('marvin_app', 'marvin_migrator')");
-    if (roles.rowCount && !values.disposable) throw new Error("Este servidor já tem usuários do Marvin, e o seed trocaria as senhas deles. Use outro servidor ou, se ele for descartável, repita com --disposable.");
+    if (roles.rowCount && !values.disposable && process.env.BENCHMARK_ADMIN_URL) throw new Error("Este servidor já tem usuários do Marvin, e o seed trocaria as senhas deles. Use outro servidor ou, se ele for descartável, repita com --disposable.");
     await maintenance.pool.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
     await maintenance.pool.query(`CREATE DATABASE ${database}`);
   } finally { await maintenance.pool.end(); }
@@ -138,11 +148,12 @@ const percentile = (samples: number[], ratio: number) => [...samples].sort((a, b
 
 async function run() {
   const root = path.resolve(values.root ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
-  const samples = Number(values.samples);
+  const samples = checking ? 1 : Number(values.samples);
   const [webPort, mcpPort] = [await freePort(), await freePort()];
   const origin = `http://127.0.0.1:${webPort}`;
   const env = { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: connection("marvin_app", appPassword),
-    APP_ORIGIN: origin, MCP_API_TOKEN: apiToken, MCP_HERMES_BEARER_TOKEN: hermesToken, MCP_API_URL: `${origin}/api/`, MCP_PORT: String(mcpPort) } as NodeJS.ProcessEnv;
+    APP_ORIGIN: origin, MCP_API_TOKEN: apiToken, MCP_HERMES_BEARER_TOKEN: hermesToken, MCP_API_URL: `${origin}/api/`, MCP_PORT: String(mcpPort),
+    ...(checking && { BENCHMARK_NOW: checkNow, NODE_OPTIONS: `--import ${new URL("./fixed-clock.mjs", import.meta.url).href}` }) } as NodeJS.ProcessEnv;
   const web = spawn(process.execPath, [path.join(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)], { cwd: path.join(root, "apps/web"), env, stdio: "ignore" });
   const mcp = spawn(process.execPath, [path.join(root, "apps/mcp/dist/index.js")], { cwd: path.join(root, "apps/mcp"), env, stdio: "ignore" });
   const admin = createDatabase(connection());
@@ -216,6 +227,7 @@ async function run() {
     console.table(Object.entries(routes).map(row));
     console.table([...Object.entries(mcpTools), ["análise em etapas", separate] as const, ["visão geral em uma chamada", overview] as const, ["visão geral e lançamentos", overviewAndHistory] as const].map(entry => row(entry as never)).filter(Boolean));
     if (result.dashboard) console.table(result.dashboard);
+    return result;
   } finally {
     web.kill(); mcp.kill();
     await admin.pool.end();
@@ -236,6 +248,7 @@ async function dashboard(origin: string, samples: number, queries: (work: () => 
     const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo" });
     const login = await context.request.post(`${origin}/api/auth/login`, { headers: { origin, "content-type": "application/json", "x-request-id": randomUUID() }, data: { username: "owner", password: ownerPassword } });
     assert.equal(login.status(), 200, "login do benchmark");
+    if (checking) await context.addInitScript({ content: fixedClock(checkNow) });
     // Plain text: tsx would add helpers that do not exist in the page.
     await context.addInitScript({ content: `
       const marks = window.benchmark = { visible: 0, drawn: 0 };
@@ -270,19 +283,53 @@ async function dashboard(origin: string, samples: number, queries: (work: () => 
       await page.close();
       return { visibleMs: Math.max(visible, painted), readyMs: Math.max(drawn, lastAnswer), calls, bytes };
     };
-    const pages: Record<string, { visibleP50Ms: number; visibleP95Ms: number; readyP50Ms: number; readyP95Ms: number; calls: number; KB: number; SQL: number | null }> = {};
+    // Everything the HTML asks for, which is what the screen needs to open. Other blocks load later, in the background.
+    const document = async (route: string) => {
+      const html = await (await context.request.get(`${origin}${route}`)).text();
+      let scripts = 0;
+      for (const file of new Set(html.match(/(?<=(?:src|href)=")\/_next\/[^"]+\.js/g))) scripts += (await (await context.request.get(`${origin}${file}`)).body()).length;
+      return { html: +(Buffer.byteLength(html) / 1024).toFixed(1), scripts: +(scripts / 1024).toFixed(1) };
+    };
+    const pages: Record<string, { visibleP50Ms: number; visibleP95Ms: number; readyP50Ms: number; readyP95Ms: number; calls: number; KB: number; SQL: number | null; HTML: number; JS: number }> = {};
     for (const route of ["/", "/entries", "/accounts", "/statements", "/investments", "/reports"]) {
       // The browser sometimes discards a body before it is read, so the size is the largest one seen.
       const visible: number[] = [], ready: number[] = [];
       let result = await open(route), bytes = result.bytes;
       for (let index = 0; index < samples; index++) { result = await open(route); visible.push(result.visibleMs); ready.push(result.readyMs); bytes = Math.max(bytes, result.bytes); }
+      const { html, scripts } = await document(route);
       pages[route] = { visibleP50Ms: +percentile(visible, 0.5).toFixed(1), visibleP95Ms: +percentile(visible, 0.95).toFixed(1), readyP50Ms: +percentile(ready, 0.5).toFixed(1), readyP95Ms: +percentile(ready, 0.95).toFixed(1),
-        calls: result.calls, KB: +(bytes / 1024).toFixed(1), SQL: await queries(() => open(route)) };
+        calls: result.calls, KB: +(bytes / 1024).toFixed(1), SQL: await queries(() => open(route)), HTML: html, JS: scripts };
     }
     return pages;
   } finally { await browser.close(); }
 }
 
-if (positionals[0] === "seed") await seed(Number(values.months));
+/** Only counts, never time: the same code gives the same result on any machine. */
+async function check() {
+  if (!process.env.PLAYWRIGHT_MODULE) throw new Error("Defina PLAYWRIGHT_MODULE com o package.json do playwright-core. Sem o navegador, as chamadas das telas não são verificadas.");
+  await seed(24);
+  const { routes, mcp, dashboard: screens } = await run();
+  const kb = (bytes: number) => +(bytes / 1024).toFixed(1);
+  const measured: Measures = {};
+  for (const [name, value] of Object.entries(screens!)) measured[`tela ${name}`] = { calls: value.calls, sql: value.SQL!, htmlKb: value.HTML, scriptKb: value.JS };
+  for (const [name, value] of Object.entries(routes)) measured[`rota ${name}`] = { sql: value.queries!, kb: kb(value.bytes) };
+  for (const [name, value] of Object.entries(mcp.tools)) measured[`mcp ${name}`] = { sql: value.queries!, kb: kb(value.bytes) };
+  for (const [name, value] of [["visão geral", mcp.analysis.overview], ["visão geral com lançamentos", mcp.analysis.overviewAndHistory]] as const) if (value) measured[`mcp ${name}`] = { calls: value.calls, sql: value.queries!, kb: kb(value.bytes) };
+  if (Object.values(measured).some(value => value.sql === null)) throw new Error("Ative pg_stat_statements em shared_preload_libraries para contar as consultas SQL.");
+
+  const file = new URL("./performance-budgets.json", import.meta.url);
+  const budgets = JSON.parse(await readFile(file, "utf8")) as Budgets;
+  if (values.update) {
+    await writeFile(file, `${JSON.stringify({ ...budgets, reference: measured }, null, 2)}\n`);
+    console.log("Referência atualizada. Explique no PR o motivo de cada aumento.");
+    return;
+  }
+  const failures = compareWithBudgets(measured, budgets);
+  if (failures.length) { console.error(`Desempenho fora do limite:\n- ${failures.join("\n- ")}`); process.exitCode = 1; }
+  else console.log(`Desempenho dentro dos limites: ${Object.values(measured).reduce((sum, value) => sum + Object.keys(value).length, 0)} medidas.`);
+}
+
+if (checking) await check();
+else if (positionals[0] === "seed") await seed(Number(values.months));
 else if (positionals[0] === "run") await run();
-else throw new Error("Use seed ou run.");
+else throw new Error("Use check, seed ou run.");
