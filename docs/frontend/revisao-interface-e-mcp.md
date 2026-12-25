@@ -45,6 +45,35 @@ Um bom painel financeiro responde, nesta ordem: quanto tenho, o que preciso paga
 | `id` repetido nas listas de celular e desktop: "Ver lançamento" não rolava até a linha no desktop | Um só mecanismo leva à linha visível |
 | Demo chamava a API da Pluggy e mostrava erro em Configurações | A demo não consulta nem mostra a Pluggy |
 
+## Antes e depois
+
+Capturas da demo, com dados fictícios.
+
+### Início
+
+| Antes | Depois |
+| --- | --- |
+| ![Início antes: gráficos no topo e faturas no fim](../screenshots/revisao-interface/antes-home-desktop.webp) | ![Início depois: faturas, saldos e movimentações logo abaixo do resumo](../screenshots/revisao-interface/depois-home-desktop.webp) |
+
+### Celular
+
+| Início, antes | Início, depois | Transações, antes | Transações, depois |
+| --- | --- | --- | --- |
+| ![Início no celular antes](../screenshots/revisao-interface/antes-home-mobile.webp) | ![Início no celular depois](../screenshots/revisao-interface/depois-home-mobile.webp) | ![Transações no celular antes](../screenshots/revisao-interface/antes-entries-mobile.webp) | ![Transações no celular depois](../screenshots/revisao-interface/depois-entries-mobile.webp) |
+
+### Transações e Faturas
+
+| Antes | Depois |
+| --- | --- |
+| ![Transações antes](../screenshots/revisao-interface/antes-entries-desktop.webp) | ![Transações depois](../screenshots/revisao-interface/depois-entries-desktop.webp) |
+| ![Faturas antes](../screenshots/revisao-interface/antes-statements-desktop.webp) | ![Faturas depois](../screenshots/revisao-interface/depois-statements-desktop.webp) |
+
+### Investimentos e Relatórios, depois
+
+![Investimentos depois](../screenshots/revisao-interface/depois-investments-desktop.webp)
+
+![Relatórios depois](../screenshots/revisao-interface/depois-reports-desktop.webp)
+
 ## Paridade entre Web e MCP
 
 | Ação na Web | MCP |
