@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BrowserContext, Page, Route } from "playwright";
+import { interceptCombinedRoutes } from "./combined-routes.cjs";
 
 const help = `Validação visual P1–P5 com API integralmente interceptada.
 Pré-requisitos: servidor Next.js isolado já iniciado, sem banco pessoal nem secrets reais;
@@ -102,6 +103,7 @@ async function intercept(context: BrowserContext): Promise<State> {
     state.unexpected.push(`${request.method()} ${url.pathname}`);
     return route.fulfill({ status: 501, contentType: "application/json", body: JSON.stringify({ ok: false, error: { message: "Fixture ausente" } }) });
   });
+  await interceptCombinedRoutes(context);
   return state;
 }
 

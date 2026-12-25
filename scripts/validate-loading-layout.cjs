@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const { createRequire } = require("node:module");
 const { resolve } = require("node:path");
+const { interceptCombinedRoutes } = require("./combined-routes.cjs");
 
 async function main() {
   assert.equal(process.env.VISUAL_ISOLATED, "1", "Use an isolated server without real database access.");
@@ -40,6 +41,7 @@ async function main() {
           }
           await route.fulfill({ json: { ok: true, data } });
         });
+        await interceptCombinedRoutes(context);
         const page = await context.newPage();
         const errors = []; page.on("pageerror", error => errors.push(error.message));
         await page.goto(`${base.origin}${path}`);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { categoryReportResponseSchema, dailySpendingResponseSchema, reportTrendsResponseSchema, type CategoryReport, type DailySpending, type ReportTrend } from "@finance/contracts";
+import { reportDetailsResponseSchema, type CategoryReport, type DailySpending, type ReportTrend } from "@finance/contracts";
 import { recentMonths } from "@/components/finance-chart-data";
 import type { ReportRange } from "@/components/finance-format";
 import { previousCategoryPeriod, type Period } from "@/components/reports-data";
@@ -24,26 +24,19 @@ export function useReportDetails(range: ReportRange, { from, to }: Period, reloa
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const load = async (path: string, period: Period) => {
-      const response = await request(`/api/v1/reports/${path}?${new URLSearchParams(period)}`, { cache: "no-store", signal });
+    const before = previousCategoryPeriod(range, from);
+    const load = async () => {
+      const query = new URLSearchParams({ from, to, trendsFrom: recentMonths(to, range === "year" ? 12 : 6)[0]!.from, ...(before && { previousFrom: before.from, previousTo: before.to }) });
+      const response = await request(`/api/v1/reports/details?${query}`, { cache: "no-store", signal });
       if (response.status === 401 && !signal.aborted) router.replace("/login");
-      if (!response.ok) throw new Error(path);
-      return response.json() as Promise<unknown>;
+      if (!response.ok) throw new Error("reports/details");
+      const parsed = reportDetailsResponseSchema.parse(await response.json());
+      if (!parsed.ok) throw new Error("reports/details");
+      const { trends, days, previous } = parsed.data;
+      if (!signal.aborted) setResult({ scope, data: { trends, days, previous: before && previous?.categories.length ? { period: before, ...previous } : null } });
     };
-    const data = <T,>(result: { ok: true; data: T } | { ok: false }) => {
-      if (!result.ok) throw new Error();
-      return result.data;
-    };
-    const days = async (period: Period) => data(dailySpendingResponseSchema.parse(await load("daily-spending", period)));
-    const period = { from, to }, before = previousCategoryPeriod(range, from);
     setFailed(undefined);
-    Promise.all([
-      load("trends", { from: recentMonths(to, range === "year" ? 12 : 6)[0]!.from, to }).then(json => data(reportTrendsResponseSchema.parse(json))),
-      days(period),
-      before && Promise.all([load("categories", before).then(json => data(categoryReportResponseSchema.parse(json))), days(before)]),
-    ]).then(([trends, days, previous]) => {
-      if (!signal.aborted) setResult({ scope, data: { trends, days, previous: before && previous?.[0].length ? { period: before, categories: previous[0], days: previous[1] } : null } });
-    }).catch(() => { if (!signal.aborted) setFailed(scope); });
+    load().catch(() => { if (!signal.aborted) setFailed(scope); });
     return () => controller.abort();
   }, [request, router, range, from, to, scope, reloadToken, attempt]);
 

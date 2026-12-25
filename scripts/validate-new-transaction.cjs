@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { createRequire } = require("node:module");
 const { resolve, join } = require("node:path");
+const { interceptCombinedRoutes } = require("./combined-routes.cjs");
 const { mkdtemp } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 (async () => {
@@ -38,6 +39,7 @@ const { tmpdir } = require("node:os");
    }
    return reply({id:"saved"});
   });
+  await interceptCombinedRoutes(context);
   const page = await context.newPage();
   page.on("pageerror", e => errors.push(e.message));
   await page.goto(new URL("/new", base).href);

@@ -13,9 +13,14 @@ export interface WorkspaceClient {
 export const WorkspaceClientContext = createContext<WorkspaceClient>({
   request: (path, options) => fetch(path, options),
   subscribe(refresh) {
-    const source = new EventSource("/api/events");
+    const source = new EventSource("/api/events"), startedAt = Date.now();
+    let connected = false;
     source.addEventListener("finance-changed", refresh);
-    source.addEventListener("open", refresh);
+    source.addEventListener("open", () => {
+      // The first connection starts along with the first load. Later or slow ones may have missed a change.
+      if (connected || Date.now() - startedAt > 2_000) refresh();
+      connected = true;
+    });
     return () => source.close();
   },
   accountHref: id => `/accounts/${id}`,

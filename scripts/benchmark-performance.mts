@@ -178,6 +178,10 @@ async function run() {
     for (const route of [...legacy, `v1/transactions?${report}`, `v1/reports/spending?${report}`, `v1/reports/trends?from=${seriesFrom}&to=${today}`, `v1/reports/daily-spending?${report}`]) {
       routes[route] = await measure(() => get(route));
     }
+    const combined = [`v1/workspace?${report}&statementsTo=${year + 2}-12-31&latestTransactions=8`, `v1/workspace?${report}&includeTransactions=true`,
+      `v1/reports/dashboard?${report}&seriesFrom=${seriesFrom}`, `v1/reports/details?${report}&trendsFrom=${seriesFrom}`, `v1/overview?${report}`];
+    // An older checkout answers 404 to these.
+    for (const route of combined) if (await get(route).then(() => true, () => false)) routes[route] = await measure(() => get(route));
 
     const requireMcp = createRequire(path.join(root, "apps/mcp/package.json"));
     const { Client } = await import(requireMcp.resolve("@modelcontextprotocol/sdk/client/index.js"));
@@ -196,15 +200,17 @@ async function run() {
     for (const [name, input] of analysis) mcpTools[name] = await measure(() => call(name, input));
     // An agent reads one result before asking for the next, so the separate tools run in sequence.
     const separate = { calls: analysis.length, ...await measure(async () => { let bytes = 0; for (const [name, input] of analysis) bytes += await call(name, input); return bytes; }) };
-    const overview = tools.some(tool => tool.name === "get_financial_overview") ? { calls: 1, ...await measure(() => call("get_financial_overview", month)) } : null;
+    const hasOverview = tools.some(tool => tool.name === "get_financial_overview");
+    const overview = hasOverview ? { calls: 1, ...await measure(() => call("get_financial_overview")) } : null;
+    const overviewAndHistory = hasOverview ? { calls: 2, ...await measure(async () => await call("get_financial_overview") + await call("get_transactions", { ...month, detail: "compact" })) } : null;
     await client.close();
 
-    const result = { root: path.basename(root), today, samples, routes, mcp: { tools: mcpTools, analysis: { separate, overview } }, dashboard: await dashboard(origin, samples, queries) };
+    const result = { root: path.basename(root), today, samples, routes, mcp: { tools: mcpTools, analysis: { separate, overview, overviewAndHistory } }, dashboard: await dashboard(origin, samples, queries) };
     if (values.output) await writeFile(values.output, `${JSON.stringify(result, null, 2)}\n`);
     const row = ([name, value]: [string, { p50Ms: number; p95Ms: number; bytes: number; queries: number | null } | null]) => value && {
       name: name.replace(/\?.*from=(\S{10}).*/, "?from=$1…"), "p50 ms": +value.p50Ms.toFixed(1), "p95 ms": +value.p95Ms.toFixed(1), KB: +(value.bytes / 1024).toFixed(1), SQL: value.queries };
     console.table(Object.entries(routes).map(row));
-    console.table([...Object.entries(mcpTools), ["análise em etapas", separate] as const, ["análise em uma chamada", overview] as const].map(entry => row(entry as never)).filter(Boolean));
+    console.table([...Object.entries(mcpTools), ["análise em etapas", separate] as const, ["visão geral em uma chamada", overview] as const, ["visão geral e lançamentos", overviewAndHistory] as const].map(entry => row(entry as never)).filter(Boolean));
     if (result.dashboard) console.table(result.dashboard);
   } finally {
     web.kill(); mcp.kill();
@@ -212,7 +218,7 @@ async function run() {
   }
 }
 
-/** Opens the panel in a real browser and waits for the API to go quiet. */
+/** Opens the panel in a real browser. `dataMs` goes from the first API request to the last answer. */
 async function dashboard(origin: string, samples: number, queries: (work: () => Promise<unknown>) => Promise<number | null>) {
   if (!process.env.PLAYWRIGHT_MODULE) return null;
   const { chromium } = createRequire(process.env.PLAYWRIGHT_MODULE)(path.dirname(process.env.PLAYWRIGHT_MODULE));
@@ -224,9 +230,9 @@ async function dashboard(origin: string, samples: number, queries: (work: () => 
     const open = async (route: string) => {
       const page = await context.newPage();
       const start = performance.now();
-      let active = 0, calls = 0, bytes = 0, last = start;
+      let active = 0, calls = 0, bytes = 0, first = 0, last = start;
       const isApi = (url: string) => new URL(url).pathname.startsWith("/api/") && !url.endsWith("/api/events");
-      page.on("request", (request: { url(): string }) => { if (isApi(request.url())) { active++; calls++; } });
+      page.on("request", (request: { url(): string }) => { if (isApi(request.url())) { first ||= performance.now(); active++; calls++; } });
       page.on("requestfailed", (request: { url(): string }) => { if (isApi(request.url())) { active--; last = performance.now(); } });
       page.on("response", async (response: { url(): string; body(): Promise<Buffer> }) => {
         if (!isApi(response.url())) return;
@@ -239,14 +245,14 @@ async function dashboard(origin: string, samples: number, queries: (work: () => 
       // The event stream may ask for a refresh 150 ms after connecting; wait past it.
       while (calls === 0 || active > 0 || performance.now() - last < 600) await delay(10);
       await page.close();
-      return { visibleMs, settledMs: last - start, calls, bytes };
+      return { visibleMs, dataMs: last - first, calls, bytes };
     };
-    const pages: Record<string, { visibleP50Ms: number; visibleP95Ms: number; settledP50Ms: number; calls: number; KB: number; SQL: number | null }> = {};
+    const pages: Record<string, { visibleP50Ms: number; visibleP95Ms: number; dataP50Ms: number; calls: number; KB: number; SQL: number | null }> = {};
     for (const route of ["/", "/entries", "/accounts", "/statements", "/investments", "/reports"]) {
-      const visible: number[] = [], settled: number[] = [];
+      const visible: number[] = [], data: number[] = [];
       let result = await open(route);
-      for (let index = 0; index < samples; index++) { result = await open(route); visible.push(result.visibleMs); settled.push(result.settledMs); }
-      pages[route] = { visibleP50Ms: +percentile(visible, 0.5).toFixed(1), visibleP95Ms: +percentile(visible, 0.95).toFixed(1), settledP50Ms: +percentile(settled, 0.5).toFixed(1), calls: result.calls, KB: +(result.bytes / 1024).toFixed(1), SQL: await queries(() => open(route)) };
+      for (let index = 0; index < samples; index++) { result = await open(route); visible.push(result.visibleMs); data.push(result.dataMs); }
+      pages[route] = { visibleP50Ms: +percentile(visible, 0.5).toFixed(1), visibleP95Ms: +percentile(visible, 0.95).toFixed(1), dataP50Ms: +percentile(data, 0.5).toFixed(1), calls: result.calls, KB: +(result.bytes / 1024).toFixed(1), SQL: await queries(() => open(route)) };
     }
     return pages;
   } finally { await browser.close(); }

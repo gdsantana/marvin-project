@@ -282,3 +282,52 @@ test("MCP bearer filters transactions and only reads the dashboard preference", 
     Object.assign(runtime, previous);
   }
 });
+
+test("combined reads validate their query and reach the service once", async () => {
+  const token = process.env.MCP_API_TOKEN;
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const previous = { marvinFinance: runtime.marvinFinance, marvinRepository: runtime.marvinRepository };
+  process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
+  const calls: unknown[][] = [];
+  const record = (name: string, data: unknown) => async (...input: unknown[]) => { calls.push([name, ...input]); return data; };
+  const from = "2026-10-01", to = "2026-10-31";
+  const summary = { from, to, balancesByCurrency: {}, incomeMinorByCurrency: {}, expenseMinorByCurrency: {} };
+  runtime.marvinRepository = {};
+  runtime.marvinFinance = {
+    workspaceReferences: record("workspace", { accounts: [], categories: [], institutions: [], transactions: [], statements: [], forecasts: [] }),
+    dashboardReport: record("dashboard", { summary, categories: [], series: [] }),
+    reportDetails: record("details", { trends: [], days: [], previous: null }),
+    financialOverview: record("overview", { accounts: [], summary, categories: [], series: [], statements: [], forecasts: [] }),
+    transactionHistory: record("history", []),
+  };
+  const get = (path: string, query: string) => GET(new Request(`http://localhost/api/v1/${path}?from=${from}&to=${to}${query}`, { headers: { authorization: `Bearer ${process.env.MCP_API_TOKEN}` } }),
+    { params: Promise.resolve({ path: path.split("/") }) });
+  try {
+    for (const [path, query] of [["workspace", "&latestTransactions=8"], ["workspace", "&includeTransactions=true&statementsTo=2028-12-31"], ["workspace", ""],
+      ["reports/dashboard", "&seriesFrom=2026-05-01&cycleStartDay=11"], ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-09-01&previousTo=2026-09-30"],
+      ["overview", ""], ["transactions", "&limit=20"]] as const) {
+      const response = await get(path, query);
+      assert.equal(response.status, 200, `${path}${query}: ${await response.clone().text()}`);
+    }
+    const statements = { from, to, includePending: true, includeOpeningDebtTargets: true }, forecasts = { from, to };
+    assert.deepEqual(calls, [
+      ["workspace", { transactions: { latest: 8 }, statements, forecasts }],
+      ["workspace", { transactions: { from, to }, statements: { ...statements, to: "2028-12-31" }, forecasts }],
+      ["workspace", { transactions: undefined, statements, forecasts }],
+      ["dashboard", { from, to, seriesFrom: "2026-05-01", cycleStartDay: 11 }],
+      ["details", { from, to, trendsFrom: "2026-05-01", previous: { from: "2026-09-01", to: "2026-09-30" } }],
+      ["overview", from, to], ["history", from, to, { limit: 20 }],
+    ]);
+    for (const [path, query] of [["workspace", "&latestTransactions=0"], ["workspace", "&latestTransactions=501"], ["workspace", "&includeTransactions=yes"], ["workspace", "&statementsTo=2028-13-01"],
+      ["reports/dashboard", ""], ["reports/dashboard", "&seriesFrom=2026-11-01"], ["reports/dashboard", "&seriesFrom=2026-05-01&cycleStartDay=32"], ["reports/details", "&trendsFrom=2020-01-01"],
+      ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-09-01"], ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-10-01&previousTo=2026-10-05"],
+      ["transactions", "&limit=0"], ["transactions", "&limit=1.5"]] as const) {
+      assert.equal((await get(path, query)).status, 400, `${path}${query}`);
+    }
+    assert.equal(calls.length, 7);
+  } finally {
+    if (token === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = token;
+    if (previous.marvinFinance === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previous.marvinFinance;
+    if (previous.marvinRepository === undefined) delete runtime.marvinRepository; else runtime.marvinRepository = previous.marvinRepository;
+  }
+});

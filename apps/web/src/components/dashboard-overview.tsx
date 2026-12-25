@@ -16,7 +16,7 @@ import { transactionAccounts, transactionAmount, transactionKindLabel, transacti
 import { CategorySpendingList, rankedSpending } from "./category-spending-list";
 import { DateRangeDialog, type DateRange } from "./date-range-select";
 import { financialReportPeriod, formatDate, formatCurrencyMinor, formatReportMonth, offsetReportMonth, reportPeriod, todayCivil, type ReportMonth, type ReportRange } from "@/components/finance-format";
-import type { CategoryReport } from "@finance/contracts";
+import { recentTransactionCount, type CategoryReport } from "@finance/contracts";
 import { accountTypeLabel, dueStatements, statementStatusLabel, type References, type ReportData, type TransactionOption } from "@/components/workspace-types";
 
 export type DashboardSeriesPoint = Pick<ReportData, "from" | "to" | "incomeMinorByCurrency" | "expenseMinorByCurrency">;
@@ -44,7 +44,7 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
   const balances = Object.entries(report?.balancesByCurrency ?? {});
   const incomes = Object.entries(report?.incomeMinorByCurrency ?? {});
   const expenses = Object.entries(report?.expenseMinorByCurrency ?? {});
-  const recent = [...visibleTransactions(references.transactions)].sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)).slice(0, 8);
+  const recent = [...visibleTransactions(references.transactions)].sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)).slice(0, recentTransactionCount);
   const pendingStatements = references.statements
     .map(statement => ({ ...statement, remaining: safeMinor(statement.remainingMinor ?? "0") }))
     .filter(statement => statement.remaining > 0n)

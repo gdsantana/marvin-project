@@ -198,6 +198,8 @@ export const transactionLimitSchema = z.number().int().min(1).max(500);
 const queryLimitSchema = z.string().regex(/^\d{1,3}$/).transform(Number).pipe(transactionLimitSchema);
 export const transactionHistoryQuerySchema = transactionFilterSchema.extend({ limit: queryLimitSchema.optional() });
 const queryFlagSchema = z.enum(["true", "false"]).default("false").transform(value => value === "true");
+/** Transactions the panel lists under the latest ones. */
+export const recentTransactionCount = 8;
 /** `latestTransactions` reads the newest ones up to today and skips cancelled ones, whatever the period. */
 export const workspaceQuerySchema = reportQuerySchema.safeExtend({
   statementsTo: dateSchema.optional(), includeTransactions: queryFlagSchema, latestTransactions: queryLimitSchema.optional(),

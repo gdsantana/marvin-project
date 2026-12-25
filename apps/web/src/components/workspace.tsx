@@ -7,7 +7,7 @@ import Link from "next/link";
 import { ArrowLeftIcon } from "lucide-react";
 import { z } from "zod";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, reportQuerySchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
+import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, dashboardReportResponseSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, recentTransactionCount, reportQuerySchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -97,6 +97,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   } | null>(null);
   const [pluggyReviewId, setPluggyReviewId] = useState<string | null>(null);
   const [pendingPreview, setPendingPreview] = useState<{ signature: string; data: Record<string, unknown> } | null>(null);
+  const [purchaseHistory, setPurchaseHistory] = useState<TransactionOption[] | null>(null);
   const [forecasts, setForecasts] = useState<ExpenseForecastOption[]>([]);
   const [initialStatementId, setInitialStatementId] = useState<string>();
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionOption | null>(null);
@@ -162,40 +163,28 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     if (!authenticated || showingPluggy) return;
     let cancelled = false;
     setDataLoading(true); setDataError(null);
-    const today = todayCivil();
-    const year = Number(today.slice(0, 4));
-    const statementFrom = historyPeriod.from;
-    const statementTo = section === "statements" ? historyPeriod.to : `${year + 2}-12-31`;
-    const transactionFrom = section === "entries" ? historyPeriod.from : "0001-01-01";
-    const transactionTo = section === "entries" ? historyPeriod.to : today;
-    const forecastFrom = historyPeriod.from;
-    const forecastTo = historyPeriod.to;
-    Promise.all([
-      request("/api/v1/accounts", { cache: "no-store" }), request("/api/v1/categories", { cache: "no-store" }),
-      request(`/api/v1/transactions?from=${transactionFrom}&to=${transactionTo}`, { cache: "no-store" }),
-      request(`/api/v1/statements?from=${statementFrom}&to=${statementTo}&includePending=true&includeOpeningDebtTargets=true`, { cache: "no-store" }),
-      request("/api/v1/institutions", { cache: "no-store" }),
-      request(`/api/v1/expense-forecasts?from=${forecastFrom}&to=${forecastTo}&includePending=true`, { cache: "no-store" }),
-    ]).then(async ([accounts, categories, transactions, statements, institutions, expenseForecasts]) => {
-      if ([accounts, categories, transactions, statements, institutions, expenseForecasts].some(response => response.status === 401)) { router.replace("/login"); return; }
-      if ([accounts, categories, transactions, statements, institutions, expenseForecasts].some(response => response.status === 403)) throw new AccessDeniedError();
-      if (!accounts.ok || !categories.ok || !transactions.ok || !statements.ok || !institutions.ok || !expenseForecasts.ok) throw new Error();
+    const { from, to } = historyPeriod;
+    const query = new URLSearchParams({
+      from, to, statementsTo: section === "statements" ? to : `${Number(todayCivil().slice(0, 4)) + 2}-12-31`,
+      ...(section === "entries" && { includeTransactions: "true" }),
+      ...(section === "overview" && { latestTransactions: String(recentTransactionCount) }),
+    });
+    request(`/api/v1/workspace?${query}`, { cache: "no-store" }).then(async response => {
+      if (response.status === 401) { router.replace("/login"); return; }
+      if (response.status === 403) throw new AccessDeniedError();
+      if (!response.ok) throw new Error();
+      const { data } = await response.json() as { data: References & { forecasts: ExpenseForecastOption[] } };
       if (cancelled) return;
-      const responses = await Promise.all([accounts.json(), categories.json(), transactions.json(), statements.json(), institutions.json(), expenseForecasts.json()]);
       const scope = `${section}:${historyPeriod.from}:${historyPeriod.to}`;
-      const snapshot = { ids: new Set((responses[2].data as TransactionOption[]).map(row => row.id)), scope, token: reloadToken };
-      setNewTransactionIds(addedTransactionIds(previousTransactions.current, snapshot));
+      const snapshot = { ids: new Set(data.transactions.map(row => row.id)), scope, token: reloadToken };
+      setNewTransactionIds(addedTransactionIds(previousTransactions.current, snapshot, section === "overview" ? recentTransactionCount : undefined));
       previousTransactions.current = snapshot;
       setLoadedHistoryScope(scope);
       setHasData(true);
-      const statementRows = responses[3].data as StatementOption[];
+      const { forecasts: forecastRows, statements, ...loaded } = data;
       const isEmpty = (statement: StatementOption) => !statement.openingDebtMinor && statement.items?.length === 0 && statement.paidMinor === "0";
-      setReferences({
-        accounts: responses[0].data, categories: responses[1].data, transactions: responses[2].data, institutions: responses[4].data,
-        statements: statementRows.filter(statement => !isEmpty(statement)),
-        openingDebtTargets: statementRows.filter(isEmpty),
-      });
-      setForecasts(responses[5].data);
+      setReferences({ ...loaded, statements: statements.filter(statement => !isEmpty(statement)), openingDebtTargets: statements.filter(isEmpty) });
+      setForecasts(forecastRows);
     }).catch(error => { if (!cancelled) setDataError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
       .finally(() => { if (!cancelled) setDataLoading(false); });
     return () => { cancelled = true; };
@@ -204,47 +193,59 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   useEffect(() => {
     if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports" && section !== "investments")) return;
     const controller = new AbortController();
-    setReportLoading(true); setReportError(null);
-    request(`/api/v1/reports/summary?from=${reportFrom}&to=${reportTo}`, { cache: "no-store", signal: controller.signal })
-      .then(async response => {
-        if (response.status === 401) { router.replace("/login"); return null; }
-        if (response.status === 403) throw new AccessDeniedError();
-        if (!response.ok) throw new Error();
-        const result = monthlySummaryResponseSchema.parse(await response.json());
+    const withAnalytics = section !== "investments";
+    const load = async () => {
+      const query = new URLSearchParams({ from: reportFrom, to: reportTo });
+      if (withAnalytics) {
+        const firstMonth = recentMonths(reportTo, reportRange === "year" ? 12 : 6)[0]!.from;
+        query.set("seriesFrom", cycleStartDay === undefined ? firstMonth : financialCycleAt(firstMonth, cycleStartDay).from);
+        if (cycleStartDay !== undefined) query.set("cycleStartDay", String(cycleStartDay));
+      }
+      const response = await request(`/api/v1/reports/${withAnalytics ? "dashboard" : "summary"}?${query}`, { cache: "no-store", signal: controller.signal });
+      if (response.status === 401) { router.replace("/login"); return; }
+      if (response.status === 403) throw new AccessDeniedError();
+      if (!response.ok) throw new Error();
+      const body: unknown = await response.json();
+      if (!withAnalytics) {
+        const result = monthlySummaryResponseSchema.parse(body);
         if (!result.ok) throw new Error();
-        return result.data;
-      })
-      .then(data => { if (!controller.signal.aborted && data) setReport({ range: reportScope, data }); })
-      .catch(error => { if (!controller.signal.aborted) setReportError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
-      .finally(() => { if (!controller.signal.aborted) setReportLoading(false); });
-    return () => controller.abort();
-  }, [authenticated, section, reportFrom, reportTo, reportScope, reloadToken, reportReload, router, showingPluggy]);
-
-  useEffect(() => {
-    if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports")) return;
-    const controller = new AbortController();
-    const firstMonth = recentMonths(reportTo, reportRange === "year" ? 12 : 6)[0]!.from;
-    const seriesFrom = cycleStartDay === undefined ? firstMonth : financialCycleAt(firstMonth, cycleStartDay).from;
-    const cycleQuery = cycleStartDay === undefined ? "" : `&cycleStartDay=${cycleStartDay}`;
-    const urls = [
-      `/api/v1/reports/categories?from=${reportFrom}&to=${reportTo}`,
-      `/api/v1/reports/monthly-series?from=${seriesFrom}&to=${reportTo}${cycleQuery}`,
-    ];
-    setAnalyticsLoading(true); setAnalyticsError(null);
-    Promise.all(urls.map(url => request(url, { cache: "no-store", signal: controller.signal })))
-      .then(async responses => {
-        if (responses.some(response => response.status === 401)) { router.replace("/login"); return null; }
-        if (responses.some(response => response.status === 403)) throw new AccessDeniedError();
-        if (responses.some(response => !response.ok)) throw new Error();
-        return Promise.all(responses.map(response => response.json()));
-      })
-      .then(results => {
-        if (!controller.signal.aborted && results) setAnalytics({ range: reportScope, categories: results[0].data as CategoryReport[], series: results[1].data as ReportData[] });
-      })
-      .catch(error => { if (!controller.signal.aborted) setAnalyticsError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
-      .finally(() => { if (!controller.signal.aborted) setAnalyticsLoading(false); });
+        if (!controller.signal.aborted) setReport({ range: reportScope, data: result.data });
+        return;
+      }
+      const result = dashboardReportResponseSchema.parse(body);
+      if (!result.ok) throw new Error();
+      if (controller.signal.aborted) return;
+      setReport({ range: reportScope, data: result.data.summary });
+      setAnalytics({ range: reportScope, categories: result.data.categories, series: result.data.series });
+    };
+    setReportLoading(true); setReportError(null);
+    if (withAnalytics) { setAnalyticsLoading(true); setAnalyticsError(null); }
+    load().catch(error => {
+      if (controller.signal.aborted) return;
+      const reason = error instanceof AccessDeniedError ? "forbidden" : "failed";
+      setReportError(reason);
+      if (withAnalytics) setAnalyticsError(reason);
+    }).finally(() => { if (!controller.signal.aborted) { setReportLoading(false); if (withAnalytics) setAnalyticsLoading(false); } });
     return () => controller.abort();
   }, [authenticated, section, reportRange, reportFrom, reportTo, reportScope, cycleStartDay, reloadToken, reportReload, router, showingPluggy]);
+
+  // Only the refund form needs past purchases, so the whole history is read when it opens.
+  const choosingPurchase = form === "refund";
+  useEffect(() => {
+    if (!authenticated || !choosingPurchase) return;
+    const controller = new AbortController();
+    request(`/api/v1/transactions?${new URLSearchParams({ from: "0001-01-01", to: todayCivil() })}`, { cache: "no-store", signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error();
+      const { data } = await response.json() as { data: TransactionOption[] };
+      if (!controller.signal.aborted) setPurchaseHistory(data);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setPurchaseHistory([]);
+      setMessage("Não foi possível carregar as compras. Feche e abra o formulário para tentar novamente.");
+    });
+    return () => { controller.abort(); setPurchaseHistory(null); };
+  }, [authenticated, choosingPurchase, request]);
+  const formReferences = useMemo(() => purchaseHistory ? { ...references, transactions: purchaseHistory } : references, [references, purchaseHistory]);
 
   const currentAnalytics = analytics?.range === reportScope ? analytics : null;
   const currentReport = report?.range === reportScope ? report.data : null;
@@ -567,7 +568,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
             />}
           </div>}
         </>}
-    {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={references} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
+    {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading || (choosingPurchase && !purchaseHistory)} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={formReferences} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
   </AppShell>;
 }
 
