@@ -1,0 +1,257 @@
+/**
+ * Mede o carregamento do painel e das ferramentas MCP com dados fictícios. Não use com dados reais.
+ *
+ *   pnpm --filter @finance/web exec tsx ../../scripts/benchmark-performance.mts seed
+ *   pnpm build
+ *   pnpm --filter @finance/web exec tsx ../../scripts/benchmark-performance.mts run [--root <checkout>] [--output <arquivo.json>]
+ *
+ * BENCHMARK_ADMIN_URL aponta para um PostgreSQL descartável, com conexão administrativa. `seed` recria o banco `marvin_benchmark`.
+ * Com pg_stat_statements em shared_preload_libraries, o relatório também conta as consultas SQL.
+ * PLAYWRIGHT_MODULE e CHROMIUM_EXECUTABLE são opcionais e medem o painel no navegador.
+ */
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import net from "node:net";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { provisionDatabaseRoles } from "../packages/db/src/database-roles.ts";
+import { createDatabase, createFinanceRepository, provisionOwner } from "../packages/db/src/index.ts";
+import { migrateDatabase } from "../packages/db/src/migrate-database.ts";
+import { addMonths, FinanceService } from "../packages/domain/src/index.ts";
+
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+  root: { type: "string" }, output: { type: "string" }, months: { type: "string", default: "24" }, samples: { type: "string", default: "15" },
+} });
+const adminUrl = process.env.BENCHMARK_ADMIN_URL;
+if (!adminUrl) throw new Error("Defina BENCHMARK_ADMIN_URL com um PostgreSQL descartável.");
+const database = "marvin_benchmark";
+// Fixed credentials: this database only ever holds fictitious data.
+const appPassword = "benchmark-app-".padEnd(40, "a"), migrationPassword = "benchmark-migrator-".padEnd(40, "b"), ownerPassword = "benchmark-owner-password";
+const apiToken = "benchmark-api-token-".padEnd(40, "c"), hermesToken = "benchmark-hermes-token-".padEnd(40, "d");
+const connection = (user?: string, password?: string) => {
+  const url = new URL(adminUrl);
+  url.pathname = `/${database}`;
+  if (user) { url.username = user; url.password = password ?? ""; }
+  return url.href;
+};
+const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
+
+async function seed(months: number) {
+  const maintenance = createDatabase(adminUrl!);
+  try {
+    await maintenance.pool.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+    await maintenance.pool.query(`CREATE DATABASE ${database}`);
+  } finally { await maintenance.pool.end(); }
+  const operator = createDatabase(connection());
+  try { await provisionDatabaseRoles(operator.pool, { appPassword, migrationPassword, adoptExisting: true, rotatePasswords: true }); }
+  finally { await operator.pool.end(); }
+  await migrateDatabase(connection("marvin_migrator", migrationPassword));
+
+  const { db, pool } = createDatabase(connection());
+  try {
+    await provisionOwner(db, "owner", ownerPassword);
+    const service = new FinanceService(createFinanceRepository(db));
+    let sequence = 0;
+    const key = () => `benchmark-${sequence++}`;
+    const openingDate = addMonths(today, -months, 1);
+    const day = Number(today.slice(-2));
+    const metadata = { source: "manual", reviewStatus: "confirmed" } as const;
+    const category = (name: string, type: "income" | "expense" = "expense") => service.createCategory({ name, type, parentId: null }, key());
+    const salary = await category("Salário fictício", "income"), extra = await category("Extra fictício", "income");
+    const spending: string[] = [];
+    for (const name of ["Mercado", "Restaurantes", "Moradia", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Casa", "Vestuário", "Pets", "Viagem"]) spending.push(await category(`${name} fictício`));
+    const bank = await service.createInstitution({ name: "Banco fictício" }, key()), broker = await service.createInstitution({ name: "Corretora fictícia" }, key());
+    const base = { openingDate, currency: "BRL", institutionId: bank };
+    const checking = await service.createAccount({ ...base, name: "Conta principal", type: "checking", openingBalanceMinor: 900000n }, key());
+    const second = await service.createAccount({ ...base, name: "Conta secundária", type: "checking", openingBalanceMinor: 300000n }, key());
+    const savings = await service.createAccount({ ...base, name: "Poupança", type: "savings", openingBalanceMinor: 1500000n }, key());
+    const investment = await service.createAccount({ ...base, name: "Carteira", type: "investment", institutionId: broker, openingBalanceMinor: 50000n,
+      openingInvestments: { fixed_income: "2500000", stocks: "900000" }, openingReserveByCategory: { fixed_income: "1000000" } }, key());
+    const cards: string[] = [];
+    for (const [name, closingDay, dueDay] of [["Cartão A", 20, 28], ["Cartão B", 5, 12]] as const) {
+      cards.push(await service.createAccount({ ...base, name, type: "credit_card", openingBalanceMinor: 0n,
+        cardSettings: { creditLimitMinor: 2000000n, closingDay, dueDay, billingTimezone: "America/Sao_Paulo", billingMode: "automatic", reportingAccountId: checking } }, key()));
+    }
+    await service.configureReserve({ goalMinor: null, goalMonths: 6, version: null, essentialCategoryIds: spending.slice(0, 5) }, key(), "manual");
+
+    for (let month = -months; month <= 0; month++) {
+      const on = (value: number) => addMonths(today, month, month ? value : Math.min(value, day));
+      await service.createIncome({ ...metadata, occurredOn: on(1), accountId: checking, categoryId: salary, description: "Salário", amountMinor: "1500000" }, key());
+      if (month % 2 === 0) await service.createIncome({ ...metadata, occurredOn: on(15), accountId: second, categoryId: extra, description: "Trabalho extra", amountMinor: "120000" }, key());
+      for (let index = 0; index < 28; index++) {
+        const amountMinor = String(1500 + (index * 977 + Math.abs(month) * 131) % 24000);
+        const { value } = await service.createExpense({ ...metadata, occurredOn: on(index + 1), accountId: index % 4 ? checking : second, amountMinor,
+          description: `Despesa fictícia ${index + 1}`, paymentMethod: index % 3 ? "debit" : "pix", allocations: [{ categoryId: spending[index % spending.length]!, amountMinor }] }, key());
+        if (index === 7) await service.correctTransaction({ transactionId: value.id, reason: "Categoria ajustada", metadata: { description: "Despesa corrigida" },
+          allocations: [{ categoryId: spending[2]!, amountMinor }] }, key(), { actor: "benchmark", source: "manual" });
+        if (index === 11) await service.reverseTransaction({ transactionId: value.id, occurredOn: on(index + 1), reason: "Lançamento duplicado" }, key(), { actor: "benchmark", source: "manual" });
+        if (index === 13) await service.createRefund({ ...metadata, occurredOn: on(20), originalTransactionId: value.id, accountId: index % 4 ? checking : second, amountMinor: "500", description: "Reembolso parcial" }, key());
+      }
+      for (let index = 0; index < 34; index++) {
+        const amount = String(2400 + (index * 1213 + Math.abs(month) * 89) % 38000);
+        await service.createCreditPurchase({ ...metadata, occurredOn: on(index % 28 + 1), cardAccountId: cards[index % 2]!, description: `Compra fictícia ${index + 1}`,
+          totalAmountMinor: amount, installmentCount: index % 11 === 0 ? 6 : 1, allocations: [{ categoryId: spending[index % spending.length]!, amountMinor: amount }] }, key());
+      }
+      await service.createTransfer({ ...metadata, occurredOn: on(6), description: "Reserva mensal", fromAccountId: checking, toAccountId: savings, amountMinor: "50000" }, key());
+      await service.createTransfer({ ...metadata, occurredOn: on(7), description: "Aporte mensal", fromAccountId: checking, toAccountId: investment, amountMinor: "100000" }, key());
+      // Close and pay as time passes, so later purchases never reach a closed statement.
+      for (const statement of await service.closeAutomaticStatements(addMonths(today, month, month ? 28 : day))) {
+        const { remainingMinor } = await service.statementDetail(statement.id);
+        if (statement.dueOn <= today && remainingMinor > 0n) await service.payStatement({ ...metadata, occurredOn: statement.dueOn, statementId: statement.id,
+          fromAccountId: checking, description: "Pagamento de fatura", amountMinor: remainingMinor.toString() }, key());
+      }
+    }
+    for (let index = 1; index <= 4; index++) await service.createExpenseForecast({ accountId: checking, categoryId: spending[index]!, expectedOn: addMonths(today, index, 10), amountMinor: "45000", description: `Previsão ${index}` }, key());
+    await pool.query("ANALYZE");
+    const { rows } = await pool.query("SELECT (SELECT count(*)::int FROM transactions) AS transactions, (SELECT count(*)::int FROM card_statement_items) AS items, (SELECT count(*)::int FROM card_statements) AS statements");
+    console.log(JSON.stringify(rows[0]));
+  } finally { await pool.end(); }
+}
+
+async function freePort() {
+  const server = net.createServer();
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as net.AddressInfo;
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+async function ready(url: string, child: ChildProcess) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (child.exitCode !== null) throw new Error(`Servidor encerrou com código ${child.exitCode}`);
+    if (await fetch(url).then(response => response.ok, () => false)) return;
+    await delay(100);
+  }
+  throw new Error(`Sem resposta de ${new URL(url).pathname}`);
+}
+
+const percentile = (samples: number[], ratio: number) => [...samples].sort((a, b) => a - b)[Math.min(samples.length - 1, Math.floor(samples.length * ratio))]!;
+
+async function run() {
+  const root = path.resolve(values.root ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
+  const samples = Number(values.samples);
+  const [webPort, mcpPort] = [await freePort(), await freePort()];
+  const origin = `http://127.0.0.1:${webPort}`;
+  const env = { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: connection("marvin_app", appPassword),
+    APP_ORIGIN: origin, MCP_API_TOKEN: apiToken, MCP_HERMES_BEARER_TOKEN: hermesToken, MCP_API_URL: `${origin}/api/`, MCP_PORT: String(mcpPort) } as NodeJS.ProcessEnv;
+  const web = spawn(process.execPath, [path.join(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)], { cwd: path.join(root, "apps/web"), env, stdio: "ignore" });
+  const mcp = spawn(process.execPath, [path.join(root, "apps/mcp/dist/index.js")], { cwd: path.join(root, "apps/mcp"), env, stdio: "ignore" });
+  const admin = createDatabase(connection());
+  try {
+    await ready(`${origin}/api/health`, web);
+    await ready(`http://127.0.0.1:${mcpPort}/healthz`, mcp);
+    const counted = await admin.pool.query("CREATE EXTENSION IF NOT EXISTS pg_stat_statements").then(() => true, () => false);
+    const queries = async (work: () => Promise<unknown>) => {
+      if (!counted) { await work(); return null; }
+      await admin.pool.query("SELECT pg_stat_statements_reset()");
+      await work();
+      const { rows } = await admin.pool.query("SELECT coalesce(sum(calls), 0)::int AS calls FROM pg_stat_statements s JOIN pg_roles r ON r.oid = s.userid WHERE r.rolname = 'marvin_app'");
+      return rows[0].calls as number;
+    };
+    const measure = async (work: () => Promise<number>) => {
+      const times: number[] = [];
+      let bytes = 0;
+      for (let index = -3; index < samples; index++) {
+        const start = performance.now();
+        bytes = await work();
+        if (index >= 0) times.push(performance.now() - start);
+      }
+      return { p50Ms: percentile(times, 0.5), p95Ms: percentile(times, 0.95), bytes, queries: await queries(work) };
+    };
+    const get = async (route: string) => {
+      const response = await fetch(`${origin}/api/${route}`, { headers: { authorization: `Bearer ${apiToken}` } });
+      const body = await response.text();
+      assert.equal(response.status, 200, `${route}: ${body.slice(0, 200)}`);
+      return Buffer.byteLength(body);
+    };
+    const month = { from: addMonths(today, 0, 1), to: today }, year = Number(today.slice(0, 4));
+    const report = `from=${month.from}&to=${month.to}`, seriesFrom = addMonths(today, -5, 1);
+    const statements = `v1/statements?from=${month.from}&to=${year + 2}-12-31&includePending=true&includeOpeningDebtTargets=true`;
+    const legacy = ["v1/accounts", "v1/categories", `v1/transactions?from=0001-01-01&to=${today}`, statements, "v1/institutions",
+      `v1/expense-forecasts?${report}&includePending=true`, `v1/reports/summary?${report}`, `v1/reports/categories?${report}`, `v1/reports/monthly-series?from=${seriesFrom}&to=${today}`];
+    const routes: Record<string, Awaited<ReturnType<typeof measure>>> = {};
+    for (const route of [...legacy, `v1/transactions?${report}`, `v1/reports/spending?${report}`, `v1/reports/trends?from=${seriesFrom}&to=${today}`, `v1/reports/daily-spending?${report}`]) {
+      routes[route] = await measure(() => get(route));
+    }
+
+    const requireMcp = createRequire(path.join(root, "apps/mcp/package.json"));
+    const { Client } = await import(requireMcp.resolve("@modelcontextprotocol/sdk/client/index.js"));
+    const { StreamableHTTPClientTransport } = await import(requireMcp.resolve("@modelcontextprotocol/sdk/client/streamableHttp.js"));
+    const client = new Client({ name: "benchmark", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${mcpPort}/mcp`), { requestInit: { headers: { authorization: `Bearer ${hermesToken}` } } }));
+    const { tools } = await client.listTools() as { tools: { name: string }[] };
+    const call = async (name: string, input: Record<string, unknown> = {}) => {
+      const result = await client.callTool({ name, arguments: input }) as { isError?: boolean; content: { text: string }[] };
+      assert.ok(!result.isError, `${name}: ${result.content[0]?.text}`);
+      return Buffer.byteLength(result.content[0]!.text);
+    };
+    const analysis: [string, Record<string, unknown>?][] = [["get_dashboard_preferences"], ["get_accounts"], ["get_monthly_summary", month], ["get_category_report", month],
+      ["get_monthly_series", { from: seriesFrom, to: today }], ["get_statements", { ...month, includePending: true }], ["get_expense_forecasts", { ...month, includePending: true }], ["get_transactions", month]];
+    const mcpTools: Record<string, Awaited<ReturnType<typeof measure>>> = { "tools/list": await measure(async () => Buffer.byteLength(JSON.stringify(await client.listTools()))) };
+    for (const [name, input] of analysis) mcpTools[name] = await measure(() => call(name, input));
+    // An agent reads one result before asking for the next, so the separate tools run in sequence.
+    const separate = { calls: analysis.length, ...await measure(async () => { let bytes = 0; for (const [name, input] of analysis) bytes += await call(name, input); return bytes; }) };
+    const overview = tools.some(tool => tool.name === "get_financial_overview") ? { calls: 1, ...await measure(() => call("get_financial_overview", month)) } : null;
+    await client.close();
+
+    const result = { root: path.basename(root), today, samples, routes, mcp: { tools: mcpTools, analysis: { separate, overview } }, dashboard: await dashboard(origin, samples, queries) };
+    if (values.output) await writeFile(values.output, `${JSON.stringify(result, null, 2)}\n`);
+    const row = ([name, value]: [string, { p50Ms: number; p95Ms: number; bytes: number; queries: number | null } | null]) => value && {
+      name: name.replace(/\?.*from=(\S{10}).*/, "?from=$1…"), "p50 ms": +value.p50Ms.toFixed(1), "p95 ms": +value.p95Ms.toFixed(1), KB: +(value.bytes / 1024).toFixed(1), SQL: value.queries };
+    console.table(Object.entries(routes).map(row));
+    console.table([...Object.entries(mcpTools), ["análise em etapas", separate] as const, ["análise em uma chamada", overview] as const].map(entry => row(entry as never)).filter(Boolean));
+    if (result.dashboard) console.table(result.dashboard);
+  } finally {
+    web.kill(); mcp.kill();
+    await admin.pool.end();
+  }
+}
+
+/** Opens the panel in a real browser and waits for the API to go quiet. */
+async function dashboard(origin: string, samples: number, queries: (work: () => Promise<unknown>) => Promise<number | null>) {
+  if (!process.env.PLAYWRIGHT_MODULE) return null;
+  const { chromium } = createRequire(process.env.PLAYWRIGHT_MODULE)(path.dirname(process.env.PLAYWRIGHT_MODULE));
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE, headless: true });
+  try {
+    const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo" });
+    const login = await context.request.post(`${origin}/api/auth/login`, { headers: { origin, "content-type": "application/json", "x-request-id": randomUUID() }, data: { username: "owner", password: ownerPassword } });
+    assert.equal(login.status(), 200, "login do benchmark");
+    const open = async (route: string) => {
+      const page = await context.newPage();
+      const start = performance.now();
+      let active = 0, calls = 0, bytes = 0, last = start;
+      const isApi = (url: string) => new URL(url).pathname.startsWith("/api/") && !url.endsWith("/api/events");
+      page.on("request", (request: { url(): string }) => { if (isApi(request.url())) { active++; calls++; } });
+      page.on("requestfailed", (request: { url(): string }) => { if (isApi(request.url())) { active--; last = performance.now(); } });
+      page.on("response", async (response: { url(): string; body(): Promise<Buffer> }) => {
+        if (!isApi(response.url())) return;
+        bytes += await response.body().then(body => body.length, () => 0);
+        active--; last = performance.now();
+      });
+      await page.goto(`${origin}${route}`, { waitUntil: "commit" });
+      await page.waitForFunction(() => document.querySelector("main h1, main h2") && !document.querySelector("[data-slot=skeleton]"), undefined, { polling: "raf" });
+      const visibleMs = performance.now() - start;
+      // The event stream may ask for a refresh 150 ms after connecting; wait past it.
+      while (calls === 0 || active > 0 || performance.now() - last < 600) await delay(10);
+      await page.close();
+      return { visibleMs, settledMs: last - start, calls, bytes };
+    };
+    const pages: Record<string, { visibleP50Ms: number; visibleP95Ms: number; settledP50Ms: number; calls: number; KB: number; SQL: number | null }> = {};
+    for (const route of ["/", "/entries", "/accounts", "/statements", "/investments", "/reports"]) {
+      const visible: number[] = [], settled: number[] = [];
+      let result = await open(route);
+      for (let index = 0; index < samples; index++) { result = await open(route); visible.push(result.visibleMs); settled.push(result.settledMs); }
+      pages[route] = { visibleP50Ms: +percentile(visible, 0.5).toFixed(1), visibleP95Ms: +percentile(visible, 0.95).toFixed(1), settledP50Ms: +percentile(settled, 0.5).toFixed(1), calls: result.calls, KB: +(result.bytes / 1024).toFixed(1), SQL: await queries(() => open(route)) };
+    }
+    return pages;
+  } finally { await browser.close(); }
+}
+
+if (positionals[0] === "seed") await seed(Number(values.months));
+else if (positionals[0] === "run") await run();
+else throw new Error("Use seed ou run.");
