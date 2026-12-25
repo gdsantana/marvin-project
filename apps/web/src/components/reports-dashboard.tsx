@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "./ui/segmented-control";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { ChartSkeleton, CategorySkeleton } from "./workspace-skeleton";
+import { CategorySkeleton, LineChartSkeleton, loadedFade } from "./workspace-skeleton";
 import { InvestmentCashSummary } from "./investment-overview";
 import { MonthlyFinanceChart } from "./finance-charts";
 import { categoryReportResponseSchema, type CategoryReport, type MonthlySummary } from "@finance/contracts";
@@ -101,7 +101,7 @@ function PeriodComparison({ currency, previous, current, loading }: { currency: 
   ];
   return <section className="grid gap-2 border-t border-border pt-4">
     <h4 className="text-sm font-medium">Comparação mensal</h4>
-    {previous && current && <p className="text-xs text-muted-foreground">{formatReportMonth(previous.from)} e {formatReportMonth(current.from)}</p>}
+    {loading ? <Skeleton aria-hidden="true" className="h-4 w-36" /> : previous && current && <p className="text-xs text-muted-foreground">{formatReportMonth(previous.from)} e {formatReportMonth(current.from)}</p>}
     <dl className="grid grid-cols-2 gap-3">{changes.map(({ label, before, after }) => {
       const delta = after - before;
       const percent = percentChangeBasisPoints(before, after);
@@ -114,9 +114,9 @@ function MonthlySeries({ currency, series, loading }: { currency: string; series
   return <Card className="min-w-0">
     <CardHeader>
       <CardTitle><h3>Evolução mensal</h3></CardTitle>
-      {series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
+      {loading ? <Skeleton aria-hidden="true" className="my-0.5 h-4 w-44" /> : series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
     </CardHeader>
-    <CardContent>{loading ? <ChartSkeleton /> : <MonthlyFinanceChart series={series} currency={currency} variant="line" compactEmpty />}</CardContent>
+    <CardContent>{loading ? <LineChartSkeleton /> : <div className={loadedFade}><MonthlyFinanceChart series={series} currency={currency} variant="line" compactEmpty /></div>}</CardContent>
   </Card>;
 }
 
@@ -131,7 +131,7 @@ function CategoryBreakdown({ currency, categories, loading, range, from, to, rel
         items={[{ value: "distribution", label: "Distribuição" }, { value: "comparison", label: "Comparação" }]} />
     </CardHeader>
     <CardContent className="@container" aria-busy={loading}>
-      {mode === "comparison" ? <CategoryComparison key={`${from}:${to}`} currency={currency} current={rows} range={range} from={from} to={to} loading={loading} reloadToken={reloadToken} /> : loading && rows.length === 0 ? <CategorySkeleton /> : <CategorySpendingList rows={rows} currency={currency} />}
+      {mode === "comparison" ? <CategoryComparison key={`${from}:${to}`} currency={currency} current={rows} range={range} from={from} to={to} loading={loading} reloadToken={reloadToken} /> : loading && rows.length === 0 ? <CategorySkeleton /> : <div className={loadedFade}><CategorySpendingList rows={rows} currency={currency} /></div>}
     </CardContent>
   </Card>;
 }
@@ -190,7 +190,7 @@ function Metric({ label, value, detail, loading, className }: { label: string; v
   return <div className="grid min-w-0 content-start gap-0.5">
     <dt className="text-sm text-muted-foreground">{label}</dt>
     <dd className={`text-lg font-medium tabular-nums [overflow-wrap:anywhere] ${className ?? ""}`}>{loading ? <Skeleton aria-label="Carregando valor" className="h-[1lh] w-3/4" /> : value}</dd>
-    {detail && !loading && <dd className="text-xs text-muted-foreground">{detail}</dd>}
+    {detail && <dd className="text-xs text-muted-foreground">{loading ? <Skeleton aria-hidden="true" className="h-[1lh] w-1/2" /> : detail}</dd>}
   </div>;
 }
 
