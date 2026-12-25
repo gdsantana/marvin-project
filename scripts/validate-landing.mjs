@@ -17,31 +17,54 @@ try {
     await page.goto(new URL("../apps/landing/index.html", import.meta.url).href);
     const hero = page.locator(".hero");
     const bounds = await hero.boundingBox();
+    // Entrance animations move the title. Let them finish before measuring.
+    const settle = () => hero.evaluate(node => Promise.all([...node.children].flatMap(child => child.getAnimations()).map(animation => animation.finished)));
+    await settle();
     const title = await hero.locator("h1").boundingBox();
     const reading = hero.locator(".reading");
     const move = x => page.mouse.move(x, bounds.y + bounds.height / 2);
     const active = () => reading.evaluate(node => node.classList.contains("active"));
     await move(16);
-    assert.equal(await active(), !mobile);
+    if (mobile) assert(!await active());
+    else await page.waitForSelector(".reading.active", { state: "attached" });
     if (!mobile) {
-      const chart = await hero.locator(".hero-chart svg").boundingBox();
-      for (const [x, y, price] of [[55, 278, "5.240,00"], [279, 214, "6.520,00"], [1175, 227, "6.260,00"], [1399, 109, "8.620,00"]]) {
+      const canvas = hero.locator(".hero-chart canvas");
+      const chart = await canvas.boundingBox();
+      const line = () => canvas.evaluate(node => node.toDataURL());
+      const start = await line();
+      for (const x of [60, 230, 1210, 1390]) {
         await move(x);
+        await page.waitForTimeout(1500);
+        assert(await active());
         const marker = await reading.locator(".marker").boundingBox();
-        assert(Math.abs(marker.x + marker.width / 2 - x) < 1);
-        assert(Math.abs(marker.y + marker.height / 2 - chart.y - chart.height * y / 540) < 1);
-        assert((await reading.innerText()).includes(price));
+        const center = { x: marker.x + marker.width / 2, y: marker.y + marker.height / 2 };
+        assert(Math.abs(center.x - x) <= 29, `marker ${center.x} is not the nearest day to ${x}`);
+        assert(center.y > chart.y && center.y < chart.y + chart.height);
+        // The marker sits on the drawn line.
+        const alpha = await canvas.evaluate((node, [left, top]) => {
+          const scale = node.width / node.clientWidth;
+          return node.getContext("2d").getImageData(left * scale, top * scale, 1, 1).data[3];
+        }, [center.x - chart.x, center.y - chart.y]);
+        assert(alpha > 200, `marker is off the line (${alpha})`);
+        const [, day, price] = (await reading.innerText()).match(/^(\d+) dez · Saldo\s+R\$\s([\d.]+),00$/);
+        const y = await hero.locator(".balance").evaluate((node, left) => [...node.points].find(point => point.x === left).y, day * 56);
+        assert.equal(Number(price.replace(".", "")), (540 - y) * 20);
       }
+      assert.notEqual(await line(), start);
       await move(width / 2);
-      assert(!await active());
+      await page.waitForSelector(".reading:not(.active)", { state: "attached" });
       await move(16);
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.waitForSelector(".reading:not(.active)", { state: "attached" });
+      assert(await hero.locator(".hero-chart svg").isVisible());
+      assert(await canvas.isHidden());
       await page.emulateMedia({ reducedMotion: "no-preference" });
+      await settle();
     }
     assert.deepEqual(await hero.locator("h1").boundingBox(), title);
+    if (mobile) assert(await hero.locator(".hero-chart svg").isVisible());
     await page.mouse.move(10, 10);
-    assert(!await active());
+    await page.waitForSelector(".reading:not(.active)", { state: "attached" });
     const screens = page.locator("[data-screen]");
     assert.equal(await screens.count(), 7);
     for (let index = 0; index < 7; index++) {
