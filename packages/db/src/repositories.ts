@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, gte, isNotNull, isNull, lte, notExists, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import { alias, type PgColumn } from "drizzle-orm/pg-core";
 import { DomainError, type ExpenseForecast, type FinanceRepository, type TransactionContext, type TransactionRevision } from "@finance/domain";
 import type { Database } from "./client.js";
 import {
@@ -42,6 +42,19 @@ const decode = <T>(value: unknown): T => JSON.parse(JSON.stringify(value), (_key
   if (item && typeof item === "object" && "$bigint" in item && typeof item.$bigint === "string") return BigInt(item.$bigint);
   return item;
 }) as T;
+const mapRevision = (row: typeof transactionRevisions.$inferSelect): TransactionRevision => ({
+  ...row, createdAt: row.createdAt.toISOString(), metadata: row.metadata as TransactionRevision["metadata"], allocations: mapAllocations(row.allocations),
+});
+const mapAllocations = (allocations: typeof transactionRevisions.$inferSelect["allocations"]) =>
+  allocations?.map(item => ({ ...item, amountMinor: BigInt(item.amountMinor) })) ?? null;
+// One array parameter keeps the statement short and below the protocol's parameter limit.
+const anyOf = (column: PgColumn, ids: string[]) => sql`${column} = any(${sql.param(ids)}::uuid[])`;
+const toBigInt = (value: string | number | bigint) => BigInt(value);
+const transactionColumns = {
+  id: transactions.id, kind: transactions.kind, occurredOn: transactions.occurredOn, postedOn: transactions.postedOn, description: transactions.description,
+  counterpartyName: transactions.counterpartyName, notes: transactions.notes, reviewStatus: transactions.reviewStatus, paymentMethod: transactions.paymentMethod,
+  relatedTransactionId: transactions.relatedTransactionId, idempotencyKey: transactions.idempotencyKey, source: transactions.source,
+};
 const isRetryable = (error: unknown): boolean => {
   let current = error;
   while (current && typeof current === "object") {
@@ -65,7 +78,9 @@ export async function serializableFinanceTransaction<T>(db: Database, work: (exe
 
 export function createFinanceRepository(db: Database, maxRetries = 3): FinanceRepository {
   return {
-    transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> {
+    transaction<T>(work: (tx: TransactionContext) => Promise<T>, options: { readOnly?: boolean } = {}): Promise<T> {
+      // A read-only snapshot is just as consistent and never makes a concurrent write retry.
+      if (options.readOnly) return db.transaction(executor => work(createFinanceTransactionContext(executor)), { isolationLevel: "repeatable read", accessMode: "read only" });
       return serializableFinanceTransaction(db, executor => work(createFinanceTransactionContext(executor)), maxRetries);
     },
   };
@@ -167,6 +182,12 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
           .from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).where(and(...conditions));
         return row?.total ?? 0n;
       },
+      async balances(through) {
+        const rows = await db.select({ accountId: accountEntries.accountId, total: sql<bigint>`sum(${accountEntries.amountMinor})`.mapWith(toBigInt) }).from(accountEntries)
+          .where(through ? inArray(accountEntries.transactionId, db.select({ id: transactions.id }).from(transactions).where(lte(transactions.occurredOn, through))) : undefined)
+          .groupBy(accountEntries.accountId);
+        return new Map(rows.map(row => [row.accountId, row.total]));
+      },
       async list() { return db.select().from(accounts); },
     },
     categories: {
@@ -195,6 +216,7 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
         return row ?? null;
       },
       async list(from, to) { return db.select().from(transactions).where(and(gte(transactions.occurredOn, from), lte(transactions.occurredOn, to))).orderBy(desc(transactions.occurredOn), desc(transactions.createdAt), desc(transactions.id)); },
+      async listRelated(id) { return db.select().from(transactions).where(and(eq(transactions.relatedTransactionId, id), inArray(transactions.kind, ["adjustment", "refund"]))); },
     },
     entries: {
       async add(value) {
@@ -237,30 +259,69 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
       },
       async listByTransaction(id) {
         const rows = await db.select().from(transactionRevisions).where(eq(transactionRevisions.transactionId, id)).orderBy(asc(transactionRevisions.revisionNumber));
-        return rows.map(row => ({ ...row, createdAt: row.createdAt.toISOString(), metadata: row.metadata as TransactionRevision["metadata"], allocations: row.allocations?.map(item => ({ ...item, amountMinor: BigInt(item.amountMinor) })) ?? null }));
+        return rows.map(mapRevision);
+      },
+    },
+    history: {
+      async load(selection) {
+        const reversal = alias(transactions, "reversal");
+        const latest = "latest" in selection ? selection.latest : undefined;
+        const query = db.select(transactionColumns).from(transactions).where("ids" in selection ? anyOf(transactions.id, selection.ids) : and(
+          gte(transactions.occurredOn, selection.from), lte(transactions.occurredOn, selection.to),
+          selection.accountId ? exists(db.select({ id: accountEntries.id }).from(accountEntries)
+            .where(and(eq(accountEntries.transactionId, transactions.id), eq(accountEntries.accountId, selection.accountId)))) : undefined,
+          latest === undefined ? undefined : and(sql`(${transactions.kind} <> 'adjustment' or ${transactions.relatedTransactionId} is null)`,
+            notExists(db.select({ id: reversal.id }).from(reversal).where(and(eq(reversal.kind, "adjustment"), eq(reversal.relatedTransactionId, transactions.id))))),
+        )).orderBy(desc(transactions.occurredOn), desc(transactions.createdAt), desc(transactions.id));
+        const rows = await (latest === undefined ? query : query.limit(latest));
+        if (!rows.length) return { transactions: [], entries: [], allocations: [], revisions: [], related: [], committedIds: [] };
+        const ids = rows.map(row => row.id);
+        const revisions = await db.select().from(transactionRevisions).where(anyOf(transactionRevisions.transactionId, ids)).orderBy(asc(transactionRevisions.revisionNumber));
+        const committed = await db.select({ id: statementPayments.transferTransactionId }).from(statementPayments).where(anyOf(statementPayments.transferTransactionId, ids))
+          .union(db.select({ id: sql<string>`${investmentEvents.transferId}` }).from(investmentEvents).where(anyOf(investmentEvents.transferId, ids)));
+        return {
+          transactions: rows,
+          entries: await db.select().from(accountEntries).where(anyOf(accountEntries.transactionId, ids)),
+          allocations: await db.select().from(categoryAllocations).where(anyOf(categoryAllocations.transactionId, ids)),
+          revisions: revisions.map(mapRevision),
+          related: await db.select({ id: transactions.id, kind: transactions.kind, relatedTransactionId: transactions.relatedTransactionId }).from(transactions)
+            .where(and(anyOf(transactions.relatedTransactionId, ids), inArray(transactions.kind, ["adjustment", "refund"]))),
+          committedIds: committed.map(row => row.id),
+        };
       },
     },
     reporting: {
-      async load() {
-        const [transactionRows, entryRows, allocationRows, revisionRows, accountRows, categoryRows] = await Promise.all([
-          db.select().from(transactions),
-          db.select().from(accountEntries),
-          db.select().from(categoryAllocations),
-          db.select().from(transactionRevisions),
-          db.select().from(accounts),
-          db.select().from(categories),
-        ]);
+      async load({ from, to }) {
+        const reversal = alias(transactions, "reversal");
+        const period = and(gte(transactions.occurredOn, from), lte(transactions.occurredOn, to));
+        const exactDate = or(gte(transactions.occurredOn, from), eq(accounts.type, "investment"));
+        const revisions = await db.select({ transactionId: transactionRevisions.transactionId, revisionNumber: transactionRevisions.revisionNumber, allocations: transactionRevisions.allocations })
+          .from(transactionRevisions).innerJoin(transactions, eq(transactions.id, transactionRevisions.transactionId)).where(and(period, isNotNull(transactionRevisions.allocations)));
         return {
-          transactions: transactionRows,
-          entries: entryRows,
-          allocations: allocationRows,
-          revisions: revisionRows.map(row => ({ ...row, createdAt: row.createdAt.toISOString(), metadata: row.metadata as TransactionRevision["metadata"], allocations: row.allocations?.map(item => ({ ...item, amountMinor: BigInt(item.amountMinor) })) ?? null })),
-          accounts: accountRows,
-          categories: categoryRows,
+          transactions: await db.select({
+            id: transactions.id, kind: transactions.kind, occurredOn: transactions.occurredOn, paymentMethod: transactions.paymentMethod,
+            isReversed: sql<boolean>`${exists(db.select({ id: reversal.id }).from(reversal).where(and(eq(reversal.kind, "adjustment"), eq(reversal.relatedTransactionId, transactions.id))))}`,
+          }).from(transactions).where(period).orderBy(asc(transactions.occurredOn), asc(transactions.createdAt), asc(transactions.id)),
+          entries: await db.select({ transactionId: accountEntries.transactionId, accountId: accountEntries.accountId, amountMinor: accountEntries.amountMinor })
+            .from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).where(period),
+          allocations: await db.select({ transactionId: categoryAllocations.transactionId, categoryId: categoryAllocations.categoryId, amountMinor: categoryAllocations.amountMinor })
+            .from(categoryAllocations).innerJoin(transactions, eq(transactions.id, categoryAllocations.transactionId)).where(period),
+          revisions: revisions.map(row => ({ ...row, allocations: mapAllocations(row.allocations) })),
+          movements: await db.select({
+            accountId: accountEntries.accountId, occurredOn: sql<string>`max(${transactions.occurredOn})::text`, amountMinor: sql<bigint>`sum(${accountEntries.amountMinor})`.mapWith(toBigInt),
+          }).from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).innerJoin(accounts, eq(accounts.id, accountEntries.accountId))
+            .where(and(gte(transactions.occurredOn, accounts.openingDate), lte(transactions.occurredOn, to)))
+            .groupBy(accountEntries.accountId, sql`case when ${exactDate} then ${transactions.occurredOn} end`),
+          accounts: await db.select().from(accounts),
+          categories: await db.select().from(categories),
         };
       },
     },
     cards: {
+      async listSettings() {
+        const rows = await db.select().from(creditCardSettings);
+        return rows.map(({ closingMode, ...settings }) => ({ ...settings, billingMode: closingMode }));
+      },
       async listReportingCards(accountId) {
         const rows = await db.select({ id: creditCardSettings.accountId }).from(creditCardSettings).where(eq(creditCardSettings.reportingAccountId, accountId));
         return rows.map(row => row.id);
@@ -296,6 +357,25 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
           target: cardStatements.id,
           set: { status: value.status, updatedAt: new Date() },
         });
+      },
+      async openingDebtCards() {
+        const rows = await db.select({ id: cardStatements.cardAccountId }).from(cardStatements).where(isNotNull(cardStatements.openingDebtMinor));
+        return rows.map(row => row.id);
+      },
+      async totals() {
+        const items = db.select({ statementId: cardStatementItems.statementId, count: sql<number>`count(*)::int`.as("item_count"), total: sql<string>`sum(${cardStatementItems.amountMinor})`.as("item_total") })
+          .from(cardStatementItems).groupBy(cardStatementItems.statementId).as("items");
+        const paid = db.select({ statementId: statementPayments.statementId, count: sql<number>`count(*)::int`.as("payment_count"), total: sql<string>`sum(${statementPayments.amountMinor})`.as("payment_total") })
+          .from(statementPayments).groupBy(statementPayments.statementId).as("paid");
+        const rows = await db.select({ statement: cardStatements, itemCount: items.count, itemsMinor: items.total, paymentCount: paid.count, paidMinor: paid.total }).from(cardStatements)
+          .leftJoin(items, eq(items.statementId, cardStatements.id)).leftJoin(paid, eq(paid.statementId, cardStatements.id)).orderBy(asc(cardStatements.closingOn));
+        return rows.map(row => ({ ...row.statement, itemCount: row.itemCount ?? 0, itemsMinor: BigInt(row.itemsMinor ?? 0), paymentCount: row.paymentCount ?? 0, paidMinor: BigInt(row.paidMinor ?? 0) }));
+      },
+      async details(ids) {
+        return {
+          items: await db.select().from(cardStatementItems).where(anyOf(cardStatementItems.statementId, ids)),
+          payments: await db.select().from(statementPayments).where(anyOf(statementPayments.statementId, ids)),
+        };
       },
       async setOpeningDebt(id, amount, status = "open") {
         const [updated] = await db.update(cardStatements).set({ openingDebtMinor: amount, updatedAt: new Date() })

@@ -27,14 +27,14 @@ test("summary retains one PostgreSQL snapshot while a concurrent income commits"
     await writer.createIncome({ ...income, amountMinor: "500" }, "snapshot-before");
     let loads = 0;
     const interleaved: FinanceRepository = {
-      transaction: work => repository.transaction(tx => work({ ...tx, reporting: {
-        load: async () => {
+      transaction: (work, options) => repository.transaction(tx => work({ ...tx, reporting: {
+        load: async period => {
           loads++;
-          const snapshot = await tx.reporting.load();
+          const snapshot = await tx.reporting.load(period);
           await writer.createIncome({ ...income, amountMinor: "100" }, "snapshot-concurrent");
           return snapshot;
         },
-      } })),
+      } }), options),
     };
     const summary = await new FinanceService(interleaved).monthlySummary("2026-10-01", "2026-10-31");
     assert.equal(loads, 1);

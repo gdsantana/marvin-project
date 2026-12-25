@@ -172,7 +172,7 @@ test("pending query validates booleans and account creation rejects non-BRL curr
   const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
   const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long"; runtime.marvinRepository = {};
-  runtime.marvinFinance = { statementForecast: async (_from: string, _to: string, pending: boolean) => { assert.equal(pending, true); return {}; }, listExpenseForecasts: async (_from: string, _to: string, _currency: string | undefined, pending: boolean) => { assert.equal(pending, true); return []; } };
+  runtime.marvinFinance = { statementDetails: async ({ includePending }: { includePending: boolean }) => { assert.equal(includePending, true); return []; }, listExpenseForecasts: async (_from: string, _to: string, _currency: string | undefined, pending: boolean) => { assert.equal(pending, true); return []; } };
   try {
     const headers = { authorization: `Bearer ${process.env.MCP_API_TOKEN}` };
     for (const route of ["statements", "expense-forecasts"]) {

@@ -194,6 +194,14 @@ export const transactionFilterSchema = z.object({
   accountId: idSchema.optional(), categoryId: idSchema.optional(), search: z.string().trim().min(1).max(100).optional(),
 });
 export type TransactionFilter = z.infer<typeof transactionFilterSchema>;
+export const transactionLimitSchema = z.number().int().min(1).max(500);
+const queryLimitSchema = z.string().regex(/^\d{1,3}$/).transform(Number).pipe(transactionLimitSchema);
+export const transactionHistoryQuerySchema = transactionFilterSchema.extend({ limit: queryLimitSchema.optional() });
+const queryFlagSchema = z.enum(["true", "false"]).default("false").transform(value => value === "true");
+/** `latestTransactions` reads the newest ones up to today and skips cancelled ones, whatever the period. */
+export const workspaceQuerySchema = reportQuerySchema.safeExtend({
+  statementsTo: dateSchema.optional(), includeTransactions: queryFlagSchema, latestTransactions: queryLimitSchema.optional(),
+});
 export const idempotentRequestSchema = z.object({ idempotencyKey: idempotencyKeySchema });
 
 export const accountWithBalanceSchema = accountSchema.extend({
@@ -307,8 +315,20 @@ export const reportTrendsSchema = z.array(z.object({
   }).optional(),
 }));
 export type ReportTrend = z.infer<typeof reportTrendsSchema>[number];
+export const dashboardReportQuerySchema = reportQuerySchema.safeExtend({
+  seriesFrom: dateSchema, cycleStartDay: z.string().regex(/^\d{1,2}$/).transform(Number).pipe(financialCycleStartDaySchema).optional(),
+}).refine(value => value.seriesFrom <= value.to, { path: ["seriesFrom"], message: "A série deve começar até a data final" });
+export const dashboardReportSchema = z.object({ summary: monthlySummarySchema, categories: categoryReportSchema, series: monthlySeriesSchema });
+export type DashboardReport = z.infer<typeof dashboardReportSchema>;
 export const dailySpendingSchema = z.array(z.object({ date: dateSchema, expenseMinor: derivedMinorAmountSchema }));
 export type DailySpending = z.infer<typeof dailySpendingSchema>[number];
+export const reportDetailsQuerySchema = reportQuerySchema.safeExtend({ trendsFrom: dateSchema, previousFrom: dateSchema.optional(), previousTo: dateSchema.optional() })
+  .refine(({ trendsFrom, to }) => reportTrendsQuerySchema.safeParse({ from: trendsFrom, to }).success, { path: ["trendsFrom"], message: `Consulte até ${maxReportTrendMonths} meses por vez` })
+  .refine(({ previousFrom, previousTo, from }) => previousFrom === undefined ? previousTo === undefined : previousTo !== undefined && previousFrom <= previousTo && previousTo < from,
+    { path: ["previousTo"], message: "Informe um período anterior completo" });
+export const reportDetailsSchema = z.object({
+  trends: reportTrendsSchema, days: dailySpendingSchema, previous: z.object({ categories: categoryReportSchema, days: dailySpendingSchema }).nullable(),
+});
 export const statementForecastEntrySchema = z.object({ statementId: idSchema, dueOn: dateSchema, billedMinor: derivedMinorAmountSchema, paidMinor: derivedMinorAmountSchema, remainingMinor: derivedMinorAmountSchema });
 export const statementForecastSchema = z.record(currencyMapKeySchema, z.array(statementForecastEntrySchema));
 export const createdIdResponseSchema = z.object({ id: idSchema });
@@ -331,6 +351,21 @@ export const monthlySeriesResponseSchema = responseSchema(monthlySeriesSchema);
 export const reportTrendsResponseSchema = responseSchema(reportTrendsSchema);
 export const dailySpendingResponseSchema = responseSchema(dailySpendingSchema);
 export const statementForecastResponseSchema = responseSchema(statementForecastSchema);
+export const workspaceReferencesSchema = z.object({
+  accounts: z.array(accountWithBalanceSchema), categories: z.array(categorySchema), institutions: z.array(institutionSchema),
+  transactions: z.array(transactionResponseSchema), statements: z.array(statementDetailSchema), forecasts: z.array(expenseForecastSchema),
+});
+export const workspaceReferencesResponseSchema = responseSchema(workspaceReferencesSchema);
+export const dashboardReportResponseSchema = responseSchema(dashboardReportSchema);
+export const reportDetailsResponseSchema = responseSchema(reportDetailsSchema);
+export const financialOverviewSchema = z.object({
+  accounts: z.array(accountWithBalanceSchema.pick({ id: true, name: true, type: true, balanceMinor: true, availableCreditMinor: true, hasUnallocatedOpeningDebt: true })),
+  summary: monthlySummarySchema, categories: categoryReportSchema.element.omit({ currency: true }).array(),
+  series: monthlySummarySchema.omit({ investments: true }).array(),
+  statements: z.array(statementDetailSchema.omit({ items: true, payments: true, currency: true, cycleStartOn: true })),
+  forecasts: z.array(expenseForecastSchema.omit({ currency: true, createdAt: true, realizedTransactionId: true })),
+});
+export const financialOverviewResponseSchema = responseSchema(financialOverviewSchema);
 export const statementsResponseSchema = responseSchema(z.array(statementDetailSchema));
 export const statementResponseSchema = responseSchema(statementDetailSchema);
 export const transactionCreatedResponseSchema = responseSchema(persistedResultSchema(transactionResponseSchema));

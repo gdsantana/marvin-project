@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { Pool } from "pg";
-import { FinanceService } from "@finance/domain";
+import { addMonths, FinanceService } from "@finance/domain";
 import { createDatabase } from "./client.js";
 import { cleanDevelopment } from "./clean.js";
 import { createFinanceRepository } from "./repositories.js";
@@ -78,7 +78,7 @@ for (const scenario of scenarios) test(`development seed: ${scenario.today}`, { 
       for (const [index, month] of scenario.months.entries()) {
         const delta = BigInt(index) * 1000n;
         const adjustment = index === 2 ? 30000n : 0n;
-        const report = await service.monthlyReport(`${month}-01`, `${month}-31`);
+        const report = await service.monthlyReport(`${month}-01`, addMonths(`${month}-01`, 0, 31));
         assert.deepEqual(report.BRL, {
           incomeMinor: (735000n + 2n * delta).toString(),
           expenseMinor: (284283n + 8n * delta + adjustment).toString(),
