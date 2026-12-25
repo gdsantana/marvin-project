@@ -6,7 +6,7 @@ import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/
 import { axisTicks, chartCoordinate, magnitude } from "./finance-chart-data";
 import { ChartEmpty, compactMoney, useChartAnimation } from "./finance-charts";
 import { chartPointerOnly } from "./chart-highlight";
-import { formatCurrencyMinor } from "./finance-format";
+import { formatCurrencyMinor, formatPercent } from "./finance-format";
 import type { FlowNode } from "./reports-data";
 
 export function useMediaQuery(query: string) {
@@ -28,6 +28,7 @@ export type ChartSeries = {
 export type ChartRow = { key: string; tick: string; title: string; values: Record<string, bigint | null> };
 
 function axisLabel(amount: bigint, currency: string, step: bigint) {
+  if (amount === 0n) return "0";
   if (step % 100n !== 0n) return formatCurrencyMinor(amount.toString(), currency);
   return `${amount < 0n ? "−" : ""}${currency === "BRL" ? "R$" : currency} ${compactMoney.format(magnitude(amount) / 100n)}`;
 }
@@ -91,7 +92,7 @@ export function SeriesChart({ series, rows, currency, ariaLabel, rowHeader, tick
             <p className="font-medium">{row.title}</p>
             <dl className="grid gap-1">{series.filter(item => item.type === "line" ? row.values[item.key] != null : row.values[item.key]).map(item => <div key={item.key} className="flex items-baseline justify-between gap-4">
               <dt className="flex min-w-0 items-center gap-1.5 text-muted-foreground"><SeriesKey item={item} />{item.label}</dt>
-              <dd className="font-mono tabular-nums">{money(row.values[item.key])}</dd>
+              <dd className="tabular-nums">{money(row.values[item.key])}</dd>
             </div>)}</dl>
           </div>;
         }} />
@@ -119,7 +120,7 @@ function SeriesKey({ item }: { item: ChartSeries }) {
 }
 
 const flowColors: Record<FlowNode["role"], string> = {
-  income: "var(--chart-income)", total: "var(--muted-foreground)", expense: "var(--chart-expense)", saving: "var(--chart-category-1)",
+  income: "var(--chart-income)", total: "var(--muted-foreground)", expense: "var(--chart-expense)", saving: "var(--chart-1)",
 };
 
 export function MoneyFlowChart({ flow, currency, onSelect }: {
@@ -143,7 +144,7 @@ export function MoneyFlowChart({ flow, currency, onSelect }: {
   const node = ({ x, y, width, height, payload }: SankeyNodeProps) => {
     const item = payload as unknown as FlowNode;
     const { category } = item;
-    const share = Number((item.amount * 1000n) / total) / 10;
+    const share = formatPercent((item.amount * 10_000n) / total);
     const right = item.role !== "total" && x > 200;
     const middle = item.role === "total";
     const textX = right ? x - 8 : x + width + 8;
@@ -151,7 +152,7 @@ export function MoneyFlowChart({ flow, currency, onSelect }: {
       <rect x={x} y={y} width={width} height={Math.max(height, 2)} rx={2} fill={flowColors[item.role]} />
       <text x={middle ? x + width / 2 : textX} y={middle ? y - 8 : y + height / 2} textAnchor={middle ? "middle" : right ? "end" : "start"}
         dominantBaseline={middle ? "auto" : "middle"} fill="var(--foreground)" fontSize={12}>
-        {item.name} <tspan className="font-mono" fill="var(--muted-foreground)" fontSize={11}>{formatCurrencyMinor(item.amount.toString(), currency)}{!middle && ` · ${share.toLocaleString("pt-BR")}%`}</tspan>
+        {item.name} <tspan className="tabular-nums" fill="var(--muted-foreground)" fontSize={11}>{formatCurrencyMinor(item.amount.toString(), currency)}{!middle && ` · ${share}`}</tspan>
       </text>
     </Layer>;
   };

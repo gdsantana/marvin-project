@@ -623,7 +623,7 @@ async function main() {
           await page.goto(`${base.origin}/reports`);
           await visibleText(page, "R$ 150,00");
           const categories = page.locator("#spending-by-category-BRL");
-          await categories.getByText("+R$ 17,89 (+35,7%)", { exact: true }).waitFor();
+          await categories.getByText("+R$ 17,89 (+35,8%)", { exact: true }).waitFor();
           assert.deepEqual([...requestedPeriods].sort(), [previousMonth, currentMonth].sort());
           await categories.getByRole("button", { name: /Categoria sintética/ }).click();
           const details = page.getByRole("dialog", { name: "Categoria sintética" });
@@ -636,7 +636,7 @@ async function main() {
           assert.equal(await page.getByRole("heading", { name: "Detalhamento mensal" }).count(), viewport.width >= 1280 ? 1 : 0);
           await page.getByRole("combobox", { name: "Período do relatório" }).selectOption("year");
           await page.getByText(`Variações em relação a ${year - 1}. O período atual ainda está em andamento.`, { exact: true }).waitFor();
-          await categories.getByText("+R$ 17,89 (+35,7%)", { exact: true }).waitFor();
+          await categories.getByText("+R$ 17,89 (+35,8%)", { exact: true }).waitFor();
           await visibleText(page, "R$ 150,00");
           assert(requestedPeriods.has(previousYear));
           assert.equal(await page.getByRole("link", { name: "Ver despesas previstas" }).getAttribute("href"), "/entries#previsoes");

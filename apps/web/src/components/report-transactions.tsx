@@ -62,9 +62,9 @@ function CategoryTransactions({ selection, currency, reloadToken }: { selection:
   return <>
     <div className="grid gap-1 pr-10">
       <DialogTitle className="[overflow-wrap:anywhere]">{name}</DialogTitle>
-      <DialogDescription>{field === "incomeMinor" ? "Receitas" : "Despesas líquidas"} de {formatDate(from)} a {formatDate(to)}</DialogDescription>
+      <DialogDescription>{field === "incomeMinor" ? "Receitas" : "Despesas"} de {formatDate(from)} a {formatDate(to)}</DialogDescription>
       {items && <p className="flex flex-wrap items-baseline gap-x-2 pt-1">
-        <strong className="font-mono text-lg font-medium tabular-nums">{money(total!)}</strong>
+        <strong className="text-lg font-medium tabular-nums">{money(total!)}</strong>
         <span className="text-xs text-muted-foreground">{items.length} {items.length === 1 ? "transação" : "transações"}</span>
       </p>}
     </div>
@@ -75,12 +75,12 @@ function CategoryTransactions({ selection, currency, reloadToken }: { selection:
         : <ul className="divide-y divide-border">{items.map(({ row, amount, split }) => <li key={row.id} className="flex items-start justify-between gap-3 py-2.5">
           <div className="min-w-0">
             <p className="font-medium [overflow-wrap:anywhere]">{row.description}</p>
-            <p className="text-xs text-muted-foreground">{[formatDate(row.occurredOn), row.entries?.[0]?.accountName, row.kind === "refund" && "Estorno", split && "Parte de um rateio"].filter(Boolean).join(" · ")}</p>
+            <p className="text-xs text-muted-foreground">{[formatDate(row.occurredOn), row.entries?.[0]?.accountName, row.kind === "refund" && "Reembolso", split && "Parte de um rateio"].filter(Boolean).join(" · ")}</p>
           </div>
-          <span className="shrink-0 font-mono text-xs leading-5 tabular-nums">{money(amount)}</span>
+          <span className="shrink-0 text-xs leading-5 tabular-nums">{money(amount)}</span>
         </li>)}</ul>}
     </div>
-    <Link href={categoryEntriesHref(selection)} className="inline-flex min-h-(--control-height) w-fit items-center gap-1 font-medium text-primary hover:underline">
+    <Link href={categoryEntriesHref(selection)} className="inline-flex min-h-(--control-height) w-fit items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
       Abrir em Transações <ArrowRightIcon aria-hidden="true" className="size-3.5" />
     </Link>
   </>;

@@ -152,7 +152,7 @@ export function moneyFlow(categories: CategoryReport[], currency: string, limit 
   };
   const income = side("incomeMinor"), expense = side("expenseMinor");
   const sources = fold(income.filter(row => row.current > 0n).map(row => ({ ...row, amount: row.current })), "incomeMinor", "income");
-  const refunds: FlowNode[] = expense.filter(row => row.current < 0n).map(({ id, name, current }) => ({ name: `Estornos de ${name}`, amount: -current, role: "income", category: { id, name, field: "expenseMinor" } }));
+  const refunds: FlowNode[] = expense.filter(row => row.current < 0n).map(({ id, name, current }) => ({ name: `Reembolsos de ${name}`, amount: -current, role: "income", category: { id, name, field: "expenseMinor" } }));
   const targets = fold(expense.filter(row => row.current > 0n).map(row => ({ ...row, amount: row.current })), "expenseMinor", "expense");
   const net = sum([...sources, ...refunds].map(node => node.amount)) - sum(targets.map(node => node.amount));
   const inputs: FlowNode[] = [...sources, ...refunds, ...(net < 0n ? [{ name: "Saldo usado", amount: -net, role: "saving" as const }] : [])];

@@ -102,7 +102,7 @@ Faturas usa o mesmo seletor no cabeçalho com seleção própria e intervalo per
 
 Relatórios reúne resumo com variações, evolução mensal, ritmo de gastos, categorias, patrimônio e compromissos. `use-report-details.ts` consulta em paralelo `reports/trends`, `reports/daily-spending` e as categorias do mês ou ano civil anterior. A falha dessas consultas mantém os demais blocos na tela e oferece nova tentativa. A partir de 80 rem, a tela acrescenta o fluxo do dinheiro e a tabela de categorias por mês. A partir de 64 rem, mostra também os gráficos mensais de aportes e rendimentos. Selecionar uma categoria abre as transações que compõem o valor, com link para Transações em `/entries?category=<id ou none>&from=<data>&to=<data>`. O domínio calcula os totais mensais e diários, e a interface deriva acumulados, médias e variações com inteiros. Ver [ADR 0022](docs/adr/0022-reports-organization.md).
 
-Compromissos futuros agrupa o saldo positivo a pagar das faturas, incluindo parcelas, e as previsões avulsas projetadas nos três meses civis seguintes. A janela de compromissos parte do mês atual em São Paulo, independentemente do período selecionado para os gastos realizados.
+Compromissos futuros agrupa o saldo positivo a pagar das faturas, incluindo parcelas, e as despesas previstas nos três meses civis seguintes. A janela de compromissos parte do mês atual em São Paulo, independentemente do período selecionado para os gastos realizados.
 
 Nova transação abre um diálogo compacto a partir do cabeçalho ou da navegação móvel e mantém a tela de origem. A rota `/new` abre o mesmo diálogo sobre Transações e retorna a `/entries` ao concluir ou fechar.
 

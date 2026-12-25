@@ -33,6 +33,8 @@
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-neutral: var(--chart-neutral);
   --color-surface: var(--surface);
   --color-overlay: var(--overlay);
   --color-sidebar: var(--sidebar);
@@ -78,16 +80,13 @@
   --ring: #fafafa;
   --chart-income: #10b981;
   --chart-expense: #e11d48;
+  /* Fixed order, checked for adjacent contrast and color vision deficiency on --card. */
   --chart-1: #3987e5;
   --chart-2: #d95926;
   --chart-3: #9085e9;
   --chart-4: #c98500;
-  /* Fixed order, checked for adjacent contrast and color vision deficiency on --card. */
-  --chart-category-1: #338ced;
-  --chart-category-2: #e76624;
-  --chart-category-3: #00a888;
-  --chart-category-4: #d28e05;
-  --chart-category-5: #e24d8b;
+  --chart-5: #e24d8b;
+  --chart-neutral: #a1a1aa;
   --surface: #18181b;
   --overlay: #000000;
   --sidebar: #101012;

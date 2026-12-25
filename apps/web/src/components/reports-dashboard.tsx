@@ -11,7 +11,7 @@ import type { CategoryReport, InvestmentSummary, MonthlySummary, ReportTrend } f
 import { useReportDetails, type ReportDetails } from "@/hooks/use-report-details";
 import { SegmentedControl } from "./ui/segmented-control";
 import { ChartSkeleton as BaseChartSkeleton, CategorySkeleton } from "./workspace-skeleton";
-import { formatDate, formatCurrencyMinor, formatReportMonth, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
+import { formatDate, formatCurrencyMinor, formatPercent, formatReportMonth, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
 import { MoneyFlowChart, SeriesChart, useMediaQuery, type ChartRow, type ChartSeries } from "./report-charts";
 import { CategoryTransactionsDialog, type CategorySelection } from "./report-transactions";
 import {
@@ -35,7 +35,7 @@ type Series = ReportsDashboardProps["series"];
 type Select = (category: CategoryRow & { field: CategoryField }, period?: Period) => void;
 
 const twoColumns = "grid min-w-0 gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]";
-const categoryColors = [1, 2, 3, 4, 5].map(index => `var(--chart-category-${index})`);
+const categoryColors = [1, 2, 3, 4, 5].map(index => `var(--chart-${index})`);
 const money = (amount: bigint | string, currency: string) => formatCurrencyMinor(String(amount), currency);
 const signed = (amount: bigint, currency: string) => `${amount > 0n ? "+" : ""}${money(amount, currency)}`;
 const periodLabel = ({ from }: Period, range: ReportRange) => range === "year" ? from.slice(0, 4) : formatReportMonth(from);
@@ -108,18 +108,19 @@ function Summary({ title, report, period, range, currency, previous, comparing, 
     </CardHeader>
     <CardContent>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-4 md:grid-cols-3 2xl:grid-cols-6 2xl:gap-x-4">
-        <Metric loading={loading} label="Receitas" value={money(income, currency)} className="text-primary"
+        <Metric loading={loading} label="Receitas" value={money(income, currency)} className="text-success"
           detail={before && <Change before={before.income} after={income} currency={currency} good="up" />} />
-        <Metric loading={loading} label="Despesas líquidas" value={money(expense, currency)} className="text-destructive"
+        <Metric loading={loading} label="Despesas" value={money(expense, currency)} className="text-destructive"
           detail={before && <Change before={before.expense} after={expense} currency={currency} good="down" />} />
-        <Metric loading={loading} label="Resultado do período" value={money(net, currency)} className={net < 0n ? "text-destructive" : undefined}
+        <Metric loading={loading} label="Resultado" value={money(net, currency)} className={net < 0n ? "text-destructive" : undefined}
           detail={before && <Change before={before.income - before.expense} after={net} currency={currency} good="up" amountOnly />} />
-        <Metric loading={loading} label="Taxa de poupança" value={rate === null ? "—" : `${formatPercent(rate)}%`}
-          detail={loading ? null : rate === null ? "Sem receitas no período" : previousRate == null ? "Resultado ÷ receitas" : `Antes: ${formatPercent(previousRate)}%`} />
+        <Metric loading={loading} label="Taxa de poupança" value={rate === null ? "—" : formatPercent(rate)}
+          detail={loading ? null : rate === null ? "Sem receitas no período" : previousRate == null ? "Resultado ÷ receitas" : `Antes: ${formatPercent(previousRate)}`} />
         <Metric loading={loading} label="Gasto médio por dia" value={money(divideRounded(expense, days), currency)} detail={`${days} ${days === 1 ? "dia" : "dias"}${start !== period.from ? ` desde ${formatDate(start).slice(0, 5)}` : open ? " até hoje" : ""}`} />
         <Metric loading={loading} label={`Patrimônio em ${formatDate(period.to)}`} value={money(investments?.knownFinancialWealthMinor ?? balance, currency)}
           detail={investments ? `${investments.portfolio.incomplete ? "Parcial · " : ""}Contas, cartões e aplicações` : "Contas menos dívidas dos cartões"} />
       </dl>
+      <p className="mt-3 text-xs text-muted-foreground">As despesas já descontam reembolsos.</p>
     </CardContent>
   </Card>;
 }
@@ -134,13 +135,13 @@ function MonthlyResults({ currency, series, loading }: { currency: string; serie
         ? <>Média de {average.months === 1 ? "1 mês encerrado" : `${average.months} meses encerrados`}: <Money>{money(average.income, currency)}</Money> de receitas, <Money>{money(average.expense, currency)}</Money> de despesas e resultado de <Money>{money(average.net, currency)}</Money>.</>
         : "Receitas acima da linha, despesas abaixo e o resultado de cada mês."}</CardDescription>
     </CardHeader>
-    <CardContent className="mt-auto">{loading ? <ChartSkeleton /> : <SeriesChart series={resultSeries} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Receitas, despesas líquidas e resultado por mês em ${currency}`} />}</CardContent>
+    <CardContent className="mt-auto">{loading ? <ChartSkeleton /> : <SeriesChart series={resultSeries} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Receitas, despesas e resultado por mês em ${currency}`} />}</CardContent>
   </Card>;
 }
 
 const resultSeries: ChartSeries[] = [
   { key: "income", label: "Receitas", color: "var(--chart-income)", type: "bar" },
-  { key: "expense", label: "Despesas líquidas", color: "var(--chart-expense)", type: "bar", below: true },
+  { key: "expense", label: "Despesas", color: "var(--chart-expense)", type: "bar", below: true },
   { key: "net", label: "Resultado", color: "var(--foreground)", type: "line" },
 ];
 
@@ -149,7 +150,7 @@ function SpendingPace({ details, period, range, currency }: { details: ReportDet
   const { points, reference } = useMemo(() => spendingPace(details?.days ?? [], details?.previous?.days ?? null, period, previousPeriod), [details, period, previousPeriod]);
   const currentLabel = periodLabel(period, range), previousLabel = previousPeriod && periodLabel(previousPeriod, range);
   const series = useMemo<ChartSeries[]>(() => [
-    ...(previousLabel ? [{ key: "previous", label: previousLabel, color: "var(--chart-4)", type: "line" as const }] : []),
+    ...(previousLabel ? [{ key: "previous", label: previousLabel, color: "var(--chart-neutral)", type: "line" as const }] : []),
     { key: "current", label: currentLabel, color: "var(--chart-expense)", type: "line" },
   ], [currentLabel, previousLabel]);
   const rows = useMemo(() => points.map((point, index) => {
@@ -165,11 +166,11 @@ function SpendingPace({ details, period, range, currency }: { details: ReportDet
   return <Card className="min-w-0">
     <CardHeader>
       <CardTitle><h3>Ritmo de gastos</h3></CardTitle>
-      <CardDescription className={details ? undefined : pendingText}>{!details ? "Despesas líquidas acumuladas dia a dia."
+      <CardDescription className={details ? undefined : pendingText}>{!details ? "Despesas acumuladas dia a dia."
         : !reference ? "O período ainda não começou."
-        : <>Até {formatDate(reference.date).slice(0, 5)}, <Money>{money(reference.current, currency)}</Money>{delta == null ? "." : delta === 0n ? `, igual a ${previousLabel} no mesmo ponto.` : <>: <Money>{money(delta < 0n ? -delta : delta, currency)}</Money>{reference.percent !== null && ` (${formatPercent(reference.percent < 0n ? -reference.percent : reference.percent)}%)`} {delta > 0n ? "a mais" : "a menos"} que {previousLabel} no mesmo ponto.</>}</>}</CardDescription>
+        : <>Até {formatDate(reference.date).slice(0, 5)}, <Money>{money(reference.current, currency)}</Money>{delta == null ? "." : delta === 0n ? `, igual a ${previousLabel} no mesmo ponto.` : <>: <Money>{money(delta < 0n ? -delta : delta, currency)}</Money>{reference.percent !== null && ` (${formatPercent(reference.percent < 0n ? -reference.percent : reference.percent)})`} {delta > 0n ? "a mais" : "a menos"} que {previousLabel} no mesmo ponto.</>}</>}</CardDescription>
     </CardHeader>
-    <CardContent className="mt-auto">{details ? <SeriesChart series={series} rows={rows} currency={currency} ticks={ticks} rowHeader="Dia" ariaLabel={`Despesas líquidas acumuladas em ${currency}`} /> : <ChartSkeleton />}</CardContent>
+    <CardContent className="mt-auto">{details ? <SeriesChart series={series} rows={rows} currency={currency} ticks={ticks} rowHeader="Dia" ariaLabel={`Despesas acumuladas em ${currency}`} /> : <ChartSkeleton />}</CardContent>
   </Card>;
 }
 
@@ -205,16 +206,16 @@ function CategoryBreakdown({ currency, categories, previous, range, loading, onS
             className="group grid w-full cursor-pointer gap-1.5 rounded-lg px-2 py-2 text-left hover:bg-muted/60 focus-visible:-outline-offset-2">
             <span className="flex items-baseline justify-between gap-3 text-sm">
               <span className="min-w-0 [overflow-wrap:anywhere]">{row.name}</span>
-              <span className="flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums">{money(row.current, currency)}<ChevronRightIcon aria-hidden="true" className="size-3.5 text-muted-foreground group-hover:text-foreground" /></span>
+              <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums">{money(row.current, currency)}<ChevronRightIcon aria-hidden="true" className="size-3.5 text-muted-foreground group-hover:text-foreground" /></span>
             </span>
-            <span aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-muted"><span className="share-bar block h-full w-full rounded-full bg-primary" style={{ transform: `scaleX(${Math.max(0, Math.min(100, row.share ?? 0)) / 100})` }} /></span>
+            <span aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-muted"><span className="share-bar block h-full w-full rounded-full bg-chart-1" style={{ transform: `scaleX(${Math.max(0, Math.min(100, row.share ?? 0)) / 100})` }} /></span>
             <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-muted-foreground">
               <span>{row.share === null ? "—" : `${row.share.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% do total`}</span>
               {row.previous !== null && <Change before={row.previous} after={row.current} currency={currency} good={expense ? "down" : "up"} />}
             </span>
           </button>
         </li>)}</ul>
-        {rows.some(row => row.current < 0n) && <p className="mt-3 text-xs text-muted-foreground">Valores negativos indicam mais estornos do que gastos e não aparecem nas barras.</p>}
+        {rows.some(row => row.current < 0n) && <p className="mt-3 text-xs text-muted-foreground">Valores negativos indicam mais reembolsos do que gastos e não aparecem nas barras.</p>}
       </>}
     </CardContent>
   </Card>;
@@ -232,8 +233,8 @@ function CategoryTrend({ trends, currency }: { trends?: ReportTrend[]; currency:
     const months = usedTrends(trends ?? []);
     const { rows: top, others } = foldCategories(categoryMonths(months, currency, "expenseMinor"), categoryColors.length);
     const items = [
-      ...top.map((row, index) => ({ key: `category-${index}`, label: row.name, color: categoryColors[index] ?? "var(--chart-4)", amounts: row.months })),
-      ...(others ? [{ key: "others", label: `Outras ${others.count} categorias`, color: "var(--chart-4)", amounts: others.months }] : []),
+      ...top.map((row, index) => ({ key: `category-${index}`, label: row.name, color: categoryColors[index] ?? "var(--chart-neutral)", amounts: row.months })),
+      ...(others ? [{ key: "others", label: `Outras ${others.count} categorias`, color: "var(--chart-neutral)", amounts: others.months }] : []),
     ];
     return {
       series: items.map(({ key, label, color }): ChartSeries => ({ key, label, color, type: "bar" })),
@@ -243,9 +244,9 @@ function CategoryTrend({ trends, currency }: { trends?: ReportTrend[]; currency:
   return <Card className="min-w-0">
     <CardHeader>
       <CardTitle><h3>Categorias ao longo do tempo</h3></CardTitle>
-      <CardDescription>Despesas líquidas de cada mês, com as maiores categorias do intervalo em destaque.</CardDescription>
+      <CardDescription>Despesas de cada mês, com as maiores categorias do intervalo em destaque.</CardDescription>
     </CardHeader>
-    <CardContent>{trends ? <SeriesChart series={series} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Despesas líquidas por categoria e mês em ${currency}`} /> : <ChartSkeleton />}</CardContent>
+    <CardContent>{trends ? <SeriesChart series={series} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Despesas por categoria e mês em ${currency}`} /> : <ChartSkeleton />}</CardContent>
   </Card>;
 }
 
@@ -267,12 +268,12 @@ function MonthlyDetail({ series, trends, currency, onSelect }: { series: Series;
   const groups = (["incomeMinor", "expenseMinor"] as const).map(field => {
     const rows = categoryMonths(windows, currency, field);
     return {
-      field, rows, label: field === "incomeMinor" ? "Receitas" : "Despesas líquidas",
+      field, rows, label: field === "incomeMinor" ? "Receitas" : "Despesas",
       totals: months.map(month => field === "incomeMinor" ? month.income : month.expense),
       largest: rows.flatMap(row => row.months).reduce((max, value) => value > max ? value : max, 0n),
     };
   });
-  const cell = "px-2 py-1.5 text-right font-mono text-xs whitespace-nowrap tabular-nums";
+  const cell = "px-2 py-1.5 text-right text-xs whitespace-nowrap tabular-nums";
   const heading = "sticky left-0 z-10 bg-card px-2 py-1.5 text-left font-medium";
   const total = (label: string, amounts: bigint[], averageAmount: bigint | null | undefined, className = "") => <tr className="border-t border-border">
     <th scope="row" className={heading}>{label}</th>
@@ -292,7 +293,7 @@ function MonthlyDetail({ series, trends, currency, onSelect }: { series: Series;
           <th scope="col" className="border-l border-border px-2 py-1.5 text-right font-normal">Média</th>
         </tr></thead>
         {groups.map(({ field, rows, label, totals, largest }) => <tbody key={field}>
-          {total(label, totals, field === "incomeMinor" ? average?.income : average?.expense, field === "incomeMinor" ? "text-primary" : "text-destructive")}
+          {total(label, totals, field === "incomeMinor" ? average?.income : average?.expense, field === "incomeMinor" ? "text-success" : "text-destructive")}
           {rows.map(row => <tr key={row.id ?? "sem-categoria"}>
             <th scope="row" className="sticky left-0 z-10 max-w-56 truncate bg-card py-1.5 pr-2 pl-5 text-left font-normal text-muted-foreground" title={row.name}>{row.name}</th>
             {row.months.map((amount, index) => <td key={months[index]!.from} className="p-0.5">
@@ -309,8 +310,8 @@ function MonthlyDetail({ series, trends, currency, onSelect }: { series: Series;
           {total("Resultado", months.map(month => month.net), average?.net)}
           <tr>
             <th scope="row" className={heading}>Taxa de poupança</th>
-            {months.map(month => <td key={month.from} className={cell}>{month.rate === null ? "—" : `${formatPercent(month.rate)}%`}</td>)}
-            <td className={`${cell} border-l border-border`}>{(rate => rate == null ? "—" : `${formatPercent(rate)}%`)(average && savingRate(average.income, average.net))}</td>
+            {months.map(month => <td key={month.from} className={cell}>{month.rate === null ? "—" : formatPercent(month.rate)}</td>)}
+            <td className={`${cell} border-l border-border`}>{(rate => rate == null ? "—" : formatPercent(rate))(average && savingRate(average.income, average.net))}</td>
           </tr>
         </tbody>
       </table>
@@ -323,18 +324,18 @@ function heat(amount: bigint, largest: bigint) {
 }
 
 const wealthSeries: ChartSeries[] = [
-  { key: "invested", label: "Aplicações", color: "var(--chart-category-1)", type: "bar" },
-  { key: "other", label: "Contas e cartões", color: "var(--chart-category-4)", type: "bar" },
+  { key: "invested", label: "Aplicações", color: "var(--chart-1)", type: "bar" },
+  { key: "other", label: "Contas e cartões", color: "var(--chart-4)", type: "bar" },
   { key: "total", label: "Patrimônio", color: "var(--foreground)", type: "line" },
 ];
-const balanceSeries: ChartSeries[] = [{ key: "total", label: "Patrimônio", color: "var(--chart-category-1)", type: "bar" }];
+const balanceSeries: ChartSeries[] = [{ key: "total", label: "Patrimônio", color: "var(--chart-1)", type: "bar" }];
 const transferSeries: ChartSeries[] = [
-  { key: "in", label: "Transferido para corretoras", color: "var(--chart-category-1)", type: "bar" },
-  { key: "out", label: "Transferido para o banco", color: "var(--chart-category-4)", type: "bar", below: true },
+  { key: "in", label: "Transferido para corretoras", color: "var(--chart-1)", type: "bar" },
+  { key: "out", label: "Transferido para o banco", color: "var(--chart-4)", type: "bar", below: true },
 ];
 const returnSeries: ChartSeries[] = [
   { key: "income", label: "Rendimentos líquidos", color: "var(--chart-income)", type: "bar" },
-  { key: "sales", label: "Ganho ou perda em saídas", color: "var(--chart-category-4)", type: "bar" },
+  { key: "sales", label: "Ganho ou perda em saídas", color: "var(--chart-4)", type: "bar" },
 ];
 
 function Wealth({ series, trends, investments, currency, loading }: {
@@ -384,7 +385,7 @@ function Wealth({ series, trends, investments, currency, loading }: {
       <Card className="min-w-0">
         <CardHeader>
           <CardTitle><h3>Rendimentos</h3></CardTitle>
-          <CardAction><Link href="/investments" className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">Investimentos <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link></CardAction>
+          <CardAction><Link href="/investments" className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Investimentos <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link></CardAction>
           <CardDescription>{activity ? <>No período, <Money>{money(activity.incomeMinor, currency)}</Money> de rendimentos e <Money>{money(activity.realizedMinor, currency)}</Money> de resultado realizado.</> : "Sem operações de ativos no período."}</CardDescription>
         </CardHeader>
         {large && <CardContent className="mt-auto">{chart(returns, returnSeries, "Rendimentos e resultado realizado")}</CardContent>}
@@ -401,33 +402,26 @@ function ChartSkeleton() {
 }
 
 function Money({ children }: { children: string }) {
-  return <span className="font-mono whitespace-nowrap text-foreground tabular-nums">{children}</span>;
+  return <span className="whitespace-nowrap text-foreground tabular-nums">{children}</span>;
 }
 
 function Change({ before, after, currency, good, amountOnly = false }: { before: bigint; after: bigint; currency: string; good: "up" | "down"; amountOnly?: boolean }) {
   const delta = after - before;
   if (delta === 0n) return <span>Sem variação</span>;
   const percent = amountOnly ? null : percentChangeBasisPoints(before, after);
-  return <span className={`font-mono tabular-nums ${(delta > 0n) === (good === "up") ? "text-primary" : "text-destructive"}`}>
-    {signed(delta, currency)}{percent !== null && ` (${percent > 0n ? "+" : ""}${formatPercent(percent)}%)`}
+  return <span className={`tabular-nums ${(delta > 0n) === (good === "up") ? "text-success" : "text-destructive"}`}>
+    {signed(delta, currency)}{percent !== null && ` (${percent > 0n ? "+" : ""}${formatPercent(percent)})`}
   </span>;
 }
 
 function Metric({ label, value, detail, loading, className }: { label: string; value: string; detail?: ReactNode; loading: boolean; className?: string }) {
   return <div className="grid min-w-0 content-start gap-0.5">
     <dt className="text-sm text-muted-foreground">{label}</dt>
-    <dd className={`font-mono text-lg font-medium tabular-nums [overflow-wrap:anywhere] ${className ?? ""}`}>{loading ? <Skeleton aria-label="Carregando valor" className="h-[1lh] w-3/4" /> : value}</dd>
+    <dd className={`text-lg font-medium tabular-nums [overflow-wrap:anywhere] ${className ?? ""}`}>{loading ? <Skeleton aria-label="Carregando valor" className="h-[1lh] w-3/4" /> : value}</dd>
     <dd className="min-h-[1lh] text-xs text-muted-foreground">{detail}</dd>
   </div>;
 }
 
 function periodDays({ from, to }: Period) {
   return Math.max(1, Math.floor((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1);
-}
-
-/** One decimal place, cut toward zero. */
-function formatPercent(basisPoints: bigint) {
-  const absolute = basisPoints < 0n ? -basisPoints : basisPoints;
-  const decimal = (absolute % 100n) / 10n;
-  return `${basisPoints < 0n ? "−" : ""}${absolute / 100n}${decimal ? `,${decimal}` : ""}`;
 }

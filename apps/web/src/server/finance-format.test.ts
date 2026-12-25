@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatDate, formatMinor, majorInputFromMinor, parseMajorToMinor, percentChangeBasisPoints } from "../components/finance-format";
+import { formatDate, formatMinor, formatPercent, majorInputFromMinor, parseMajorToMinor, percentChangeBasisPoints } from "../components/finance-format";
 
 test("form money conversion accepts decimal comma or period without floating-point math", () => {
   assert.equal(parseMajorToMinor("1.234,50"), null);
@@ -57,4 +57,8 @@ test("financial month follows the closing month and changes at the next start in
   assert.deepEqual(financialReportPeriod("month", 21, after), { from: "2026-12-21", to: "2027-01-20" });
   assert.deepEqual(financialReportPeriod("last-month", 21, after), financialReportPeriod("2026-12", 21, after));
   assert.deepEqual(financialReportPeriod("2027-03", 31, after), { from: "2027-02-28", to: "2027-03-30" });
+});
+
+test("percentages round to one decimal place", () => {
+  assert.deepEqual([3396n, 3578n, 1197n, -1044n, -1045n, 10n, 0n, -4n].map(formatPercent), ["34%", "35,8%", "12%", "−10,4%", "−10,5%", "0,1%", "0%", "0%"]);
 });

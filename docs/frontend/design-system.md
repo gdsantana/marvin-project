@@ -18,8 +18,8 @@ Os tokens ficam em `apps/web/src/app/globals.css`. Os componentes de interface u
 | destructive | #ffb2b7 | Valores de saída e erros |
 | chart-income | #10b981 | Séries de entradas |
 | chart-expense | #e11d48 | Séries de saídas |
-| chart-1 a chart-4 | #3987e5, #d95926, #9085e9, #c98500 | Categorias em gráficos, nesta ordem |
-| chart-category-1 a 5 | #338ced, #e76624, #00a888, #d28e05, #e24d8b | Categorias nos gráficos de Relatórios, sempre nesta ordem. As demais são somadas em “Outras” na cor neutra |
+| chart-1 a chart-5 | #3987e5, #d95926, #9085e9, #c98500, #e24d8b | Categorias em gráficos, sempre nesta ordem |
+| chart-neutral | #a1a1aa | Categorias somadas em “Outras” e período anterior |
 | border | #27272a | Divisórias |
 
 Geist Variable é a única fonte da interface; valores usam `tabular-nums` para alinhar colunas. O raio base é 12 px. A ação padrão usa fundo claro, conforme as ações principais desktop no Figma.

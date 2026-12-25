@@ -67,7 +67,7 @@ test("folded categories keep every monthly total", () => {
 test("money flow balances with a surplus, a deficit and net refunds", () => {
   const amounts = (flow: ReturnType<typeof moneyFlow>) => [flow.inputs, flow.outputs].map(side => side.map(node => [node.name, node.amount]));
   const surplus = moneyFlow([category("salary", "Salário", "0", "1000"), category("home", "Casa", "600"), category("shop", "Compras", "-50")], "BRL");
-  assert.deepEqual(amounts(surplus), [[["Salário", 1000n], ["Estornos de Compras", 50n]], [["Casa", 600n], ["Sobra do período", 450n]]]);
+  assert.deepEqual(amounts(surplus), [[["Salário", 1000n], ["Reembolsos de Compras", 50n]], [["Casa", 600n], ["Sobra do período", 450n]]]);
   assert.equal(surplus.total, 1050n);
   const deficit = moneyFlow([category("salary", "Salário", "0", "100"), category("home", "Casa", "600")], "BRL");
   assert.deepEqual(amounts(deficit), [[["Salário", 100n], ["Saldo usado", 500n]], [["Casa", 600n]]]);

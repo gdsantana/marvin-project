@@ -25,6 +25,7 @@ Cada bloco responde a uma pergunta e nenhum número principal se repete em dois 
 | Quanto apliquei e quanto rendeu? | Aportes e resgates, Rendimentos | Totais em todas, gráficos a partir de 64 rem |
 | O que já está comprometido? | Compromissos futuros | Todas |
 
+- Cores, fonte, textos e percentuais seguem o [sistema visual](../frontend/design-system.md) usado no Início.
 - As médias mensais consideram somente meses encerrados. O mês em andamento é identificado.
 - O período atual é comparado com o mês ou ano civil anterior completo no resumo. O ritmo de gastos compara os dois no mesmo ponto.
 - Rendimentos vêm somente das operações registradas. A tela não calcula rentabilidade percentual nem índices de referência.
