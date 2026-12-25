@@ -84,6 +84,19 @@ test("bulk reads issue the same number of queries however many rows exist, and k
 
     await assert.rejects(repository.transaction(tx => tx.categories.save({ id: randomUUID(), name: "Bloqueada", type: "expense", parentId: null, isArchived: false }), { readOnly: true }));
     assert.ok(!(await service.listCategories()).some(row => row.name === "Bloqueada"));
+
+    const complete = await service.financialOverview(march.from, march.to, true);
+    assert.deepEqual(complete, { ...overview, transactions: history });
+
+    // Reads sent together fail together, and the connection goes back to the pool in working order.
+    const single = createDatabase(url!, { options: `-c search_path=${schema}`, max: 1 });
+    try {
+      const lone = createFinanceRepository(single.db);
+      await assert.rejects(lone.transaction(tx => Promise.all([tx.accounts.list(), tx.accounts.get("invalid" as never), tx.categories.list()]), { readOnly: true }));
+      assert.deepEqual(await lone.transaction(tx => Promise.all([tx.accounts.list(), tx.categories.list()])), [await lone.transaction(tx => tx.accounts.list()), await lone.transaction(tx => tx.categories.list())]);
+      await assert.rejects(lone.transaction(async tx => { await tx.categories.save({ id: randomUUID(), name: "Desfeita", type: "expense", parentId: null, isArchived: false }); await tx.accounts.get("invalid" as never); }));
+      assert.ok(!(await lone.transaction(tx => tx.categories.list())).some(row => row.name === "Desfeita"));
+    } finally { await single.pool.end(); }
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

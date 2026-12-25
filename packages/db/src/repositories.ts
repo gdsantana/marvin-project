@@ -276,16 +276,17 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
         const rows = await (latest === undefined ? query : query.limit(latest));
         if (!rows.length) return { transactions: [], entries: [], allocations: [], revisions: [], related: [], committedIds: [] };
         const ids = rows.map(row => row.id);
-        const revisions = await db.select().from(transactionRevisions).where(anyOf(transactionRevisions.transactionId, ids)).orderBy(asc(transactionRevisions.revisionNumber));
-        const committed = await db.select({ id: statementPayments.transferTransactionId }).from(statementPayments).where(anyOf(statementPayments.transferTransactionId, ids))
-          .union(db.select({ id: sql<string>`${investmentEvents.transferId}` }).from(investmentEvents).where(anyOf(investmentEvents.transferId, ids)));
-        return {
-          transactions: rows,
-          entries: await db.select().from(accountEntries).where(anyOf(accountEntries.transactionId, ids)),
-          allocations: await db.select().from(categoryAllocations).where(anyOf(categoryAllocations.transactionId, ids)),
-          revisions: revisions.map(mapRevision),
-          related: await db.select({ id: transactions.id, kind: transactions.kind, relatedTransactionId: transactions.relatedTransactionId }).from(transactions)
+        const [entries, allocations, revisions, related, committed] = await Promise.all([
+          db.select().from(accountEntries).where(anyOf(accountEntries.transactionId, ids)),
+          db.select().from(categoryAllocations).where(anyOf(categoryAllocations.transactionId, ids)),
+          db.select().from(transactionRevisions).where(anyOf(transactionRevisions.transactionId, ids)).orderBy(asc(transactionRevisions.revisionNumber)),
+          db.select({ id: transactions.id, kind: transactions.kind, relatedTransactionId: transactions.relatedTransactionId }).from(transactions)
             .where(and(anyOf(transactions.relatedTransactionId, ids), inArray(transactions.kind, ["adjustment", "refund"]))),
+          db.select({ id: statementPayments.transferTransactionId }).from(statementPayments).where(anyOf(statementPayments.transferTransactionId, ids))
+            .union(db.select({ id: sql<string>`${investmentEvents.transferId}` }).from(investmentEvents).where(anyOf(investmentEvents.transferId, ids))),
+        ]);
+        return {
+          transactions: rows, entries, allocations, revisions: revisions.map(mapRevision), related,
           committedIds: committed.map(row => row.id),
         };
       },
@@ -294,30 +295,32 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
       async load({ from, to }) {
         const reversal = alias(transactions, "reversal");
         const period = and(gte(transactions.occurredOn, from), lte(transactions.occurredOn, to));
-        const revisions = await db.select({ transactionId: transactionRevisions.transactionId, revisionNumber: transactionRevisions.revisionNumber, allocations: transactionRevisions.allocations })
-          .from(transactionRevisions).innerJoin(transactions, eq(transactions.id, transactionRevisions.transactionId)).where(and(period, isNotNull(transactionRevisions.allocations)));
-        const accountRows = await db.select().from(accounts);
-        const rows = await db.select({
-          id: transactions.id, kind: transactions.kind, occurredOn: transactions.occurredOn, paymentMethod: transactions.paymentMethod,
-          isReversed: sql<boolean>`${exists(db.select({ id: reversal.id }).from(reversal).where(and(eq(reversal.kind, "adjustment"), eq(reversal.relatedTransactionId, transactions.id))))}`,
-        }).from(transactions).where(period).orderBy(asc(transactions.occurredOn), asc(transactions.createdAt), asc(transactions.id));
-        const entries = await db.select({ transactionId: accountEntries.transactionId, accountId: accountEntries.accountId, amountMinor: accountEntries.amountMinor })
-          .from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).where(period);
-        // The period's own entries are already here, so the database only adds up what came before.
-        const earlier = await db.select({
-          accountId: accountEntries.accountId, occurredOn: sql<string>`max(${transactions.occurredOn})::text`, amountMinor: sql<bigint>`sum(${accountEntries.amountMinor})`.mapWith(toBigInt),
-        }).from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).innerJoin(accounts, eq(accounts.id, accountEntries.accountId))
-          .where(and(gte(transactions.occurredOn, accounts.openingDate), lt(transactions.occurredOn, from)))
-          .groupBy(accountEntries.accountId, sql`case when ${eq(accounts.type, "investment")} then ${transactions.occurredOn} end`);
+        const [accountRows, categoryRows, rows, entries, allocations, revisions, earlier] = await Promise.all([
+          db.select().from(accounts),
+          db.select().from(categories),
+          db.select({
+            id: transactions.id, kind: transactions.kind, occurredOn: transactions.occurredOn, paymentMethod: transactions.paymentMethod,
+            isReversed: sql<boolean>`${exists(db.select({ id: reversal.id }).from(reversal).where(and(eq(reversal.kind, "adjustment"), eq(reversal.relatedTransactionId, transactions.id))))}`,
+          }).from(transactions).where(period).orderBy(asc(transactions.occurredOn), asc(transactions.createdAt), asc(transactions.id)),
+          db.select({ transactionId: accountEntries.transactionId, accountId: accountEntries.accountId, amountMinor: accountEntries.amountMinor })
+            .from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).where(period),
+          db.select({ transactionId: categoryAllocations.transactionId, categoryId: categoryAllocations.categoryId, amountMinor: categoryAllocations.amountMinor })
+            .from(categoryAllocations).innerJoin(transactions, eq(transactions.id, categoryAllocations.transactionId)).where(period),
+          db.select({ transactionId: transactionRevisions.transactionId, revisionNumber: transactionRevisions.revisionNumber, allocations: transactionRevisions.allocations })
+            .from(transactionRevisions).innerJoin(transactions, eq(transactions.id, transactionRevisions.transactionId)).where(and(period, isNotNull(transactionRevisions.allocations))),
+          // The period's own entries are already here, so the database only adds up what came before.
+          db.select({
+            accountId: accountEntries.accountId, occurredOn: sql<string>`max(${transactions.occurredOn})::text`, amountMinor: sql<bigint>`sum(${accountEntries.amountMinor})`.mapWith(toBigInt),
+          }).from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).innerJoin(accounts, eq(accounts.id, accountEntries.accountId))
+            .where(and(gte(transactions.occurredOn, accounts.openingDate), lt(transactions.occurredOn, from)))
+            .groupBy(accountEntries.accountId, sql`case when ${eq(accounts.type, "investment")} then ${transactions.occurredOn} end`),
+        ]);
         const dates = new Map(rows.map(row => [row.id, row.occurredOn])), openings = new Map(accountRows.map(row => [row.id, row.openingDate]));
         return {
-          transactions: rows, entries, accounts: accountRows,
-          allocations: await db.select({ transactionId: categoryAllocations.transactionId, categoryId: categoryAllocations.categoryId, amountMinor: categoryAllocations.amountMinor })
-            .from(categoryAllocations).innerJoin(transactions, eq(transactions.id, categoryAllocations.transactionId)).where(period),
+          transactions: rows, entries, allocations, accounts: accountRows, categories: categoryRows,
           revisions: revisions.map(row => ({ ...row, allocations: mapAllocations(row.allocations) })),
           movements: [...earlier, ...entries.map(({ transactionId, accountId, amountMinor }) => ({ accountId, amountMinor, occurredOn: dates.get(transactionId)! }))
             .filter(row => row.occurredOn >= openings.get(row.accountId)!)],
-          categories: await db.select().from(categories),
         };
       },
     },

@@ -318,7 +318,7 @@ importers:
         specifier: ^0.44.7
         version: 0.44.7(@types/pg@8.23.1)(pg@8.23.1)
       pg:
-        specifier: ^8.16.3
+        specifier: ^8.23.0
         version: 8.23.1
     devDependencies:
       '@types/node':

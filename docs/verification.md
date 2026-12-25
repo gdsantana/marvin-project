@@ -211,7 +211,7 @@ responsivo existente; verificação visual em navegador mobile/desktop não real
 
 Mudança do [ADR 0023](adr/0023-bulk-reads-and-combined-endpoints.md). A base é a `main` com os PRs #74, #71 e #75, para comparar só o efeito desta etapa.
 
-Método: `scripts/benchmark-performance.mts`, build de produção, PostgreSQL 17 local, Chrome headless e 24 meses fictícios (1.753 lançamentos e 62 faturas). Mediana de 15 amostras após aquecimento, com as duas versões medidas em sequência na mesma máquina. Rede e disco do homelab não entram na conta.
+Método: `scripts/benchmark-performance.mts`, build de produção, PostgreSQL 17 local, Chrome headless e 24 meses fictícios (1.757 lançamentos e 62 faturas). Mediana de 15 amostras após aquecimento, com as duas versões medidas em sequência na mesma máquina. Rede e disco do homelab não entram na conta.
 
 - **Visível:** do início da navegação até o conteúdo substituir os esqueletos, nunca antes da primeira pintura.
 - **Pronta:** visível, interativa, com todos os gráficos desenhados e sem requisição pendente.
@@ -219,22 +219,24 @@ Método: `scripts/benchmark-performance.mts`, build de produção, PostgreSQL 17
 
 | Tela | Visível (ms) | Pronta (ms) | Chamadas | KB | SQL |
 | --- | --- | --- | --- | --- | --- |
-| Início | 1.722 → 108 | 1.722 → 214 | 20 → 1 | 2.832 → 150 | 18.257 → 35 |
-| Transações | 285 → 124 | 440 → 209 | 13 → 0 | 178 → 657 | 1.370 → 20 |
-| Contas | 1.566 → 72 | 1.566 → 122 | 13 → 0 | 2.805 → 96 | 18.194 → 14 |
-| Faturas | 1.489 → 95 | 1.489 → 132 | 13 → 0 | 2.809 → 112 | 18.194 → 14 |
-| Investimentos | 60 → 96 | 1.501 → 191 | 21 → 1 | 2.816 → 133 | 18.266 → 49 |
-| Relatórios | 1.847 → 112 | 1.847 → 286 | 29 → 0 | 2.868 → 185 | 18.380 → 52 |
-| Soma | 6.968 → 607 | 8.564 → 1.154 | 109 → 2 | 14.307 → 1.332 | 92.661 → 184 |
+| Início | 1.725 → 90 | 1.725 → 214 | 20 → 1 | 2.838 → 150 | 18.297 → 35 |
+| Transações | 292 → 124 | 448 → 209 | 13 → 0 | 184 → 685 | 1.410 → 20 |
+| Contas | 1.558 → 90 | 1.558 → 118 | 13 → 0 | 2.811 → 96 | 18.234 → 14 |
+| Faturas | 1.519 → 72 | 1.519 → 130 | 13 → 0 | 2.815 → 112 | 18.234 → 14 |
+| Investimentos | 56 → 97 | 1.572 → 192 | 21 → 1 | 2.821 → 133 | 18.306 → 49 |
+| Relatórios | 1.853 → 102 | 1.853 → 279 | 29 → 0 | 2.875 → 185 | 18.420 → 52 |
+| Soma | 7.002 → 575 | 8.674 → 1.141 | 109 → 2 | 14.342 → 1.361 | 92.901 → 184 |
+
+Limites medidos à parte: uma página vazia leva 28 ms no mesmo medidor, e a soma das telas prontas com gráficos de custo zero foi de 977 ms.
 
 Em Investimentos, o "visível" da base mede uma tela ainda sem dados e sem esqueletos. Em Transações, o HTML traz a lista pronta. Numa medição anterior do tráfego comprimido, essa tela caiu de 243 para 41 KB.
 
 | Análise pelo MCP | Tempo (ms) | Chamadas | KB | SQL |
 | --- | --- | --- | --- | --- |
-| Antes, oito ferramentas | 130 | 8 | 125 | 700 |
-| As mesmas oito ferramentas | 46 | 8 | 125 | 56 |
-| `get_financial_overview` | 12 | 1 | 11 | 17 |
-| `get_financial_overview` com lançamentos | 16 | 1 | 36 | 23 |
+| Antes, oito ferramentas | 133 | 8 | 128 | 720 |
+| As mesmas oito ferramentas | 40 | 8 | 128 | 56 |
+| `get_financial_overview` | 9 | 1 | 11 | 17 |
+| `get_financial_overview` com lançamentos | 12 | 1 | 37 | 23 |
 
 A visão geral não traz itens de fatura, e só traz lançamentos quando pedidos. `tools/list` caiu de 103 para 67 KB.
 

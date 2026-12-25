@@ -953,8 +953,8 @@ export class FinanceService {
     return new Map((accounts.some(account => account.type === "credit_card") ? await tx.cards.listSettings() : []).map(row => [row.accountId, row]));
   }
 
-  private async accountsWithBalance(tx: TransactionContext, through?: string, known?: { accounts: Account[]; settings: Map<UUID, CardSettings> }) {
-    const accounts = known?.accounts ?? await tx.accounts.list(), balances = await tx.accounts.balances(through);
+  private async accountsWithBalance(tx: TransactionContext, through?: string, known?: { accounts: Account[]; settings: Map<UUID, CardSettings>; balances: Map<UUID, Minor> }) {
+    const accounts = known?.accounts ?? await tx.accounts.list(), balances = known?.balances ?? await tx.accounts.balances(through);
     const settings = known?.settings ?? await this.cardSettingsById(tx, accounts);
     const linkedDebts = new Set(accounts.some(account => account.type === "credit_card" && !account.isArchived && account.openingBalanceMinor < 0n) ? await tx.statements.openingDebtCards() : []);
     return accounts.map(account => {
@@ -994,7 +994,10 @@ export class FinanceService {
   }
 
   private async historyFor(tx: TransactionContext, selection: HistorySelection, accountRows: Account[], categoryRows: Category[], filter: HistoryFilter = {}): Promise<TransactionHistory> {
-    const data = await tx.history.load(selection);
+    return this.describeHistory(await tx.history.load(selection), accountRows, categoryRows, filter);
+  }
+
+  private describeHistory(data: HistoryData, accountRows: Account[], categoryRows: Category[], filter: HistoryFilter = {}): TransactionHistory {
     const accounts = new Map(accountRows.map(row => [row.id, row])), categories = new Map(categoryRows.map(row => [row.id, row]));
     const entriesOf = groupBy(data.entries, row => row.transactionId), allocationsOf = groupBy(data.allocations, row => row.transactionId);
     const revisionsOf = groupBy(data.revisions, row => row.transactionId), relatedOf = groupBy(data.related, row => row.relatedTransactionId);
@@ -1067,10 +1070,10 @@ export class FinanceService {
     });
   }
 
-  private async selectStatements(tx: TransactionContext, accounts: Account[], { from, to, includePending = false, includeOpeningDebtTargets = false }: StatementSelection) {
+  private async selectStatements(tx: TransactionContext, accounts: Account[], { from, to, includePending = false, includeOpeningDebtTargets = false }: StatementSelection, totals?: StatementTotals[]) {
     const cards = accounts.filter(account => account.type === "credit_card");
     if (!cards.length) return [];
-    const statementsOf = groupBy(await tx.statements.totals(), row => row.cardAccountId);
+    const statementsOf = groupBy(totals ?? await tx.statements.totals(), row => row.cardAccountId);
     const selected: StatementTotals[] = [];
     for (const account of cards) {
       const statements = statementsOf.get(account.id) ?? [];
@@ -1278,16 +1281,19 @@ export class FinanceService {
   async financialOverview(from: string, to: string, includeTransactions = false) {
     return this.read(async tx => {
       const seriesFrom = addMonths(to, -5, 1), window = summaryWindow(from, to);
-      const data = await tx.reporting.load({ from: seriesFrom < window ? seriesFrom : window, to }), projection = this.economicProjection(data);
-      const settings = await this.cardSettingsById(tx, data.accounts);
-      const accounts = await this.accountsWithBalance(tx, undefined, { accounts: data.accounts, settings }), cards = new Map(accounts.map(row => [row.id, row]));
-      const statements = await this.selectStatements(tx, accounts, { from, to, includePending: true });
+      const [data, balances, cardSettings, totals, forecasts, history] = await Promise.all([
+        tx.reporting.load({ from: seriesFrom < window ? seriesFrom : window, to }), tx.accounts.balances(), tx.cards.listSettings(), tx.statements.totals(),
+        this.forecastsFor(tx, from, to, undefined, true), includeTransactions ? tx.history.load({ from, to }) : null,
+      ]);
+      const projection = this.economicProjection(data), settings = new Map(cardSettings.map(row => [row.accountId, row]));
+      const accounts = await this.accountsWithBalance(tx, undefined, { accounts: data.accounts, settings, balances }), cards = new Map(accounts.map(row => [row.id, row]));
+      const statements = await this.selectStatements(tx, accounts, { from, to, includePending: true }, totals);
       return {
         accounts, summary: await this.summaryWithInvestments(tx, data, projection, from, to),
         categories: this.categoryTotals(data, projection, from, to), series: this.seriesFrom(data, projection, seriesFrom, to),
         statements: statements.map(row => ({ ...row, ...this.statementPosition(row, cards.get(row.cardAccountId)!, settings.get(row.cardAccountId) ?? null, (row.openingDebtMinor ?? 0n) + row.itemsMinor, row.paidMinor) })),
-        forecasts: await this.forecastsFor(tx, from, to, undefined, true),
-        ...(includeTransactions && { transactions: await this.historyFor(tx, { from, to }, data.accounts, data.categories) }),
+        forecasts,
+        ...(history && { transactions: this.describeHistory(history, data.accounts, data.categories) }),
       };
     });
   }
