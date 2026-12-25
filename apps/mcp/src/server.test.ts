@@ -83,7 +83,7 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     if (url.pathname === "/api/v1/transactions/expense") return Response.json({ ok: false, error: { code: "PLUGGY_POSSIBLE_DUPLICATE", message: "Um lançamento semelhante já está vinculado à Pluggy.", details: { matches: [{ transactionId: "private-match" }] } } }, { status: 409 });
     if (url.pathname === "/api/v1/overview") return Response.json({ ok: true, data: {
       accounts: [], categories: [], series: [], forecasts: [],
-      summary: { from: url.searchParams.get("from"), to: url.searchParams.get("to"), balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "0" }, expenseMinorByCurrency: { BRL: "0" } },
+      summary: { from: url.searchParams.get("from") ?? "2026-10-01", to: url.searchParams.get("to") ?? "2026-10-31", balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "0" }, expenseMinorByCurrency: { BRL: "0" } },
       statements: [{ id: "1a6ef40c-371d-4ead-a763-b6be838fdd60", cardAccountId: "66e865b1-4778-4e96-a243-5300a7226f7e", cardAccountName: "Cartão", closingOn: "2026-10-20", dueOn: "2026-10-28",
         status: "open", openingDebtMinor: null, billedMinor: "300", paidMinor: "0", remainingMinor: "300", creditBalanceMinor: "0" }],
     } });
@@ -289,10 +289,9 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     const overview = text(await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-01", to: "2026-10-31" } }));
     assert.deepEqual(requests.slice(beforeOverview).map(item => item.url), ["http://web.test/api/v1/overview?from=2026-10-01&to=2026-10-31"]);
     assert.equal(overview.statements[0].remainingMinor, "300");
-    const current = text(await client.callTool({ name: "get_financial_overview", arguments: {} }));
-    assert.equal(requests.at(-2)?.url, "http://web.test/api/auth/preferences");
-    assert.match(current.summary.from, /-11$/);
-    assert.match(current.summary.to, /-10$/);
+    const beforeCurrent = requests.length;
+    await client.callTool({ name: "get_financial_overview", arguments: {} });
+    assert.deepEqual(requests.slice(beforeCurrent).map(item => item.url), ["http://web.test/api/v1/overview"]);
     assert.equal((await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-01" } })).isError, true);
 
     // Ids and dates keep only their format in the catalog, and the server still rejects invalid ones.

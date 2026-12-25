@@ -115,6 +115,15 @@ export interface FinanceRepository {
 }
 
 const fail = (code: DomainErrorCode, message: string, details?: Record<string, unknown>): never => { throw new DomainError(code, message, details); };
+const civilDateFormats = new Map<string, Intl.DateTimeFormat>();
+/** Building a formatter costs far more than using it, and a list of statements needs one per item. */
+function civilDateFormat(timeZone: string) {
+  const known = civilDateFormats.get(timeZone);
+  if (known) return known;
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  civilDateFormats.set(timeZone, format);
+  return format;
+}
 const todayInBrazil = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
 const isBank = (type: AccountType | undefined) => type === "checking" || type === "savings";
 
@@ -940,10 +949,13 @@ export class FinanceService {
     return this.read(tx => this.accountsWithBalance(tx, through));
   }
 
-  private async accountsWithBalance(tx: TransactionContext, through?: string) {
-    const accounts = await tx.accounts.list(), balances = await tx.accounts.balances(through);
-    const hasCard = accounts.some(account => account.type === "credit_card");
-    const settings = new Map((hasCard ? await tx.cards.listSettings() : []).map(row => [row.accountId, row]));
+  private async cardSettingsById(tx: TransactionContext, accounts: Account[]) {
+    return new Map((accounts.some(account => account.type === "credit_card") ? await tx.cards.listSettings() : []).map(row => [row.accountId, row]));
+  }
+
+  private async accountsWithBalance(tx: TransactionContext, through?: string, known?: { accounts: Account[]; settings: Map<UUID, CardSettings> }) {
+    const accounts = known?.accounts ?? await tx.accounts.list(), balances = await tx.accounts.balances(through);
+    const settings = known?.settings ?? await this.cardSettingsById(tx, accounts);
     const linkedDebts = new Set(accounts.some(account => account.type === "credit_card" && !account.isArchived && account.openingBalanceMinor < 0n) ? await tx.statements.openingDebtCards() : []);
     return accounts.map(account => {
       const balanceMinor = through && through < account.openingDate ? 0n : account.openingBalanceMinor + (balances.get(account.id) ?? 0n);
@@ -1032,7 +1044,7 @@ export class FinanceService {
 
   private statementPosition(statement: Statement, card: Account, settings: CardSettings | null, billedMinor: Minor, paidMinor: Minor) {
     const remainingMinor = billedMinor - paidMinor;
-    const localToday = new Intl.DateTimeFormat("en-CA", { timeZone: settings?.billingTimezone ?? "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const localToday = civilDateFormat(settings?.billingTimezone ?? "UTC").format(new Date());
     const status = statement.status === "open" ? "open" : remainingMinor <= 0n ? "paid" : localToday > statement.dueOn ? "overdue" : paidMinor > 0n ? "partially_paid" : "closed";
     return { status: status as Statement["status"], cardAccountName: card.name, currency: card.currency, billedMinor, paidMinor, remainingMinor, creditBalanceMinor: remainingMinor < 0n ? -remainingMinor : 0n };
   }
@@ -1267,9 +1279,9 @@ export class FinanceService {
     return this.read(async tx => {
       const seriesFrom = addMonths(to, -5, 1), window = summaryWindow(from, to);
       const data = await tx.reporting.load({ from: seriesFrom < window ? seriesFrom : window, to }), projection = this.economicProjection(data);
-      const accounts = await this.accountsWithBalance(tx), cards = new Map(accounts.map(row => [row.id, row]));
+      const settings = await this.cardSettingsById(tx, data.accounts);
+      const accounts = await this.accountsWithBalance(tx, undefined, { accounts: data.accounts, settings }), cards = new Map(accounts.map(row => [row.id, row]));
       const statements = await this.selectStatements(tx, accounts, { from, to, includePending: true });
-      const settings = new Map((statements.length ? await tx.cards.listSettings() : []).map(row => [row.accountId, row]));
       return {
         accounts, summary: await this.summaryWithInvestments(tx, data, projection, from, to),
         categories: this.categoryTotals(data, projection, from, to), series: this.seriesFrom(data, projection, seriesFrom, to),

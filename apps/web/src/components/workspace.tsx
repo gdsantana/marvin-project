@@ -7,7 +7,7 @@ import Link from "next/link";
 import { ArrowLeftIcon } from "lucide-react";
 import { z } from "zod";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, dashboardReportResponseSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, recentTransactionCount, reportQuerySchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
+import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, dashboardReportResponseSchema, defaultDashboardPreferences, investmentCategorySchema, monthlySummaryResponseSchema, recentTransactionCount, reportQuerySchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -18,7 +18,8 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { ListSkeleton } from "./workspace-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
-import { recentMonths } from "./finance-chart-data";
+import { cycleStartDayFor, reportPath, sessionPath, workspacePath } from "./workspace-queries";
+import { initialWorkspaceState, splitWorkspaceData, type WorkspaceData } from "./workspace-initial";
 import { DashboardOverview, DashboardPeriodSelect } from "./dashboard-overview";
 import { PluggySettingsPanel } from "./pluggy-settings";
 import { PluggyDashboard } from "./pluggy-dashboard";
@@ -41,19 +42,21 @@ import { financialReportPeriod, formatCurrencyMinor, formatDate, parseMajorToMin
 class AccessDeniedError extends Error {}
 
 export function Workspace({ section, accountId, openNew = false }: { section: Section; accountId?: string; openNew?: boolean }) {
-  const { request, subscribe, exit, localDemo } = useWorkspaceClient();
+  const client = useWorkspaceClient();
+  const { request, subscribe, exit, localDemo } = client;
   const router = useRouter();
-  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
-  const [csrf, setCsrf] = useState("");
+  const [first] = useState(() => initialWorkspaceState(client, section));
+  const [authenticated, setAuthenticated] = useState<boolean | null>(first ? true : null);
+  const [csrf, setCsrf] = useState(first?.csrf ?? "");
   const [form, setForm] = useState<Action | null>(openNew ? "expense" : null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [investmentId, setInvestmentId] = useState("");
   const [range, setRange] = useState<ReportRange>("month");
   const [homeRange, setHomeRange] = useState<ReportRange>("month");
-  const [preferences, setPreferences] = useState(defaultDashboardPreferences);
+  const [preferences, setPreferences] = useState(first?.preferences ?? defaultDashboardPreferences);
   const [savingPreferences, setSavingPreferences] = useState(false);
-  const cycleStartDay = section === "overview" && preferences.periodMode === "financial" ? preferences.cycleStartDay : undefined;
+  const cycleStartDay = cycleStartDayFor(section, preferences);
   const reportRange = section === "overview" ? homeRange : range;
   const { from: reportFrom, to: reportTo } = cycleStartDay === undefined
     ? reportPeriod(reportRange) : financialReportPeriod(reportRange, cycleStartDay);
@@ -62,7 +65,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   });
   const { showingPluggy } = pluggy;
   const reportScope = `${reportFrom}:${reportTo}:${cycleStartDay ?? "calendar"}`;
-  const [references, setReferences] = useState<References>({ accounts: [], categories: [], transactions: [], statements: [], institutions: [] });
+  const [references, setReferences] = useState<References>(first?.data?.references ?? { accounts: [], categories: [], transactions: [], statements: [], institutions: [] });
   const [spendingRange, setSpendingRange] = useState<ReportRange>("month");
   const [statementRange, setStatementRange] = useState<ReportRange | DateRange>("month");
   const [entryRange, setEntryRange] = useState<ReportRange | DateRange>("month");
@@ -71,18 +74,18 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     const selection = section === "entries" ? entryRange : section === "statements" ? statementRange : "month";
     return typeof selection === "string" ? reportPeriod(selection) : selection;
   }, [entryRange, section, statementRange]);
-  const [dataLoading, setDataLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(!first?.data);
   const [dataError, setDataError] = useState<LoadError>(null);
-  const [loadedHistoryScope, setLoadedHistoryScope] = useState("");
+  const [loadedHistoryScope, setLoadedHistoryScope] = useState(first?.data?.scope ?? "");
   const historyScope = `${section}:${historyPeriod.from}:${historyPeriod.to}`;
-  const [hasData, setHasData] = useState(false);
+  const [hasData, setHasData] = useState(Boolean(first?.data));
   const [newTransactionIds, setNewTransactionIds] = useState<string[]>([]);
   const previousTransactions = useRef<TransactionSnapshot | null>(null);
-  const [report, setReport] = useState<{ range: string; data: ReportData } | null>(null);
+  const [report, setReport] = useState<{ range: string; data: ReportData } | null>(first?.report ?? null);
   const [reportError, setReportError] = useState<LoadError>(null);
-  const [reportLoading, setReportLoading] = useState(true);
+  const [reportLoading, setReportLoading] = useState(!first?.report);
   const [reportReload, setReportReload] = useState(0);
-  const [analytics, setAnalytics] = useState<{ range: string; series: ReportData[]; categories: CategoryReport[] } | null>(null);
+  const [analytics, setAnalytics] = useState<{ range: string; series: ReportData[]; categories: CategoryReport[] } | null>(first?.analytics ?? null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<LoadError>(null);
   const [lastDashboard, setLastDashboard] = useState<{
@@ -98,7 +101,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const [pluggyReviewId, setPluggyReviewId] = useState<string | null>(null);
   const [pendingPreview, setPendingPreview] = useState<{ signature: string; data: Record<string, unknown> } | null>(null);
   const [purchaseHistory, setPurchaseHistory] = useState<TransactionOption[] | null>(null);
-  const [forecasts, setForecasts] = useState<ExpenseForecastOption[]>([]);
+  const [forecasts, setForecasts] = useState<ExpenseForecastOption[]>(first?.data?.forecasts ?? []);
   const [initialStatementId, setInitialStatementId] = useState<string>();
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionOption | null>(null);
   const [selectedForecast, setSelectedForecast] = useState<ExpenseForecastOption | null>(null);
@@ -125,7 +128,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   }, [openNew]);
 
   useEffect(() => {
-    request("/api/auth/session", { cache: "no-store" }).then(response => response.json()).then(result => {
+    request(sessionPath, { cache: "no-store" }).then(response => response.json()).then(result => {
       const saved = dashboardPreferencesSchema.safeParse(result.data.dashboardPreferences);
       if (saved.success) {
         setPreferences(saved.data);
@@ -163,17 +166,11 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     if (!authenticated || showingPluggy) return;
     let cancelled = false;
     setDataLoading(true); setDataError(null);
-    const { from, to } = historyPeriod;
-    const query = new URLSearchParams({
-      from, to, statementsTo: section === "statements" ? to : `${Number(todayCivil().slice(0, 4)) + 2}-12-31`,
-      ...(section === "entries" && { includeTransactions: "true" }),
-      ...(section === "overview" && { latestTransactions: String(recentTransactionCount) }),
-    });
-    request(`/api/v1/workspace?${query}`, { cache: "no-store" }).then(async response => {
+    request(workspacePath(section, historyPeriod), { cache: "no-store" }).then(async response => {
       if (response.status === 401) { router.replace("/login"); return; }
       if (response.status === 403) throw new AccessDeniedError();
       if (!response.ok) throw new Error();
-      const { data } = await response.json() as { data: References & { forecasts: ExpenseForecastOption[] } };
+      const { data } = await response.json() as { data: WorkspaceData };
       if (cancelled) return;
       const scope = `${section}:${historyPeriod.from}:${historyPeriod.to}`;
       const snapshot = { ids: new Set(data.transactions.map(row => row.id)), scope, token: reloadToken };
@@ -181,10 +178,9 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       previousTransactions.current = snapshot;
       setLoadedHistoryScope(scope);
       setHasData(true);
-      const { forecasts: forecastRows, statements, ...loaded } = data;
-      const isEmpty = (statement: StatementOption) => !statement.openingDebtMinor && statement.items?.length === 0 && statement.paidMinor === "0";
-      setReferences({ ...loaded, statements: statements.filter(statement => !isEmpty(statement)), openingDebtTargets: statements.filter(isEmpty) });
-      setForecasts(forecastRows);
+      const loaded = splitWorkspaceData(data);
+      setReferences(loaded.references);
+      setForecasts(loaded.forecasts);
     }).catch(error => { if (!cancelled) setDataError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
       .finally(() => { if (!cancelled) setDataLoading(false); });
     return () => { cancelled = true; };
@@ -195,13 +191,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     const controller = new AbortController();
     const withAnalytics = section !== "investments";
     const load = async () => {
-      const query = new URLSearchParams({ from: reportFrom, to: reportTo });
-      if (withAnalytics) {
-        const firstMonth = recentMonths(reportTo, reportRange === "year" ? 12 : 6)[0]!.from;
-        query.set("seriesFrom", cycleStartDay === undefined ? firstMonth : financialCycleAt(firstMonth, cycleStartDay).from);
-        if (cycleStartDay !== undefined) query.set("cycleStartDay", String(cycleStartDay));
-      }
-      const response = await request(`/api/v1/reports/${withAnalytics ? "dashboard" : "summary"}?${query}`, { cache: "no-store", signal: controller.signal });
+      const response = await request(reportPath(section, reportRange, { from: reportFrom, to: reportTo }, cycleStartDay), { cache: "no-store", signal: controller.signal });
       if (response.status === 401) { router.replace("/login"); return; }
       if (response.status === 403) throw new AccessDeniedError();
       if (!response.ok) throw new Error();

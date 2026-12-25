@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, lt, lte, notExists, sql } from "drizzle-orm";
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
 import { DomainError, type ExpenseForecast, type FinanceRepository, type TransactionContext, type TransactionRevision } from "@finance/domain";
 import type { Database } from "./client.js";
@@ -294,25 +294,29 @@ export function createFinanceTransactionContext(db: Database): TransactionContex
       async load({ from, to }) {
         const reversal = alias(transactions, "reversal");
         const period = and(gte(transactions.occurredOn, from), lte(transactions.occurredOn, to));
-        const exactDate = or(gte(transactions.occurredOn, from), eq(accounts.type, "investment"));
         const revisions = await db.select({ transactionId: transactionRevisions.transactionId, revisionNumber: transactionRevisions.revisionNumber, allocations: transactionRevisions.allocations })
           .from(transactionRevisions).innerJoin(transactions, eq(transactions.id, transactionRevisions.transactionId)).where(and(period, isNotNull(transactionRevisions.allocations)));
+        const accountRows = await db.select().from(accounts);
+        const rows = await db.select({
+          id: transactions.id, kind: transactions.kind, occurredOn: transactions.occurredOn, paymentMethod: transactions.paymentMethod,
+          isReversed: sql<boolean>`${exists(db.select({ id: reversal.id }).from(reversal).where(and(eq(reversal.kind, "adjustment"), eq(reversal.relatedTransactionId, transactions.id))))}`,
+        }).from(transactions).where(period).orderBy(asc(transactions.occurredOn), asc(transactions.createdAt), asc(transactions.id));
+        const entries = await db.select({ transactionId: accountEntries.transactionId, accountId: accountEntries.accountId, amountMinor: accountEntries.amountMinor })
+          .from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).where(period);
+        // The period's own entries are already here, so the database only adds up what came before.
+        const earlier = await db.select({
+          accountId: accountEntries.accountId, occurredOn: sql<string>`max(${transactions.occurredOn})::text`, amountMinor: sql<bigint>`sum(${accountEntries.amountMinor})`.mapWith(toBigInt),
+        }).from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).innerJoin(accounts, eq(accounts.id, accountEntries.accountId))
+          .where(and(gte(transactions.occurredOn, accounts.openingDate), lt(transactions.occurredOn, from)))
+          .groupBy(accountEntries.accountId, sql`case when ${eq(accounts.type, "investment")} then ${transactions.occurredOn} end`);
+        const dates = new Map(rows.map(row => [row.id, row.occurredOn])), openings = new Map(accountRows.map(row => [row.id, row.openingDate]));
         return {
-          transactions: await db.select({
-            id: transactions.id, kind: transactions.kind, occurredOn: transactions.occurredOn, paymentMethod: transactions.paymentMethod,
-            isReversed: sql<boolean>`${exists(db.select({ id: reversal.id }).from(reversal).where(and(eq(reversal.kind, "adjustment"), eq(reversal.relatedTransactionId, transactions.id))))}`,
-          }).from(transactions).where(period).orderBy(asc(transactions.occurredOn), asc(transactions.createdAt), asc(transactions.id)),
-          entries: await db.select({ transactionId: accountEntries.transactionId, accountId: accountEntries.accountId, amountMinor: accountEntries.amountMinor })
-            .from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).where(period),
+          transactions: rows, entries, accounts: accountRows,
           allocations: await db.select({ transactionId: categoryAllocations.transactionId, categoryId: categoryAllocations.categoryId, amountMinor: categoryAllocations.amountMinor })
             .from(categoryAllocations).innerJoin(transactions, eq(transactions.id, categoryAllocations.transactionId)).where(period),
           revisions: revisions.map(row => ({ ...row, allocations: mapAllocations(row.allocations) })),
-          movements: await db.select({
-            accountId: accountEntries.accountId, occurredOn: sql<string>`max(${transactions.occurredOn})::text`, amountMinor: sql<bigint>`sum(${accountEntries.amountMinor})`.mapWith(toBigInt),
-          }).from(accountEntries).innerJoin(transactions, eq(transactions.id, accountEntries.transactionId)).innerJoin(accounts, eq(accounts.id, accountEntries.accountId))
-            .where(and(gte(transactions.occurredOn, accounts.openingDate), lte(transactions.occurredOn, to)))
-            .groupBy(accountEntries.accountId, sql`case when ${exactDate} then ${transactions.occurredOn} end`),
-          accounts: await db.select().from(accounts),
+          movements: [...earlier, ...entries.map(({ transactionId, accountId, amountMinor }) => ({ accountId, amountMinor, occurredOn: dates.get(transactionId)! }))
+            .filter(row => row.occurredOn >= openings.get(row.accountId)!)],
           categories: await db.select().from(categories),
         };
       },

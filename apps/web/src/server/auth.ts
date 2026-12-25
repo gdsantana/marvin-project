@@ -23,6 +23,11 @@ export async function readSession(token: string | undefined) {
   return authApplication().readSession(token);
 }
 
+/** What the browser may know about its own session. */
+export function sessionResponse(session: AuthSession | null) {
+  return { authenticated: Boolean(session), csrfToken: session?.csrfToken ?? null, user: session ? { id: session.userId, username: session.username } : null, dashboardPreferences: session?.dashboardPreferences ?? null };
+}
+
 export function originIsAllowed(request: Request) {
   const origin = request.headers.get("origin");
   const configured = process.env.APP_ORIGIN;

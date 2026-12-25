@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { Section } from "./workspace-types";
 
+/** Request header with the page address, set by the middleware. */
+export const initialTargetHeader = "x-marvin-page";
 export const sections = new Set(["settings", "accounts", "investments", "cards", "entries", "statements", "reports"]);
 
 export function workspaceRoute(pathname: string): { section: Section; accountId?: string; openNew?: boolean } | null {

@@ -141,7 +141,7 @@ Dados de apoio das telas: `accounts`, `categories`, `institutions`, `transaction
 
 #### `GET /v1/overview?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-Resposta curta para análise: `accounts` com saldo e limite, `summary`, `categories`, `series` dos últimos seis meses, `statements` do período e pendentes, sem itens nem pagamentos, e `forecasts`. É a rota de `get_financial_overview` no MCP.
+Resposta curta para análise: `accounts` com saldo e limite, `summary`, `categories`, `series` dos últimos seis meses, `statements` do período e pendentes, sem itens nem pagamentos, e `forecasts`. Sem `from` e `to`, usa o mês ou ciclo atual do painel. É a rota de `get_financial_overview` no MCP.
 
 ### `GET /v1/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD`
 

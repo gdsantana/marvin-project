@@ -218,7 +218,12 @@ async function run() {
   }
 }
 
-/** Opens the panel in a real browser. `dataMs` goes from the first API request to the last answer. */
+/**
+ * Opens the panel in a real browser and reads the clock inside the page, from the start of the navigation.
+ * `visible`: content in place of the skeletons, and never before the first paint.
+ * `ready`: visible, interactive, charts drawn and no API request pending.
+ * KB adds the HTML document to the API answers, since a page may arrive with its data.
+ */
 async function dashboard(origin: string, samples: number, queries: (work: () => Promise<unknown>) => Promise<number | null>) {
   if (!process.env.PLAYWRIGHT_MODULE) return null;
   const { chromium } = createRequire(process.env.PLAYWRIGHT_MODULE)(path.dirname(process.env.PLAYWRIGHT_MODULE));
@@ -227,33 +232,48 @@ async function dashboard(origin: string, samples: number, queries: (work: () => 
     const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo" });
     const login = await context.request.post(`${origin}/api/auth/login`, { headers: { origin, "content-type": "application/json", "x-request-id": randomUUID() }, data: { username: "owner", password: ownerPassword } });
     assert.equal(login.status(), 200, "login do benchmark");
+    // Plain text: tsx would add helpers that do not exist in the page.
+    await context.addInitScript({ content: `
+      const marks = window.benchmark = { visible: 0, drawn: 0 };
+      requestAnimationFrame(function check() {
+        const main = document.querySelector("main");
+        const filled = document.readyState !== "loading" && main && main.querySelector("h1, h2") && !document.querySelector("[data-slot=skeleton]");
+        if (filled) marks.visible ||= performance.now();
+        // React marks an element with its props once it answers to events.
+        if (filled && Object.keys(main).some(key => key.startsWith("__reactProps")) && [...document.querySelectorAll("[data-chart]")].every(chart => chart.querySelector("svg"))) marks.drawn ||= performance.now();
+        if (!marks.drawn) requestAnimationFrame(check);
+      });` });
     const open = async (route: string) => {
       const page = await context.newPage();
-      const start = performance.now();
-      let active = 0, calls = 0, bytes = 0, first = 0, last = start;
-      const isApi = (url: string) => new URL(url).pathname.startsWith("/api/") && !url.endsWith("/api/events");
-      page.on("request", (request: { url(): string }) => { if (isApi(request.url())) { first ||= performance.now(); active++; calls++; } });
-      page.on("requestfailed", (request: { url(): string }) => { if (isApi(request.url())) { active--; last = performance.now(); } });
-      page.on("response", async (response: { url(): string; body(): Promise<Buffer> }) => {
-        if (!isApi(response.url())) return;
+      let active = 0, calls = 0, bytes = 0, quietSince = performance.now();
+      const kind = (url: string) => { const { pathname } = new URL(url); return pathname === "/api/events" ? null : pathname.startsWith("/api/") ? "api" : pathname === route ? "page" : null; };
+      page.on("request", (request: { url(): string }) => { if (kind(request.url()) === "api") { active++; calls++; } });
+      page.on("requestfailed", (request: { url(): string }) => { if (kind(request.url()) === "api") { active--; quietSince = performance.now(); } });
+      page.on("response", async (response: { url(): string; body(): Promise<Buffer>; request(): { isNavigationRequest(): boolean } }) => {
+        const type = kind(response.url());
+        if (!type || (type === "page" && !response.request().isNavigationRequest())) return;
         bytes += await response.body().then(body => body.length, () => 0);
-        active--; last = performance.now();
+        if (type === "api") { active--; quietSince = performance.now(); }
       });
       await page.goto(`${origin}${route}`, { waitUntil: "commit" });
-      await page.waitForFunction(() => document.querySelector("main h1, main h2") && !document.querySelector("[data-slot=skeleton]"), undefined, { polling: "raf" });
-      const visibleMs = performance.now() - start;
+      await page.waitForFunction(() => (window as unknown as { benchmark: { drawn: number } }).benchmark.drawn > 0);
       // The event stream may ask for a refresh 150 ms after connecting; wait past it.
-      while (calls === 0 || active > 0 || performance.now() - last < 600) await delay(10);
+      const drawnAt = performance.now();
+      while (active > 0 || performance.now() - Math.max(quietSince, drawnAt) < 600) await delay(10);
+      const { visible, drawn, painted, lastAnswer } = await page.evaluate(() => ({ ...(window as unknown as { benchmark: { visible: number; drawn: number } }).benchmark,
+        painted: performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0,
+        lastAnswer: Math.max(0, ...performance.getEntriesByType("resource").filter(entry => entry.name.includes("/api/") && !entry.name.endsWith("/api/events")).map(entry => (entry as PerformanceResourceTiming).responseEnd)) }));
       await page.close();
-      return { visibleMs, dataMs: last - first, calls, bytes };
+      return { visibleMs: Math.max(visible, painted), readyMs: Math.max(drawn, lastAnswer), calls, bytes };
     };
-    const pages: Record<string, { visibleP50Ms: number; visibleP95Ms: number; dataP50Ms: number; calls: number; KB: number; SQL: number | null }> = {};
+    const pages: Record<string, { visibleP50Ms: number; visibleP95Ms: number; readyP50Ms: number; readyP95Ms: number; calls: number; KB: number; SQL: number | null }> = {};
     for (const route of ["/", "/entries", "/accounts", "/statements", "/investments", "/reports"]) {
       // The browser sometimes discards a body before it is read, so the size is the largest one seen.
-      const visible: number[] = [], data: number[] = [];
+      const visible: number[] = [], ready: number[] = [];
       let result = await open(route), bytes = result.bytes;
-      for (let index = 0; index < samples; index++) { result = await open(route); visible.push(result.visibleMs); data.push(result.dataMs); bytes = Math.max(bytes, result.bytes); }
-      pages[route] = { visibleP50Ms: +percentile(visible, 0.5).toFixed(1), visibleP95Ms: +percentile(visible, 0.95).toFixed(1), dataP50Ms: +percentile(data, 0.5).toFixed(1), calls: result.calls, KB: +(bytes / 1024).toFixed(1), SQL: await queries(() => open(route)) };
+      for (let index = 0; index < samples; index++) { result = await open(route); visible.push(result.visibleMs); ready.push(result.readyMs); bytes = Math.max(bytes, result.bytes); }
+      pages[route] = { visibleP50Ms: +percentile(visible, 0.5).toFixed(1), visibleP95Ms: +percentile(visible, 0.95).toFixed(1), readyP50Ms: +percentile(ready, 0.5).toFixed(1), readyP95Ms: +percentile(ready, 0.95).toFixed(1),
+        calls: result.calls, KB: +(bytes / 1024).toFixed(1), SQL: await queries(() => open(route)) };
     }
     return pages;
   } finally { await browser.close(); }

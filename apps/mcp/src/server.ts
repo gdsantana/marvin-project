@@ -18,7 +18,7 @@ import {
   statementItemResponseSchema, statementPaymentResponseSchema, transactionResponseSchema,
   pluggyAgentObservationSchema, pluggyAgentProposalResultSchema, pluggyAgentProposalSchema,
   creditPurchaseCreatedResponseSchema, monthlySummarySchema as apiMonthlySummarySchema, monthlySeriesSchema,
-  categoryReportSchema, financialCycleStartDaySchema, spendingReportSchema, financialCycleAt, financialOverviewSchema, transactionLimitSchema,
+  categoryReportSchema, financialCycleStartDaySchema, spendingReportSchema, financialOverviewSchema, transactionLimitSchema,
 } from "@finance/contracts";
 import { z } from "zod";
 import { bearerTokenIsValid } from "./auth.js";
@@ -98,20 +98,15 @@ function apiToolResult<T>(work: () => Promise<T>) {
   }));
 }
 
-async function currentPeriod(api: WebApiClient) {
-  const { periodMode, cycleStartDay } = await api.request("auth/preferences", dashboardPreferencesSchema);
-  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
-  return financialCycleAt(today, periodMode === "financial" ? cycleStartDay : 1);
-}
-
 export function createFinanceMcpServer(api: WebApiClient) {
   const server = new McpServer({ name: "marvin-finance", version: serverVersion });
   server.registerTool("get_financial_overview", {
     annotations: readOnly,
     description: "Comece por aqui para analisar a situação financeira. Uma chamada traz saldos, resumo do período com investimentos, categorias, série dos últimos seis meses, faturas do período e pendentes, e despesas previstas. Depois consulte get_transactions com detail compact somente se precisar dos lançamentos. Itens de fatura ficam em get_statements.",
     inputSchema: overviewQuerySchema.shape,
-  }, input => apiToolResult(async () => {
-    const { from, to } = input.from || input.to ? validatedPeriod(input as { from: string; to: string }) : await currentPeriod(api);
+  }, input => apiToolResult(() => {
+    if (!input.from && !input.to) return api.request("v1/overview", financialOverviewSchema);
+    const { from, to } = validatedPeriod(input as { from: string; to: string });
     return api.request(`v1/overview?from=${from}&to=${to}`, financialOverviewSchema);
   }));
   server.registerTool("get_accounts", {

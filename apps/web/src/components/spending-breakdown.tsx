@@ -14,6 +14,7 @@ import { ExpenseDonutChart } from "./finance-charts";
 import { CategorySpendingList } from "./category-spending-list";
 import { CategorySkeleton, ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { formatCurrencyMinor } from "./finance-format";
+import { spendingPath } from "./workspace-queries";
 
 const paymentMethods = {
   credit: { label: "Crédito", fill: "var(--chart-1)" },
@@ -28,19 +29,22 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
   period: { from: string; to: string };
   reloadToken: number;
 }) {
-  const { request } = useWorkspaceClient();
+  const { request, initial } = useWorkspaceClient();
   const router = useRouter();
   const highlight = useChartHighlight();
   const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ key: string; query: string; data: SpendingReport | null }>();
+  const query = spendingPath({ from, to }, accountId);
+  const [result, setResult] = useState<{ key: string; query: string; data: SpendingReport | null } | undefined>(() => {
+    const envelope = spendingReportResponseSchema.safeParse(initial?.(query));
+    return envelope.success && envelope.data.ok ? { key: "", query, data: envelope.data.data } : undefined;
+  });
   const [error, setError] = useState(false);
-  const query = new URLSearchParams({ from, to, ...(accountId ? { accountId } : {}) }).toString();
   const key = `${query}:${reloadToken}:${retry}`;
 
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
-    request(`/api/v1/reports/spending?${query}`, { cache: "no-store", signal: controller.signal })
+    request(query, { cache: "no-store", signal: controller.signal })
       .then(async response => {
         if (response.status === 401 && !controller.signal.aborted) router.replace("/login");
         if (!response.ok) throw new Error();

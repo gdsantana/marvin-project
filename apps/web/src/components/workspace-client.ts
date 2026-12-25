@@ -5,6 +5,8 @@ import { createContext, useContext } from "react";
 export interface WorkspaceClient {
   localDemo?: boolean;
   request(path: string, options?: RequestInit): Promise<Response>;
+  /** Answer that came with the page, while nobody has requested it. */
+  initial?(path: string): unknown;
   subscribe(refresh: () => void): () => void;
   accountHref(id: string): string;
   exit?: () => void;
@@ -17,8 +19,9 @@ export const WorkspaceClientContext = createContext<WorkspaceClient>({
     let connected = false;
     source.addEventListener("finance-changed", refresh);
     source.addEventListener("open", () => {
-      // The first connection starts along with the first load. Later or slow ones may have missed a change.
-      if (connected || Date.now() - startedAt > 2_000) refresh();
+      // The first connection starts along with the first load. Later or slow ones may have missed a change,
+      // and so may a page that took long to arrive with its data.
+      if (connected || Date.now() - startedAt > 2_000 || performance.now() > 2_000) refresh();
       connected = true;
     });
     return () => source.close();
