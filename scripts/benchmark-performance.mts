@@ -249,10 +249,11 @@ async function dashboard(origin: string, samples: number, queries: (work: () => 
     };
     const pages: Record<string, { visibleP50Ms: number; visibleP95Ms: number; dataP50Ms: number; calls: number; KB: number; SQL: number | null }> = {};
     for (const route of ["/", "/entries", "/accounts", "/statements", "/investments", "/reports"]) {
+      // The browser sometimes discards a body before it is read, so the size is the largest one seen.
       const visible: number[] = [], data: number[] = [];
-      let result = await open(route);
-      for (let index = 0; index < samples; index++) { result = await open(route); visible.push(result.visibleMs); data.push(result.dataMs); }
-      pages[route] = { visibleP50Ms: +percentile(visible, 0.5).toFixed(1), visibleP95Ms: +percentile(visible, 0.95).toFixed(1), dataP50Ms: +percentile(data, 0.5).toFixed(1), calls: result.calls, KB: +(result.bytes / 1024).toFixed(1), SQL: await queries(() => open(route)) };
+      let result = await open(route), bytes = result.bytes;
+      for (let index = 0; index < samples; index++) { result = await open(route); visible.push(result.visibleMs); data.push(result.dataMs); bytes = Math.max(bytes, result.bytes); }
+      pages[route] = { visibleP50Ms: +percentile(visible, 0.5).toFixed(1), visibleP95Ms: +percentile(visible, 0.95).toFixed(1), dataP50Ms: +percentile(data, 0.5).toFixed(1), calls: result.calls, KB: +(bytes / 1024).toFixed(1), SQL: await queries(() => open(route)) };
     }
     return pages;
   } finally { await browser.close(); }
