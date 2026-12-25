@@ -206,3 +206,41 @@ concorrência real, grants de coluna, validação HTTP e encaminhamento MCP.
 Build reportou o aviso já existente de configuração do plugin ESLint do Next.js.
 Não houve alteração de dados reais nem deploy. A UI reutiliza o formulário
 responsivo existente; verificação visual em navegador mobile/desktop não realizada.
+
+## 2026-12-25 — Desempenho do painel e do MCP
+
+Mudança do [ADR 0023](adr/0023-bulk-reads-and-combined-endpoints.md). A base é a `main` com os PRs #74, #71 e #75, para comparar só o efeito das leituras em lote.
+
+Método: `scripts/benchmark-performance.mts`, build de produção, PostgreSQL 17 local, Chrome headless e 24 meses fictícios (1.741 lançamentos, 1.350 itens e 62 faturas). Mediana de 15 amostras após aquecimento, com as duas versões medidas em sequência na mesma máquina. Rede e disco do homelab não entram na conta.
+
+"Dados" vai da primeira requisição à API até a última resposta. "Visível" vai da abertura da página até o conteúdo substituir os esqueletos e inclui JavaScript e renderização.
+
+| Tela | Dados (ms) | Visível (ms) | Chamadas | KB | SQL |
+| --- | --- | --- | --- | --- | --- |
+| Início | 1.560 → 44 | 1.722 → 255 | 20 → 4 | 2.759 → 69 | 18.137 → 37 |
+| Transações | 293 → 54 | 285 → 217 | 13 → 2 | 115 → 113 | 1.250 → 21 |
+| Contas | 1.426 → 25 | 1.565 → 182 | 13 → 2 | 2.754 → 57 | 18.074 → 15 |
+| Faturas | 1.354 → 26 | 1.504 → 185 | 13 → 2 | 2.754 → 57 | 18.074 → 15 |
+| Investimentos | 1.392 → 80 | 127 → 130 | 21 → 6 | 2.761 → 62 | 18.146 → 53 |
+| Relatórios | 1.649 → 88 | 1.847 → 320 | 29 → 5 | 2.793 → 84 | 18.260 → 56 |
+
+| Análise pelo MCP | Tempo (ms) | Chamadas | KB | SQL |
+| --- | --- | --- | --- | --- |
+| Antes, oito ferramentas | 121 | 8 | 116 | 640 |
+| As mesmas oito ferramentas | 47 | 8 | 116 | 56 |
+| `get_financial_overview` | 14 | 1 | 11 | 19 |
+| Visão geral e lançamentos compactos | 20 | 2 | 32 | 29 |
+
+A visão geral não traz itens de fatura nem lançamentos. `tools/list` caiu de 103 para 67 KB.
+
+Verificação:
+
+- `pnpm typecheck`, `lint`, `build` e `build:demo` passaram.
+- `pnpm test` com PostgreSQL 17 descartável: 205 testes aprovados, nenhum ignorado.
+- 1.221 respostas das rotas existentes comparadas com a versão anterior em duas bases fictícias: nenhuma diferença de valor. Em 168, só a ordem das categorias mudou.
+- `validate-integration.ts --production` e `validate-demo.mjs`: aprovados.
+- `validate-visual.ts`: 88 de 88 cenários. `validate-route-transitions.cjs` e `validate-new-transaction.cjs`: aprovados.
+- `validate-loading-layout.cjs` e `validate-inline-category.cjs` falham com o mesmo resultado na base.
+- Em 390 e 1440 px, com banco real descartável: atualização por SSE, formulário de reembolso e rolagem horizontal conferidos.
+
+Não houve teste em aparelho físico, no homelab nem com dados reais.

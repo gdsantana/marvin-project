@@ -16,11 +16,12 @@ O cliente HTTP envia Bearer para a API, valida o envelope e valida `data` com sc
 
 ### Consulta
 
+- `get_financial_overview`: ponto de partida para análises. Uma chamada traz saldos, resumo com investimentos, categorias, série de seis meses, faturas do período e pendentes, e previsões. `from` e `to` são opcionais e, sem eles, vale o mês ou ciclo atual do painel. Itens de fatura ficam em `get_statements`.
 - `get_institutions`: lista instituições.
 - `get_accounts`: lista contas e saldo derivado `balanceMinor`. Em corretoras, esse saldo representa caixa e `openingInvestments` traz os valores por classe na data de abertura.
 - `get_card_settings`: recebe `accountId` e consulta limite disponível configurado, dias de fechamento/vencimento, fuso e modo do cartão.
 - `get_categories`: lista categorias para classificação.
-- `get_transactions`: recebe `from` e `to` e aceita os filtros opcionais `accountId`, `categoryId` e `search`, aplicados pela [API](api.md).
+- `get_transactions`: recebe `from` e `to` e aceita os filtros opcionais `accountId`, `categoryId`, `search` e `limit`, aplicados pela [API](api.md). `detail: "compact"` omite campos vazios, revisões, `canReverse` e ids de contas e categorias. O padrão `full` devolve tudo.
 - `get_dashboard_preferences`: não recebe parâmetros e retorna `cycleStartDay` e `periodMode` escolhidos na Web. Só leitura.
 - `get_statements`: recebe `from` e `to` e lista faturas detalhadas por vencimento. `includePending` é opcional e booleano; quando `true`, inclui faturas ainda pendentes mesmo com vencimento fora do período. `includeOpeningDebtTargets`, também opcional, inclui as faturas que podem receber a dívida inicial em `allocate_opening_debt`.
 - `get_monthly_summary`: recebe `from` e `to` e retorna saldos/fluxos por moeda.
@@ -61,6 +62,8 @@ Actor e origem para correção/reversão são derivados pelo backend a partir do
 Escritas são encaminhadas para as rotas documentadas em [docs/api.md](api.md). O MCP não fala com PostgreSQL nem importa pacotes `db`/`domain`. Falhas da API retornam `isError: true` para o cliente MCP, sem incluir tokens ou detalhes internos.
 
 ### Anotações e limites
+
+`tools/list` descreve ids e datas por `format`, sem repetir a expressão regular. O servidor continua recusando valores inválidos.
 
 Cada ferramenta declara em `annotations` se é somente leitura, se acrescenta registros ou se altera registros existentes (`destructiveHint`). O cliente pode usar isso para pedir confirmação; a autorização continua na API.
 
