@@ -42,6 +42,7 @@ test("owner login persists limits and revocable sessions without creating a seco
       auth.updateDashboardPreferences(session!.userId, { periodMode: "financial" }),
     ]);
     assert.deepEqual((await auth.readSession(login.token))?.dashboardPreferences, { cycleStartDay: 21, periodMode: "financial" });
+    assert.deepEqual(await auth.readOwnerPreferences(), { cycleStartDay: 21, periodMode: "financial" });
     await assert.rejects(auth.updateDashboardPreferences(session!.userId, { cycleStartDay: 32 }));
     assert.equal(await auth.readSession(`${login.token}x`), null);
     assert.notEqual((await pool.query("SELECT token_hash FROM auth_sessions")).rows[0].token_hash, login.token);
@@ -66,6 +67,7 @@ test("owner login persists limits and revocable sessions without creating a seco
     assert.equal(await auth.readSession(renewed.token), null);
     await pool.query("UPDATE auth_users SET is_active = false");
     assert.deepEqual(await auth.login("owner", "another long password"), { status: "invalid" });
+    assert.equal(await auth.readOwnerPreferences(), null);
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

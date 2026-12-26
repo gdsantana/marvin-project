@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "./ui/segmented-control";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { ChartSkeleton, CategorySkeleton } from "./workspace-skeleton";
+import { CategorySkeleton, LineChartSkeleton, loadedFade } from "./workspace-skeleton";
 import { InvestmentCashSummary } from "./investment-overview";
 import { MonthlyFinanceChart } from "./finance-charts";
 import { categoryReportResponseSchema, type CategoryReport, type MonthlySummary } from "@finance/contracts";
@@ -59,16 +59,15 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
             <CardTitle><h2 id={`report-${currency}`}>Resumo do período{currencies.length > 1 && ` · ${currency}`}</h2></CardTitle>
           </CardHeader>
           <CardContent>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] lg:gap-x-4">
-              <Metric loading={pending} label="Resultado do período" value={formatCurrencyMinor(net.toString(), currency)} className={net < 0n ? "text-destructive" : undefined} />
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] lg:gap-x-4">
               <Metric loading={pending} label={`${report?.investments?.accounts.length ? "Saldo líquido" : "Patrimônio"} em ${formatDate(period.to)}`} value={formatCurrencyMinor(report?.balancesByCurrency[currency] ?? "0", currency)} />
-              <Metric loading={pending} label="Receitas" value={formatCurrencyMinor(income.toString(), currency)} className="text-primary" />
-              <Metric loading={pending} label="Despesas líquidas" value={formatCurrencyMinor(expense.toString(), currency)} className="text-destructive" />
+              <Metric loading={pending} label="Receitas" value={formatCurrencyMinor(income.toString(), currency)} className="text-success" />
+              <Metric loading={pending} label="Despesas" value={formatCurrencyMinor(expense.toString(), currency)} className="text-destructive" />
+              <Metric loading={pending} label="Resultado" value={formatCurrencyMinor(net.toString(), currency)} className={net < 0n ? "text-destructive" : undefined} />
             </dl>
+            <p className="mt-2 text-xs text-muted-foreground">As despesas já descontam reembolsos.</p>
           </CardContent>
         </Card>
-
-        {index === 0 && report?.investments && report.investments.accounts.length > 0 && <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />}
 
         {!analyticsUnavailable && <div className="grid min-w-0 gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
           <MonthlySeries loading={analyticsLoading && !series.length} currency={currency} series={series} />
@@ -88,6 +87,8 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
           </Card>
           {showSpending}
         </div>
+
+        {index === 0 && report?.investments && report.investments.accounts.length > 0 && <InvestmentCashSummary scope={report.investments.consolidated} bankCashMinor={report.investments.bankCashMinor} to={report.to} />}
       </section>;
     })}
   </div>;
@@ -96,15 +97,15 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
 function PeriodComparison({ currency, previous, current, loading }: { currency: string; previous?: ReportSeriesPoint; current?: ReportSeriesPoint; loading: boolean }) {
   const changes = [
     { label: "Receitas", before: BigInt(previous?.incomeMinorByCurrency[currency] ?? "0"), after: BigInt(current?.incomeMinorByCurrency[currency] ?? "0") },
-    { label: "Despesas líquidas", before: BigInt(previous?.expenseMinorByCurrency[currency] ?? "0"), after: BigInt(current?.expenseMinorByCurrency[currency] ?? "0") },
+    { label: "Despesas", before: BigInt(previous?.expenseMinorByCurrency[currency] ?? "0"), after: BigInt(current?.expenseMinorByCurrency[currency] ?? "0") },
   ];
   return <section className="grid gap-2 border-t border-border pt-4">
     <h4 className="text-sm font-medium">Comparação mensal</h4>
-    {previous && current && <p className="text-xs text-muted-foreground">{formatReportMonth(previous.from)} e {formatReportMonth(current.from)}</p>}
+    {loading ? <Skeleton aria-hidden="true" className="h-4 w-36" /> : previous && current && <p className="text-xs text-muted-foreground">{formatReportMonth(previous.from)} e {formatReportMonth(current.from)}</p>}
     <dl className="grid grid-cols-2 gap-3">{changes.map(({ label, before, after }) => {
       const delta = after - before;
       const percent = percentChangeBasisPoints(before, after);
-      return <Metric key={label} label={label} loading={loading} value={previous && current ? `${delta > 0n ? "+" : ""}${formatCurrencyMinor(delta.toString(), currency)}` : "—"} detail={!previous || !current ? "Sem base para comparação" : percent === null ? "Sem base para percentual" : `${percent > 0n ? "+" : ""}${formatPercent(percent)}%`} />;
+      return <Metric key={label} label={label} loading={loading} value={previous && current ? `${delta > 0n ? "+" : ""}${formatCurrencyMinor(delta.toString(), currency)}` : "—"} detail={!previous || !current ? "Sem base para comparação" : percent === null ? "Sem valor anterior" : `${percent > 0n ? "+" : ""}${formatPercent(percent)}%`} />;
     })}</dl>
   </section>;
 }
@@ -113,9 +114,9 @@ function MonthlySeries({ currency, series, loading }: { currency: string; series
   return <Card className="min-w-0">
     <CardHeader>
       <CardTitle><h3>Evolução mensal</h3></CardTitle>
-      {series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
+      {loading ? <Skeleton aria-hidden="true" className="my-0.5 h-4 w-44" /> : series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
     </CardHeader>
-    <CardContent>{loading ? <ChartSkeleton /> : <MonthlyFinanceChart series={series} currency={currency} variant="line" compactEmpty />}</CardContent>
+    <CardContent>{loading ? <LineChartSkeleton /> : <div className={loadedFade}><MonthlyFinanceChart series={series} currency={currency} variant="line" compactEmpty /></div>}</CardContent>
   </Card>;
 }
 
@@ -130,7 +131,7 @@ function CategoryBreakdown({ currency, categories, loading, range, from, to, rel
         items={[{ value: "distribution", label: "Distribuição" }, { value: "comparison", label: "Comparação" }]} />
     </CardHeader>
     <CardContent className="@container" aria-busy={loading}>
-      {mode === "comparison" ? <CategoryComparison key={`${from}:${to}`} currency={currency} current={rows} range={range} from={from} to={to} loading={loading} reloadToken={reloadToken} /> : loading && rows.length === 0 ? <CategorySkeleton /> : <CategorySpendingList rows={rows} currency={currency} />}
+      {mode === "comparison" ? <CategoryComparison key={`${from}:${to}`} currency={currency} current={rows} range={range} from={from} to={to} loading={loading} reloadToken={reloadToken} /> : loading && rows.length === 0 ? <CategorySkeleton /> : <div className={loadedFade}><CategorySpendingList rows={rows} currency={currency} /></div>}
     </CardContent>
   </Card>;
 }
@@ -172,12 +173,12 @@ function CategoryComparison({ currency, current, range, from, to, loading, reloa
         return <li key={row.id ?? "sem-categoria"} className="grid gap-2 py-3 first:pt-0 last:pb-0">
           <p className="text-sm font-medium [overflow-wrap:anywhere]">{row.name}</p>
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs @min-[24rem]:grid-cols-3">
-            <div className="min-w-0"><dt className="text-muted-foreground">Anterior</dt><dd className="font-mono tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(row.previous.toString(), currency)}</dd></div>
-            <div className="min-w-0"><dt className="text-muted-foreground">Atual</dt><dd className="font-mono tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(row.current.toString(), currency)}</dd></div>
-            <div className="min-w-0"><dt className="text-muted-foreground">Variação</dt><dd className={`font-mono tabular-nums [overflow-wrap:anywhere] ${row.delta > 0n ? "text-destructive" : row.delta < 0n ? "text-primary" : ""}`}>
+            <div className="min-w-0"><dt className="text-muted-foreground">Anterior</dt><dd className="tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(row.previous.toString(), currency)}</dd></div>
+            <div className="min-w-0"><dt className="text-muted-foreground">Atual</dt><dd className="tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(row.current.toString(), currency)}</dd></div>
+            <div className="min-w-0"><dt className="text-muted-foreground">Variação</dt><dd className={`tabular-nums [overflow-wrap:anywhere] ${row.delta > 0n ? "text-destructive" : row.delta < 0n ? "text-success" : ""}`}>
               <span>{row.delta > 0n ? "+" : ""}{formatCurrencyMinor(row.delta.toString(), currency)}</span>
               {percent !== null && <span className="ml-1 text-muted-foreground">{percent > 0n ? "+" : ""}{formatPercent(percent)}%</span>}
-            </dd>{percent === null && <dd className="text-muted-foreground">Sem base percentual</dd>}</div>
+            </dd>{percent === null && <dd className="text-muted-foreground">Sem valor anterior</dd>}</div>
           </dl>
         </li>;
       })}
@@ -188,8 +189,8 @@ function CategoryComparison({ currency, current, range, from, to, loading, reloa
 function Metric({ label, value, detail, loading, className }: { label: string; value: string; detail?: string; loading: boolean; className?: string }) {
   return <div className="grid min-w-0 content-start gap-0.5">
     <dt className="text-sm text-muted-foreground">{label}</dt>
-    <dd className={`font-mono text-lg font-medium tabular-nums [overflow-wrap:anywhere] ${className ?? ""}`}>{loading ? <Skeleton aria-label="Carregando valor" className="h-[1lh] w-3/4" /> : value}</dd>
-    {detail && !loading && <dd className="text-xs text-muted-foreground">{detail}</dd>}
+    <dd className={`text-lg font-medium tabular-nums [overflow-wrap:anywhere] ${className ?? ""}`}>{loading ? <Skeleton aria-label="Carregando valor" className="h-[1lh] w-3/4" /> : value}</dd>
+    {detail && <dd className="text-xs text-muted-foreground">{loading ? <Skeleton aria-hidden="true" className="h-[1lh] w-1/2" /> : detail}</dd>}
   </div>;
 }
 
@@ -201,6 +202,7 @@ function periodDays(from: string, to: string) {
 
 function formatPercent(basisPoints: bigint) {
   const absolute = basisPoints < 0n ? -basisPoints : basisPoints;
-  const value = `${absolute / 100n}${absolute % 100n ? `,${String(absolute % 100n).padStart(2, "0")}` : ""}`;
+  const tenths = (absolute + 5n) / 10n;
+  const value = `${tenths / 10n}${tenths % 10n ? `,${tenths % 10n}` : ""}`;
   return `${basisPoints < 0n ? "−" : ""}${value}`;
 }

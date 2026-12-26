@@ -100,7 +100,7 @@ test("Pluggy home shows the shared summary and charts for classified transaction
   const html = renderToStaticMarkup(createElement(PluggyDashboard, { from, to, snapshot: { ...data, overview } }));
   assert.match(html, /Resumo do período[\s\S]*Evolução diária/);
   assert.match(html, /Receitas[\s\S]*R\$\s2\.400,00/);
-  assert.match(html, /Despesas líquidas[\s\S]*R\$\s28,50/);
+  assert.match(html, /Despesas[\s\S]*R\$\s28,50/);
   assert.match(html, /Gastos por categoria[\s\S]*Streaming[\s\S]*Sem categoria/);
   assert.deepEqual(overview.categories, [
     { name: "Streaming", expenseMinor: "1850" }, { name: null, expenseMinor: "1000" },

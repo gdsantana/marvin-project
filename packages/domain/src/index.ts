@@ -205,6 +205,8 @@ function mergePortfolio(total: Portfolio, current: Portfolio) {
   }
 }
 
+const searchable = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
 export class FinanceService {
   constructor(private readonly repository: FinanceRepository) {}
 
@@ -419,7 +421,7 @@ export class FinanceService {
       if (purpose?.reserveNetPrincipalMinor !== undefined || purpose?.strategicNetPrincipalMinor !== undefined)
         fail("CONFLICT", "Use Corrigir posição para confirmar o principal líquido de cada finalidade.");
       if (latest && input.toPurpose === "strategic" && latest.byCategory[category] === undefined && !completePosition(account, latest))
-        fail("CONFLICT", "Confirme o saldo estratégico desta classe em Corrigir posição antes de devolver valores.");
+        fail("CONFLICT", "Confirme o saldo de longo prazo desta classe em Corrigir posição antes de devolver valores.");
       const byCategory = { ...(latest?.byCategory ?? account.openingInvestments) };
       const reserveByCategory = { ...purpose?.reserveByCategory };
       const liquidity = { ...purpose?.liquidity };
@@ -876,7 +878,11 @@ export class FinanceService {
 
   async listCategories(): Promise<Category[]> { return this.repository.transaction(tx => tx.categories.list()); }
 
-  async transactionHistory(from: string, to: string): Promise<Array<Omit<Transaction, "idempotencyKey"> & {
+  /**
+   * Filters look at the effective transaction, after corrections. An account matches either side of a transfer,
+   * and search ignores case and accents in description, counterparty and notes.
+   */
+  async transactionHistory(from: string, to: string, filter: { accountId?: UUID; categoryId?: UUID; search?: string } = {}): Promise<Array<Omit<Transaction, "idempotencyKey"> & {
     entries: Array<Entry & { accountName: string; accountType: Account["type"]; currency: string }>;
     allocations: Array<{ id?: UUID; categoryId: UUID | null; amountMinor: Minor; categoryName: string | null; categoryType: Category["type"] | null }>;
     revisions: Array<Pick<TransactionRevision, "id" | "revisionNumber" | "reason" | "actor" | "source" | "createdAt">>;
@@ -884,17 +890,22 @@ export class FinanceService {
     reversalOfTransactionId: UUID | null; reversedByTransactionIds: UUID[]; canReverse: boolean;
   }>> {
     return this.repository.transaction(async tx => {
+      if (filter.accountId) await this.requireAccount(tx, filter.accountId);
+      if (filter.categoryId && !await tx.categories.get(filter.categoryId)) return fail("NOT_FOUND", "Categoria não encontrada");
+      const search = filter.search ? searchable(filter.search.trim()) : "";
       const result = [];
       const linked = new Set((await tx.investments.events()).map(row => row.transferId));
       const allTransactions = await tx.transactions.list("0001-01-01", "9999-12-31");
       for (const transaction of allTransactions.filter(item => item.occurredOn >= from && item.occurredOn <= to)) {
         const revisions = await tx.revisions.listByTransaction(transaction.id);
         const effectiveMetadata = revisions.reduce((value, revision) => ({ ...value, ...revision.metadata }), transaction);
+        if (search && ![effectiveMetadata.description, effectiveMetadata.counterpartyName, effectiveMetadata.notes].some(text => text && searchable(text).includes(search))) continue;
         const entries = [];
         for (const entry of await tx.entries.listByTransaction(transaction.id)) {
           const account = await this.requireAccount(tx, entry.accountId);
           entries.push({ ...entry, accountName: account.name, accountType: account.type, currency: account.currency });
         }
+        if (filter.accountId && !entries.some(entry => entry.accountId === filter.accountId)) continue;
         const allocations: Array<{ id?: UUID; categoryId: UUID | null; amountMinor: Minor; categoryName: string | null; categoryType: Category["type"] | null }> = [];
         const allocationRevision = [...revisions].reverse().find(revision => revision.allocations !== null);
         for (const allocation of allocationRevision?.allocations ?? await tx.allocations.listByTransaction(transaction.id)) {
@@ -902,6 +913,7 @@ export class FinanceService {
           const allocationId = (allocation as { id?: unknown }).id;
           allocations.push({ ...(typeof allocationId === "string" ? { id: allocationId } : {}), categoryId: allocation.categoryId, amountMinor: allocation.amountMinor, categoryName: category?.name ?? null, categoryType: category?.type ?? null });
         }
+        if (filter.categoryId && !allocations.some(allocation => allocation.categoryId === filter.categoryId)) continue;
         const { idempotencyKey: _idempotencyKey, ...publicTransaction } = effectiveMetadata;
         const reversedByTransactionIds = allTransactions.filter(item => item.kind === "adjustment" && item.relatedTransactionId === transaction.id).map(item => item.id);
         const hasRefund = allTransactions.some(item => item.kind === "refund" && item.relatedTransactionId === transaction.id);

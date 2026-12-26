@@ -190,6 +190,10 @@ export const createStatementAdjustmentSchema = transactionMetadataSchema.extend(
 export type CreateStatementAdjustmentInput = z.infer<typeof createStatementAdjustmentSchema>;
 export const payStatementSchema = transactionMetadataSchema.extend({ statementId: idSchema, fromAccountId: idSchema, amountMinor: positiveMinorAmountSchema });
 export const reportQuerySchema = z.object({ from: dateSchema, to: dateSchema, currency: currencySchema.optional() }).refine(value => value.from <= value.to, { path: ["to"], message: "A data final deve ser igual ou posterior à inicial" });
+export const transactionFilterSchema = z.object({
+  accountId: idSchema.optional(), categoryId: idSchema.optional(), search: z.string().trim().min(1).max(100).optional(),
+});
+export type TransactionFilter = z.infer<typeof transactionFilterSchema>;
 export const idempotentRequestSchema = z.object({ idempotencyKey: idempotencyKeySchema });
 
 export const accountWithBalanceSchema = accountSchema.extend({
@@ -301,6 +305,7 @@ export const createdIdResponseSchemaEnvelope = responseSchema(createdIdResponseS
 export const institutionsResponseSchema = responseSchema(z.array(institutionSchema));
 export const accountsResponseSchema = responseSchema(z.array(accountWithBalanceSchema));
 export const categoriesResponseSchema = responseSchema(z.array(categorySchema));
+export const dashboardPreferencesResponseSchema = responseSchema(dashboardPreferencesSchema);
 export const transactionsResponseSchema = responseSchema(z.array(transactionResponseSchema));
 export const monthlyReportResponseSchema = responseSchema(monthlyReportSchema);
 export const spendingReportResponseSchema = responseSchema(spendingReportSchema);

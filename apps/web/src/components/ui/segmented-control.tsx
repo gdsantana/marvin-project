@@ -55,7 +55,7 @@ export function SegmentedControl<T extends string>({
       className="pointer-events-none absolute inset-y-0.5 left-0 rounded-md bg-background motion-safe:transition-[translate,width] motion-safe:duration-200 motion-safe:ease-out" />
     {items.map(item => {
       const content = <>{item.label}{item.count !== undefined &&
-        <span className="font-mono text-[10px] tabular-nums text-muted-foreground max-[379px]:hidden">{item.count}</span>}</>;
+        <span className="text-[10px] tabular-nums text-muted-foreground max-[379px]:hidden">{item.count}</span>}</>;
       const props = {
         disabled,
         "aria-label": item.accessibleLabel,

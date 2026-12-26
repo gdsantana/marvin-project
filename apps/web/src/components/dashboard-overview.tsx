@@ -2,22 +2,22 @@
 
 import { useListArrival } from "@/hooks/use-list-arrival";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, WalletIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
 import { useId, useRef, useState, type ReactNode } from "react";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
-import { DistributionDonut, MonthlyFinanceChart } from "./finance-charts";
+import { MonthlyFinanceChart } from "./finance-charts";
 import { investmentAccounts, InvestmentSummaryCards } from "./investment-overview";
-import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
-import { visibleTransactions } from "./transaction-list";
-import { magnitude } from "./finance-chart-data";
+import { CategorySkeleton, LineChartSkeleton, ListSkeleton, loadedFade } from "./workspace-skeleton";
+import { transactionAccounts, transactionAmount, transactionKindLabel, transactionTone, visibleTransactions } from "./transaction-list";
+import { CategorySpendingList, rankedSpending } from "./category-spending-list";
 import { DateRangeDialog, type DateRange } from "./date-range-select";
 import { financialReportPeriod, formatDate, formatCurrencyMinor, formatReportMonth, offsetReportMonth, reportPeriod, todayCivil, type ReportMonth, type ReportRange } from "@/components/finance-format";
 import type { CategoryReport } from "@finance/contracts";
-import { statementStatusLabel, type References, type ReportData, type TransactionOption } from "@/components/workspace-types";
+import { accountTypeLabel, dueStatements, statementStatusLabel, type References, type ReportData, type TransactionOption } from "@/components/workspace-types";
 
 export type DashboardSeriesPoint = Pick<ReportData, "from" | "to" | "incomeMinorByCurrency" | "expenseMinorByCurrency">;
 export type DashboardCategory = Pick<CategoryReport, "currency" | "categoryId" | "categoryName" | "expenseMinor">;
@@ -44,15 +44,13 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
   const balances = Object.entries(report?.balancesByCurrency ?? {});
   const incomes = Object.entries(report?.incomeMinorByCurrency ?? {});
   const expenses = Object.entries(report?.expenseMinorByCurrency ?? {});
-  const recent = [...visibleTransactions(references.transactions)].sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)).slice(0, 5);
+  const recent = [...visibleTransactions(references.transactions)].sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)).slice(0, 8);
   const pendingStatements = references.statements
     .map(statement => ({ ...statement, remaining: safeMinor(statement.remainingMinor ?? "0") }))
     .filter(statement => statement.remaining > 0n)
     .sort((a, b) => Number(b.status === "overdue") - Number(a.status === "overdue") || a.dueOn.localeCompare(b.dueOn));
-  const statementTotals = new Map<string, bigint>();
-  for (const { currency, remaining } of pendingStatements) {
-    statementTotals.set(currency, (statementTotals.get(currency) ?? 0n) + remaining);
-  }
+  const statementsDue = dueStatements(pendingStatements);
+  const laterStatements = pendingStatements.filter(statement => !statementsDue.includes(statement));
   const hasCard = references.accounts.some(account => account.type === "credit_card");
   const balanceDate = period.to;
   const today = todayCivil();
@@ -72,62 +70,71 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
       description={future ? "Ciclo futuro. Valores já registrados." : undefined} />
     <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
       analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
-
-    {report?.investments && <InvestmentSummaryCards investment={report.investments}
-      accounts={investmentAccounts(report.investments, references)} categories={references.categories}
-      csrf={csrf} refreshReport={refreshReport} />}
-
-    <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
-      <Card className="gap-1">
-        <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
-          <CardTitle><h2>Faturas a pagar</h2></CardTitle>
-          {hasCard && <DashboardLink href="/statements">Ver faturas</DashboardLink>}
-        </CardHeader>
-        <CardContent className="pb-3">
-          {referencesLoading ? <ListSkeleton rows={2} rowClassName="min-h-12" /> : pendingStatements.length ? <ul className="divide-y divide-border">
-            {pendingStatements.map(statement => <li key={statement.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
-              <div className="min-w-0">
-                <p className="break-words text-sm font-medium">{statement.cardAccountName}</p>
-                <p className={`text-xs ${statement.status === "overdue" ? "text-destructive" : "text-muted-foreground"}`}>
-                  {statement.status === "overdue" ? "Venceu em" : `${statementStatusLabel(statement.status)} · Vence em`} <time dateTime={statement.dueOn}>{formatDate(statement.dueOn)}</time>
-                </p>
-              </div>
-              <span className="break-words font-mono text-sm tabular-nums">{formatCurrencyMinor(statement.remaining.toString(), statement.currency)}</span>
-            </li>)}
-          </ul> : <p className="text-sm text-muted-foreground">{hasCard ? "Nenhuma fatura pendente." : "Cadastre um cartão para acompanhar suas faturas."}</p>}
-        </CardContent>
-        {statementTotals.size > 0 && <CardFooter className="mt-auto flex-wrap justify-between gap-x-3 gap-y-1 py-2.5">
-          <span className="text-sm font-medium">Total a pagar</span>
-          <div className="grid min-w-0 gap-1 text-right font-mono text-base font-medium tabular-nums">
-            {[...statementTotals].map(([currency, total]) => <span key={currency} className="break-words">{formatCurrencyMinor(total.toString(), currency)}</span>)}
-          </div>
-        </CardFooter>}
-      </Card>
+    <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
+      <div className="grid gap-3 sm:gap-4">
+        <Card className="gap-1">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
+            <CardTitle><h2>Faturas a pagar</h2></CardTitle>
+            {(hasCard || referencesLoading) && <DashboardLink href="/statements">Ver faturas</DashboardLink>}
+          </CardHeader>
+          <CardContent>
+            {referencesLoading ? <><ListSkeleton rows={2} rowClassName="min-h-[53px]" /><div aria-hidden="true" className="flex h-[31px] items-end justify-between border-t"><Skeleton className="h-4 w-12" /><Skeleton className="h-4 w-20" /></div></> : statementsDue.length ? <ul className="divide-y divide-border">
+              {statementsDue.map(statement => <li key={statement.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+                <div className="min-w-0">
+                  <p className="break-words text-sm font-medium">{statement.cardAccountName}</p>
+                  <p className={`text-xs ${statement.status === "overdue" ? "text-destructive" : "text-muted-foreground"}`}>
+                    {statement.status === "overdue" ? "Venceu em" : `${statementStatusLabel(statement.status)} · Vence em`} <time dateTime={statement.dueOn}>{formatDate(statement.dueOn)}</time>
+                  </p>
+                </div>
+                <span className="break-words text-sm tabular-nums">{formatCurrencyMinor(statement.remaining.toString(), statement.currency)}</span>
+              </li>)}
+            </ul> : <p className="text-sm text-muted-foreground">{hasCard ? "Nenhuma fatura pendente." : "Cadastre um cartão para acompanhar suas faturas."}</p>}
+            {statementsDue.length > 0 && <dl className="grid gap-1 border-t pt-2.5 text-sm">
+              <StatementTotals label="Total" statements={statementsDue} className="font-medium" />
+              {laterStatements.length > 0 && <StatementTotals label={laterStatements.length === 1 ? "Próxima fatura já lançada" : `${laterStatements.length} faturas seguintes`} statements={laterStatements} className="text-muted-foreground" />}
+            </dl>}
+          </CardContent>
+        </Card>
+        <Card className="gap-1">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
+            <CardTitle><h2>Saldos atuais</h2></CardTitle>
+            <DashboardLink href="/accounts">Ver contas</DashboardLink>
+          </CardHeader>
+          <CardContent>
+            {referencesLoading ? <ListSkeleton rows={4} rowClassName="min-h-[53px]" /> : references.accounts.length ? <ul className="divide-y divide-border">{references.accounts.map(account => <li key={account.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
+              <div className="min-w-0"><p className="truncate text-sm font-medium">{account.name}</p><p className="text-xs text-muted-foreground">{accountTypeLabel(account.type)}</p></div>
+              <span className={`max-w-[55%] text-right text-sm tabular-nums [overflow-wrap:anywhere] ${account.type !== "credit_card" && BigInt(account.balanceMinor) < 0n ? "text-destructive" : ""}`}>{formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
+            </li>)}</ul> : <EmptyPanel text="Adicione uma conta para acompanhar seus saldos." />}
+          </CardContent>
+        </Card>
+      </div>
       <Card className="gap-1">
         <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
           <CardTitle><h2>Últimas movimentações</h2></CardTitle>
           <DashboardLink href="/entries">Ver todas</DashboardLink>
         </CardHeader>
         <CardContent>
-          {referencesLoading ? <ListSkeleton rows={5} rowClassName="min-h-12" /> : recent.length ? <ul className="divide-y divide-border">{recent.map(transaction => <TransactionRow key={transaction.id} isNew={newTransactionIds.includes(transaction.id)} transaction={transaction} />)}</ul> : <EmptyPanel text="Seus lançamentos aparecerão aqui depois de registrados." />}
+          {referencesLoading ? <ListSkeleton rows={8} rowClassName="min-h-[53px]" /> : recent.length ? <ul className="divide-y divide-border">{recent.map(transaction => <TransactionRow key={transaction.id} isNew={newTransactionIds.includes(transaction.id)} transaction={transaction} />)}</ul> : <EmptyPanel text="Nenhum lançamento registrado." />}
         </CardContent>
       </Card>
     </div>
+    {report?.investments && <InvestmentSummaryCards investment={report.investments}
+      accounts={investmentAccounts(report.investments, references)} categories={references.categories}
+      csrf={csrf} refreshReport={refreshReport} />}
+  </div>;
+}
 
-    <Card>
-      <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
-        <CardTitle><h2>Saldos atuais</h2></CardTitle>
-        <DashboardLink href="/accounts">Ver contas</DashboardLink>
-      </CardHeader>
-      <CardContent>
-        {referencesLoading ? <ListSkeleton /> : references.accounts.length ? <ul className="divide-y divide-border">{references.accounts.map(account => <li key={account.id} className="flex min-w-0 items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate text-sm font-medium">{account.name}</p><p className="mt-1 text-xs text-muted-foreground">{account.type === "credit_card" ? "Cartão" : "Conta"}</p></div><strong className={`max-w-[48%] break-words text-right font-mono text-xs tabular-nums ${BigInt(account.balanceMinor) < 0n ? "text-destructive" : BigInt(account.balanceMinor) > 0n ? "text-success" : ""}`}>{formatCurrencyMinor(account.balanceMinor, account.currency)}</strong></li>)}</ul> : <EmptyPanel text="Adicione uma conta para acompanhar seus saldos." />}
-      </CardContent>
-    </Card>
+function StatementTotals({ label, statements, className }: { label: string; statements: { currency: string; remaining: bigint }[]; className?: string }) {
+  const totals = new Map<string, bigint>();
+  for (const { currency, remaining } of statements) totals.set(currency, (totals.get(currency) ?? 0n) + remaining);
+  return <div className={`flex flex-wrap justify-between gap-x-3 ${className ?? ""}`}>
+    <dt>{label}</dt>
+    {[...totals].map(([currency, total]) => <dd key={currency} className="tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(total.toString(), currency)}</dd>)}
   </div>;
 }
 
 function DashboardLink({ href, children }: { href: string; children: string }) {
-  return <Link href={href} className="inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline">{children}<ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link>;
+  return <Link href={href} className="inline-flex min-h-11 w-fit items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">{children}<ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link>;
 }
 
 type PeriodSelectProps = { label?: string; datesTooltip?: boolean } & (
@@ -213,7 +220,7 @@ function MonthlyBalanceChart({ series, financial, daily }: { series: DashboardSe
   return <div className="grid gap-5">
     {currencies.map(currency => {
       return <section key={currency} aria-label={`Evolução ${daily ? "diária" : financial ? "por ciclo" : "mensal"} em ${currency}`} className="min-w-0">
-        {currencies.length > 1 && <p className="mb-2 font-mono text-xs text-muted-foreground">{currency}</p>}
+        {currencies.length > 1 && <p className="mb-2 text-xs text-muted-foreground">{currency}</p>}
         <MonthlyFinanceChart series={series} currency={currency} variant="line" financial={financial} daily={daily} />
       </section>;
     })}
@@ -221,37 +228,16 @@ function MonthlyBalanceChart({ series, financial, daily }: { series: DashboardSe
   </div>;
 }
 
-const categoryColors = [
-  "var(--chart-2)", "var(--chart-income)", "var(--chart-3)", "var(--chart-expense)", "var(--chart-4)",
-  "#a78bfa", "#f472b6", "#a3e635", "#fb923c", "#38bdf8",
-];
-
 function CategoryDistribution({ categories }: { categories: DashboardCategory[] }) {
-  const expenses = categories.map(item => ({ ...item, amount: safeMinor(item.expenseMinor) })).filter(item => item.amount !== 0n);
-  const currencies = [...new Set(expenses.map(item => item.currency))].sort();
+  const currencies = [...new Set(rankedSpending(categories).length ? categories.map(item => item.currency) : [])].sort();
   if (!currencies.length) return <EmptyPanel text="Não há despesas por categoria neste período." />;
 
   return <div className="grid gap-4">
-    {currencies.map(currency => <CategoryDistributionChart key={currency} currency={currency} showCurrency={currencies.length > 1}
-      rows={expenses.filter(item => item.currency === currency)
-        .sort((a, b) => magnitude(a.amount) === magnitude(b.amount) ? 0 : magnitude(a.amount) > magnitude(b.amount) ? -1 : 1)}
-    />)}
+    {currencies.map(currency => <section key={currency} aria-label={`Gastos por categoria em ${currency}`}>
+      {currencies.length > 1 && <p className="mb-2 text-xs text-muted-foreground">{currency}</p>}
+      <CategorySpendingList rows={categories.filter(item => item.currency === currency)} currency={currency} limit={6} />
+    </section>)}
   </div>;
-}
-
-function CategoryDistributionChart({ rows, currency, showCurrency }: { rows: (DashboardCategory & { amount: bigint })[]; currency: string; showCurrency: boolean }) {
-  const segments = rows.map((item, index) => ({
-    id: item.categoryId ?? JSON.stringify(item.categoryName),
-    label: item.categoryName ?? "Sem categoria",
-    amountMinor: item.expenseMinor,
-    fill: categoryColors[index % categoryColors.length]!,
-  }));
-
-  return <section aria-label={`Gastos por categoria em ${currency}`}>
-    {showCurrency && <p className="mb-2 text-xs text-muted-foreground">{currency}</p>}
-    <DistributionDonut rows={segments} currency={currency} totalLabel="Total líquido" />
-    {rows.some(item => item.amount < 0n) && <p className="mt-2 text-xs text-muted-foreground">Os percentuais usam valores absolutos quando há categorias com saldo negativo por reembolsos.</p>}
-  </section>;
 }
 
 export function DashboardSummary({ balances, incomes, expenses, results, loading, reportError, periodStatus, balanceLabel, balanceCaption, description }: {
@@ -274,14 +260,14 @@ export function DashboardSummary({ balances, incomes, expenses, results, loading
       </div>
       <div className="grid min-w-0 gap-0.5">
         <p className="text-sm text-muted-foreground">Receitas</p>
-        <SummaryValues loading={loading} values={incomes} unavailable={reportError} className="text-lg text-primary" />
+        <SummaryValues loading={loading} values={incomes} unavailable={reportError} className="text-lg text-success" />
       </div>
       <div className="grid min-w-0 gap-0.5">
-        <p className="text-sm text-muted-foreground">Despesas líquidas</p>
+        <p className="text-sm text-muted-foreground">Despesas</p>
         <SummaryValues loading={loading} values={expenses} unavailable={reportError} className="text-lg text-destructive" />
       </div>
       <div className="grid min-w-0 gap-0.5">
-        <p className="text-sm text-muted-foreground">Resultado do período</p>
+        <p className="text-sm text-muted-foreground">Resultado</p>
         <SummaryValues loading={loading} values={results} unavailable={reportError} className="text-lg text-foreground" />
       </div>
     </CardContent>
@@ -296,9 +282,9 @@ export function DashboardCharts({ series, categories, financial = false, daily =
     <Card>
       <CardHeader>
         <CardTitle><h2>{seriesTitle}</h2></CardTitle>
-        {series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
+        {analyticsLoading ? <Skeleton aria-hidden="true" className="my-0.5 h-4 w-44" /> : series.length > 0 && <p className="text-sm text-muted-foreground">{formatDate(series[0]!.from)} a {formatDate(series[series.length - 1]!.to)}</p>}
       </CardHeader>
-      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <ChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <MonthlyBalanceChart series={series} financial={financial} daily={daily} />}</CardContent>
+      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <LineChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <div className={loadedFade}><MonthlyBalanceChart series={series} financial={financial} daily={daily} /></div>}</CardContent>
     </Card>
     <Card className="gap-1">
       <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
@@ -306,7 +292,7 @@ export function DashboardCharts({ series, categories, financial = false, daily =
         {categoryLink && <DashboardLink href={categoryLink}>Ver relatório</DashboardLink>}
       </CardHeader>
       <CardContent className="@container">
-        {analyticsLoading ? <ChartSkeleton donut /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <CategoryDistribution categories={categories} />}
+        {analyticsLoading ? <CategorySkeleton /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <div className={loadedFade}><CategoryDistribution categories={categories} /></div>}
       </CardContent>
     </Card>
   </div>;
@@ -320,16 +306,16 @@ function SummaryValues({ values, unavailable, className, loading }: { loading: b
   if (loading) return <div role="status" className={className}><span className="sr-only">Carregando indicador</span><Skeleton aria-hidden="true" className="h-[1lh] w-3/4" /></div>;
   if (unavailable) return <p className={`${className} text-muted-foreground`}>—<span className="sr-only">Indisponível</span></p>;
   if (!values.length) return <p className={`${className} text-muted-foreground`}>—<span className="sr-only">Sem movimentações</span></p>;
-  return <div className="grid min-w-0 gap-1">{values.map(([currency, amount]) => <p key={currency} className={`[overflow-wrap:anywhere] font-mono font-medium tracking-tight tabular-nums ${className}`}>{formatCurrencyMinor(amount, currency)}</p>)}</div>;
+  return <div className="grid min-w-0 gap-1">{values.map(([currency, amount]) => <p key={currency} className={`[overflow-wrap:anywhere] font-medium tracking-tight tabular-nums ${className}`}>{formatCurrencyMinor(amount, currency)}</p>)}</div>;
 }
 
 function TransactionRow({ transaction, isNew }: { transaction: TransactionOption; isNew: boolean }) {
-  const isIncome = transaction.kind === "income";
-  const amounts = transaction.entries?.map(entry => formatCurrencyMinor(entry.amountMinor, entry.currency)).join(" · ") ?? "";
-  const kind = transaction.kind === "investment" ? "Investimento" : transaction.kind === "income" ? "Receita" : transaction.kind === "expense" ? "Despesa" : transaction.kind === "transfer" ? "Transferência" : transaction.kind === "refund" ? "Estorno" : transaction.kind;
+  const amount = transactionAmount(transaction);
+  const category = transaction.allocations?.find(item => item.categoryName)?.categoryName;
+  const detail = [formatDate(transaction.occurredOn), category ?? transactionKindLabel(transaction), transactionAccounts(transaction)].filter(Boolean).join(" · ");
   return <li data-transaction-id={transaction.id} className={`flex min-w-0 items-center justify-between gap-3 py-2 ${isNew ? "new-transaction" : ""}`}>
-    <div className="flex min-w-0 items-center gap-3"><span className={`flex size-9 shrink-0 items-center justify-center rounded-full bg-muted ${isIncome ? "text-primary" : "text-muted-foreground"}`}><WalletIcon aria-hidden="true" className="size-4" /></span><div className="min-w-0"><p className="truncate text-sm font-medium">{transaction.description}</p><p className="mt-1 truncate text-[11px] text-muted-foreground">{formatDate(transaction.occurredOn)} · {kind}</p></div></div>
-    {amounts && <span className={`max-w-[44%] break-words text-right font-mono text-xs tabular-nums ${isIncome ? "text-primary" : transaction.kind === "expense" ? "text-destructive" : "text-foreground"}`}>{amounts}</span>}
+    <div className="min-w-0"><p className="truncate text-sm font-medium">{transaction.description}</p><p className="truncate text-xs text-muted-foreground">{detail}</p></div>
+    {amount && <span className={`max-w-[44%] shrink-0 text-right text-sm tabular-nums [overflow-wrap:anywhere] ${transactionTone(transaction)}`}>{amount}</span>}
   </li>;
 }
 

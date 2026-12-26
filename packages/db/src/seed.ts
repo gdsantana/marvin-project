@@ -26,6 +26,17 @@ export async function seedDevelopment(service: FinanceService, now = new Date())
     accounts[`${bank}-card`] = await service.createAccount({ ...common, name: `Cartão ${bank}`, type: "credit_card", openingBalanceMinor: 0n, cardSettings: { creditLimitMinor: 1000000n, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, `dev-seed-v1-account-${bank}-card`);
   }
 
+  const brokerId = await service.createInstitution({ name: "XP" }, "dev-seed-v1-institution-XP");
+  accounts["XP-investment"] = await service.createAccount({
+    name: "Carteira XP", type: "investment", institutionId: brokerId, currency: "BRL", openingDate, openingBalanceMinor: 42000n,
+    openingInvestments: { fixed_income: "1450000", stocks: "480000", real_estate_funds: "325000" },
+    openingReserveByCategory: { fixed_income: "900000" },
+  }, "dev-seed-v1-account-XP-investment", "manual");
+  await service.configureReserve({
+    goalMinor: null, goalMonths: 6, version: null,
+    essentialCategoryIds: ["Alimentação", "Mercado", "Transporte", "Saúde", "Moradia"].map(name => categories[name]!),
+  }, "dev-seed-v1-reserve", "manual");
+
   // Reproduce an existing card whose opening debt has yet to be linked to an invoice.
   await service.correctOpeningBalance({
     accountId: accounts["Nubank-card"]!, expectedOpeningBalanceMinor: "0", openingBalanceMinor: "-80000",
@@ -53,6 +64,8 @@ export async function seedDevelopment(service: FinanceService, now = new Date())
       const amountMinor = variedAmount(amount);
       await service.createExpense({ ...metadata, occurredOn: date(day), description, accountId: accounts[account]!, amountMinor, paymentMethod: "pix", allocations: [{ categoryId: categories[category]!, amountMinor }] }, key(name));
     }
+
+    await service.createTransfer({ ...metadata, occurredOn: date(10), description: "Aporte mensal fictício", fromAccountId: accounts["Nubank-checking"]!, toAccountId: accounts["XP-investment"]!, amountMinor: "150000" }, key("investment-transfer"));
 
     for (const [name, account, amount, category, description, installments, day] of [
       ["food", "Nubank-card", "12990", "Alimentação", "Restaurante fictício", 1, 12],

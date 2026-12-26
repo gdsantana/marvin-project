@@ -54,7 +54,7 @@ pnpm install
 
 Para configurar o banco, aplicar migrations e criar a conta proprietária, siga o [guia de desenvolvimento local](docs/deployment.md#postgresql-para-desenvolvimento-local). Depois, inicie a interface com `pnpm dev:web`; para iniciar o servidor MCP em outro terminal, use `pnpm dev:mcp`.
 
-`pnpm db:seed` substitui os dados financeiros locais por dados fictícios e preserva o login e as sessões. O Cartão Nubank fica com R$ 800,00 de dívida inicial disponível para vincular em **Faturas**. A fatura aberta do Cartão Itaú inclui R$ 300,00 registrados como **Ajuste de fatura**.
+`pnpm db:seed` substitui os dados financeiros locais por dados fictícios e preserva o login e as sessões. O Cartão Nubank fica com R$ 800,00 de dívida inicial disponível para vincular em **Faturas**. A fatura aberta do Cartão Itaú inclui R$ 300,00 registrados como **Ajuste de fatura**. A **Carteira XP** começa com R$ 420,00 em caixa e R$ 22.550,00 aplicados em renda fixa, ações e fundos imobiliários, dos quais R$ 9.000,00 formam a reserva de emergência, e recebe um aporte de R$ 1.500,00 por mês.
 
 Em **Investimentos**, clique em **Patrimônio líquido** para consultar a composição e os demais saldos. O seletor de conta filtra o total investido, a distribuição por classe e as abas. O patrimônio líquido, a conta corrente com poupança e a reserva de emergência continuam consolidados. Alterne a finalidade no título do gráfico para ver a distribuição de cada carteira.
 
@@ -78,7 +78,7 @@ A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runti
 
 ### Reserva de emergência
 
-Em **Investimentos → Outras operações → Cadastrar conta**, informe o caixa separado dos valores aplicados. Escolha carteira estratégica, reserva de emergência ou distribuição personalizada. Na divisão personalizada, o total da classe já inclui a parcela reservada.
+Em **Investimentos → Outras operações → Cadastrar conta**, informe o caixa separado dos valores aplicados. Escolha carteira de longo prazo, reserva de emergência ou distribuição personalizada. Na divisão personalizada, o total da classe já inclui a parcela reservada.
 
 Para um valor existente, abra **Configurar reserva → Composição da reserva**, selecione a conta, o destino e a classe. Informe parte do saldo ou escolha **Usar total**. A operação mantém o total aplicado e o caixa. Se outra sessão alterar a posição, clique em **Recarregar posição**, confira a data e o saldo e informe o valor novamente. Em contas com lotes, selecione a conta e use **Posições → classe do ativo → Reclassificar**. Se houver principal líquido informado, confira a divisão em **Corrigir posição**.
 

@@ -17,7 +17,8 @@ import { investmentCategoryLabels } from "./investment-categories";
 import type { CategoryOption } from "./workspace-types";
 
 const money = (value: string | null) => value === null ? "Não informado" : formatCurrencyMinor(value, "BRL");
-const decimal = (value: string) => majorInputFromMinor(value).replace(/,00$/, "");
+// Truncate to one decimal so an incomplete goal never reads as 100%.
+const decimal = (value: string) => majorInputFromMinor((BigInt(value) / 10n * 10n).toString()).replace(/,00$|0$/, "");
 
 export function EmergencyReserve({ investment, accounts, categories, csrf, refreshReport, selectedId }: {
   selectedId?: string;
@@ -87,7 +88,7 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
     </CardHeader>
     <CardContent className="grid min-w-0 gap-4 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <strong className="font-semibold tracking-tight tabular-nums text-[clamp(1.75rem,2.2vw,2.25rem)] leading-tight">{money(portfolio.reserve.amountMinor)}</strong>
+        <strong className="font-semibold tracking-tight tabular-nums text-2xl leading-tight">{money(portfolio.reserve.amountMinor)}</strong>
         {portfolio.incomplete && <span className="text-muted-foreground">Total parcial</span>}
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-2 font-medium tabular-nums">
@@ -98,7 +99,7 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
       </div>
       {progress !== null && <progress aria-label="Progresso da reserva" max={10000}
         value={Number(BigInt(progress) > 10000n ? 10000n : BigInt(progress))}
-        className="h-2.5 w-full overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary" />}
+        className="h-2.5 w-full overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-chart-1 [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-chart-1" />}
       <dl className="grid grid-cols-2 gap-4 tabular-nums">
         <div><dt className="text-muted-foreground">Meta</dt>
           <dd className="font-semibold">{target !== null ? money(target.toString()) : settings.goalMonths ? `${settings.goalMonths} ${settings.goalMonths === 1 ? "mês" : "meses"}` : "Sem meta"}</dd></div>

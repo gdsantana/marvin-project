@@ -113,7 +113,7 @@ export function PluggyDashboard({ from, to, snapshot, loading = false, error = f
           <ul className="divide-y divide-border">{available.map(account =>
             <li key={`${account.connectionId}:${account.externalAccountId}`} className="flex min-w-0 items-baseline justify-between gap-3 py-3">
               <span className="min-w-0 break-words text-sm font-medium">{account.name}</span>
-              <span className="max-w-[48%] break-words text-right font-mono text-xs tabular-nums">{account.balanceMinor === null
+              <span className="max-w-[48%] break-words text-right text-xs tabular-nums">{account.balanceMinor === null
                 ? "Saldo indisponível" : formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
             </li>)}</ul>
         </CardContent>
@@ -140,7 +140,7 @@ function PluggyAccountCard({ account }: { account: PluggySnapshotAccount }) {
     <CardHeader className="gap-1 border-b border-border">
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <CardTitle><h3 className="break-words">{account.name}</h3></CardTitle>
-        <p className="min-w-0 break-words font-mono tabular-nums">{available && account.balanceMinor !== null
+        <p className="min-w-0 break-words tabular-nums">{available && account.balanceMinor !== null
           ? <><span className="sr-only">{card ? "Saldo do cartão" : "Saldo da conta"} </span>{formatCurrencyMinor(account.balanceMinor, account.currency)}</>
           : <span className="font-sans text-muted-foreground">Saldo indisponível</span>}</p>
       </div>
@@ -180,6 +180,6 @@ function PluggyMovementRow({ transaction, currency, accountName }: { transaction
         {transaction.status === "unknown" && " · Situação não informada"}
       </p>
     </div>
-    <span className="min-w-0 break-words font-mono text-sm tabular-nums">{formatCurrencyMinor(transaction.amountMinor, currency)}</span>
+    <span className="min-w-0 break-words text-sm tabular-nums">{formatCurrencyMinor(transaction.amountMinor, currency)}</span>
   </li>;
 }

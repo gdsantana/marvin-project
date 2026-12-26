@@ -13,13 +13,26 @@ Os tokens ficam em `apps/web/src/app/globals.css`. Os componentes de interface u
 | background | #09090b | Fundo |
 | card | #121215 | Cartões |
 | surface | #18181b | Superfícies internas |
-| primary e success | #4edea3 | Destaque e entradas |
+| primary e ring | #fafafa | Item ativo, links e foco |
+| success | #4edea3 | Valores de entrada e resultado positivo |
 | destructive | #ffb2b7 | Valores de saída e erros |
 | chart-income | #10b981 | Séries de entradas |
 | chart-expense | #e11d48 | Séries de saídas |
+| chart-1 a chart-4 | #3987e5, #d95926, #9085e9, #c98500 | Categorias em gráficos, nesta ordem |
 | border | #27272a | Divisórias |
 
-Geist Variable é a fonte de interface; JetBrains Mono Variable é usada em valores e metadados. O raio base é 12 px. A ação padrão usa fundo claro, conforme as ações principais desktop no Figma.
+Geist Variable é a única fonte da interface; valores usam `tabular-nums` para alinhar colunas. O raio base é 12 px. A ação padrão usa fundo claro, conforme as ações principais desktop no Figma.
+
+## Regras de conteúdo
+
+- Verde indica só dinheiro que entra ou resultado positivo; vermelho, despesa em resumos, atraso e erro. Não use essas cores para categorias, links, foco, item ativo ou progresso. Na identidade da marca, o verde fica restrito ao logotipo.
+- Compare categorias com barras em ordem de valor. Reserve a rosca para poucas partes de um total.
+- Mostre estado, ícone ou selo só quando ele muda o que a pessoa faz. "Precisa revisar" aparece; "Confirmado", não.
+- Mostre o mesmo dado uma vez por tela. Transferência tem um valor e "Origem → Destino".
+- Dinheiro sempre com `R$` e centavos; percentuais com uma casa decimal.
+- Escreva para quem usa: "Despesas previstas", "Marcar como paga". Termos internos, como idempotência ou saldo derivado, ficam na documentação.
+
+Os motivos e as referências estão na [revisão da interface](revisao-interface-e-mcp.md).
 
 ## Botões e seletores
 

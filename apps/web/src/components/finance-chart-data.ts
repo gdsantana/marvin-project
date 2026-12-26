@@ -30,6 +30,22 @@ export function monthlyChartData(series: FinanceSeriesPoint[], currency: string,
   };
 }
 
+/** Round axis values in minor units, always including zero. */
+export function monthlyTicks(rows: { incomeMinor: string; expenseMinor: string }[]) {
+  const values = [0n, ...rows.flatMap(row => [BigInt(row.incomeMinor), BigInt(row.expenseMinor)])];
+  const min = values.reduce((a, b) => a < b ? a : b);
+  const max = values.reduce((a, b) => a > b ? a : b);
+  const rough = (max - min) / 4n;
+  let power = 100n;
+  while (power * 10n <= rough) power *= 10n;
+  const step = [10n, 20n, 25n, 50n, 100n].map(factor => power * factor / 10n).find(value => value >= rough)!;
+  const ticks: bigint[] = [];
+  for (let tick = -((-min + step - 1n) / step) * step; ; tick += step) {
+    ticks.push(tick);
+    if (tick >= max) return ticks;
+  }
+}
+
 export function amountChartData(rows: { label: string; amountMinor: string; fill?: string }[]) {
   const maximum = rows.reduce((max, row) => magnitude(BigInt(row.amountMinor)) > max ? magnitude(BigInt(row.amountMinor)) : max, 0n);
   return rows.map(row => ({ ...row, value: chartCoordinate(BigInt(row.amountMinor), maximum) }));

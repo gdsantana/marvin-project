@@ -127,7 +127,7 @@ const { tmpdir } = require("node:os");
   assert.equal(await page.getByLabel("Forma de pagamento",{exact:true}).inputValue(),"debit");
   noAccounts=true;
   await page.reload();
-  await page.getByRole("link",{name:"Adicionar conta",exact:true}).waitFor();
+  await page.getByRole("link",{name:"Ir para configurações",exact:true}).waitFor();
   assert.equal(await page.getByRole("button",{name:"Revisar transação",exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log("PASS",width,"preserved inputs, disclosure, single allocation, review/edit/save, idempotency key, empty accounts, no overflow");
