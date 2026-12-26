@@ -33,10 +33,15 @@ export function useReportDetails(range: ReportRange, { from, to }: Period, reloa
 
   useEffect(() => {
     const path = reportDetailsPath(range, { from, to });
-    if (takeInitial?.(path)) return;
+    const before = previousCategoryPeriod(range, from);
+    const ready = initial?.(path) as ReportDetailsResponse | undefined;
+    if (takeInitial?.(path)) {
+      if (ready) setResult(current => current?.scope === scope ? current : { scope, data: readDetails(ready, before) });
+      setFailed(undefined);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
-    const before = previousCategoryPeriod(range, from);
     const load = async () => {
       const response = await request(path, { cache: "no-store", signal });
       if (response.status === 401 && !signal.aborted) router.replace("/login");

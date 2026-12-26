@@ -83,6 +83,8 @@ export function filterTransactions(rows: TransactionOption[], { query = "", filt
   }).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
 }
 
+export const transactionsUnavailableText = "Não foi possível carregar os lançamentos.";
+
 export function TransactionList({ loading = false, initialCategoryId = "", rows, newTransactionIds = [], empty = "Seus lançamentos aparecerão aqui depois de registrados.", transactionActions }: Props) {
   const listRoot = useListArrival(newTransactionIds);
   // The list is rendered twice (cards and table), so "#transaction-<id>" links resolve to the visible copy.

@@ -45,7 +45,12 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
   const key = `${query}:${reloadToken}:${retry}`;
 
   useEffect(() => {
-    if (takeInitial?.(query)) return;
+    const ready = initial?.(query) as { data: SpendingReport } | undefined;
+    if (takeInitial?.(query)) {
+      if (ready) setResult(current => current?.query === query ? current : { key, query, data: ready.data });
+      setError(false);
+      return;
+    }
     const controller = new AbortController();
     setError(false);
     request(query, { cache: "no-store", signal: controller.signal })

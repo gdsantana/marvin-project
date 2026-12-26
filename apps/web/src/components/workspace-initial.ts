@@ -10,7 +10,8 @@ const used = new WeakSet<object>();
 
 /**
  * Answers prepared by the server. A component starts with `initial(path)` as its state, and its first load is
- * skipped when `takeInitial(path)` says that the state already holds the answer. Each answer serves once.
+ * skipped when `takeInitial(path)` says that the state already holds the answer. Each answer serves once. A component
+ * that may mount with another period or account must read it before taking it, because its state started without it.
  */
 export function withInitialLoad(base: WorkspaceClient, initial: Record<string, unknown> | null) {
   const answers = new Map(initial && !used.has(initial) ? Object.entries(initial) : []);

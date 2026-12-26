@@ -12,7 +12,7 @@ import { resultRows, shownRange, type ResultInterval } from "./reports-data";
 import { investmentAccounts } from "./investment-accounts";
 import { InvestmentSummaryCards } from "./investment-overview";
 import { CategorySkeleton, ListSkeleton, loadedFade, SeriesChartSkeleton } from "./workspace-skeleton";
-import { transactionAccounts, transactionAmount, transactionKindLabel, transactionTone, visibleTransactions } from "./transaction-list";
+import { transactionAccounts, transactionAmount, transactionKindLabel, transactionsUnavailableText, transactionTone, visibleTransactions } from "./transaction-list";
 import { CategorySpendingList, rankedSpending } from "./category-spending-list";
 import type { DateRange } from "./date-range-select";
 import { formatDate, formatCurrencyMinor, todayCivil } from "@/components/finance-format";
@@ -27,6 +27,8 @@ export type DashboardOverviewProps = {
   csrf?: string;
   refreshReport?: () => void;
   referencesLoading?: boolean;
+  transactionsLoading?: boolean;
+  transactionsUnavailable?: boolean;
   references: References;
   newTransactionIds?: string[];
   report: ReportData | null;
@@ -40,7 +42,7 @@ export type DashboardOverviewProps = {
   financial?: boolean;
 };
 
-export function DashboardOverview({ csrf, refreshReport, referencesLoading = false, newTransactionIds = [], references, report, reportError, series, categories, analyticsLoading, analyticsUnavailable, period, periodStatus, financial = false }: DashboardOverviewProps) {
+export function DashboardOverview({ csrf, refreshReport, referencesLoading = false, transactionsLoading = false, transactionsUnavailable = false, newTransactionIds = [], references, report, reportError, series, categories, analyticsLoading, analyticsUnavailable, period, periodStatus, financial = false }: DashboardOverviewProps) {
   const listRoot = useListArrival(newTransactionIds);
   const balances = Object.entries(report?.balancesByCurrency ?? {});
   const incomes = Object.entries(report?.incomeMinorByCurrency ?? {});
@@ -115,7 +117,7 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
           <DashboardLink href="/entries">Ver todas</DashboardLink>
         </CardHeader>
         <CardContent>
-          {referencesLoading ? <ListSkeleton rows={8} rowClassName="min-h-[53px]" /> : recent.length ? <ul className="divide-y divide-border">{recent.map(transaction => <TransactionRow key={transaction.id} isNew={newTransactionIds.includes(transaction.id)} transaction={transaction} />)}</ul> : <EmptyPanel text="Nenhum lançamento registrado." />}
+          {referencesLoading || transactionsLoading ? <ListSkeleton rows={8} rowClassName="min-h-[53px]" /> : transactionsUnavailable ? <EmptyPanel text={transactionsUnavailableText} /> : recent.length ? <ul className="divide-y divide-border">{recent.map(transaction => <TransactionRow key={transaction.id} isNew={newTransactionIds.includes(transaction.id)} transaction={transaction} />)}</ul> : <EmptyPanel text="Nenhum lançamento registrado." />}
         </CardContent>
       </Card>
     </div>
