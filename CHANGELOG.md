@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.14.0](https://github.com/gdsantana/marvin-project/compare/v0.13.0...v0.14.0) (2026-12-26)
+
+
+### Features
+
+* **landing:** gráfico animado no Hero e novas transições ([#73](https://github.com/gdsantana/marvin-project/issues/73)) ([ef76b03](https://github.com/gdsantana/marvin-project/commit/ef76b03ad58b19f7040b3e954ef634f29b8998b7))
+* **web,mcp:** simplify the finance dashboard and close MCP read gaps ([#74](https://github.com/gdsantana/marvin-project/issues/74)) ([ca1e75c](https://github.com/gdsantana/marvin-project/commit/ca1e75c36a1132f8bb889f7d2aced6cab593f949))
+* **web:** add richer reports with transactions by category ([#71](https://github.com/gdsantana/marvin-project/issues/71)) ([fd2c84f](https://github.com/gdsantana/marvin-project/commit/fd2c84f1eeca1c691d027cfa8c0efd443425c198)), closes [#32](https://github.com/gdsantana/marvin-project/issues/32)
+* **web:** use the reports monthly chart on the overview ([#75](https://github.com/gdsantana/marvin-project/issues/75)) ([af3de4c](https://github.com/gdsantana/marvin-project/commit/af3de4c583feddb0536b89685eb0bb6758bc8dba))
+
+
+### Bug Fixes
+
+* **web:** keep chart colors and ids stable when reloading reports and investments ([878ab53](https://github.com/gdsantana/marvin-project/commit/878ab5393ad299d7cbf4a50e1b0dc21044d28fbd))
+* **web:** prevent segmented control scrollbars and align selectors ([e88f40d](https://github.com/gdsantana/marvin-project/commit/e88f40d4725cf4d5dad2a22ee2daf7157e30e983))
+
+
+### Performance Improvements
+
+* **web,mcp:** load screens and analyses in bulk with fewer calls ([#76](https://github.com/gdsantana/marvin-project/issues/76)) ([101b949](https://github.com/gdsantana/marvin-project/commit/101b949b0c4e0c25c070ee7a72cd80570a5e72a2))
+
 ## [0.13.0](https://github.com/gdsantana/marvin-project/compare/v0.12.0...v0.13.0) (2026-12-17)
 
 
