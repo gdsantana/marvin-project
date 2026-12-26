@@ -81,7 +81,7 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
         <CardHeader><CardTitle>{accountId ? <h2>Gastos por meio de pagamento</h2> : <h3>Gastos por meio de pagamento</h3>}</CardTitle><CardDescription>Valor bruto, antes de reembolsos.</CardDescription></CardHeader>
         <CardContent className="@container" aria-busy={loading}>
           {total > 0n || loading ? <div className="grid items-center gap-3 @min-[22rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            {loading ? <DonutSkeleton /> : <div className={loadedFade}><Donut highlight={highlight} rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact /></div>}
+            {loading ? <DonutSkeleton /> : <Donut highlight={highlight} rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact />}
             {loading ? <ListSkeleton compact rows={4} className="gap-3" rowClassName="h-5 min-h-5 py-0" /> : <ul className={`grid gap-3 text-sm ${loadedFade}`}>
               {methods.map((row, index) => {
                 const textOpacity = chartTextOpacity(highlight.isDimmed(index));
