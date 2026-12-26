@@ -6,7 +6,7 @@ import { useWorkspaceClient } from "./workspace-client";
 import Link from "next/link";
 import { ArrowLeftIcon } from "lucide-react";
 import dynamic from "next/dynamic";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CreateCategoryInput, CategoryReport, DashboardPreferences } from "@finance/contracts";
 import { defaultDashboardPreferences, investmentCategories, recentTransactionCount } from "@finance/contracts/panel";
 import { loadContracts, readAnswer } from "@/lib/contract-schemas";
@@ -41,7 +41,8 @@ import { financialReportPeriod, isCivilDate, formatCurrencyMinor, formatDate, pa
 
 // One block per screen, with everything it draws. A block per chart would make React hold each of them back for 300 ms.
 const DashboardOverview = dynamic(() => import("./dashboard-overview").then(module => module.DashboardOverview), { loading: () => <ListSkeleton rows={6} /> });
-const InvestmentOverview = dynamic(() => import("./investment-overview").then(module => module.InvestmentOverview), { loading: () => <ListSkeleton rows={6} /> });
+// Not next/dynamic: while its code loads, React loses the level it adds to the tree, and every useId here would differ from the server.
+const InvestmentOverview = lazy(() => import("./investment-overview").then(module => ({ default: module.InvestmentOverview })));
 const ExpenseDonutChart = dynamic(() => import("./finance-charts").then(module => module.ExpenseDonutChart), { loading: () => <DonutSkeleton /> });
 const ActionDialog = dynamic(() => import("./action-dialog").then(module => module.ActionDialog));
 const PluggyDashboard = dynamic(() => import("./pluggy-dashboard").then(module => module.PluggyDashboard), { loading: () => <ListSkeleton /> });
@@ -516,12 +517,12 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         ]} onRetry={() => dataError === "failed" ? setReloadToken(value => value + 1) : setReportReload(value => value + 1)} />}
         {message && !form && <Alert role="status" className="mb-5"><AlertDescription>{message}</AlertDescription></Alert>}
         {!showingPluggy && showReport && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
-        {section === "investments" && authenticated && (!reportError || currentReport) && <InvestmentOverview
+        {section === "investments" && authenticated && (!reportError || currentReport) && <Suspense fallback={<ListSkeleton rows={6} />}><InvestmentOverview
           refreshReport={() => setReportReload(value => value + 1)}
           investment={currentReport?.investments} references={references} csrf={csrf} reloadToken={reloadToken} to={currentReport?.to ?? reportPeriod(range).to}
           loading={!currentReport} createDisabled={!hasData || dataLoading || Boolean(dataError)}
           accountId={investmentId} from={currentReport?.from ?? reportPeriod(range).from}
-        />}
+        /></Suspense>}
         {section === "settings" && <FinancialCycleSettings key={preferences.cycleStartDay} startDay={preferences.cycleStartDay} accounts={references.accounts}
           disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
         {section === "settings" && authenticated && !localDemo && <PluggySettingsPanel
