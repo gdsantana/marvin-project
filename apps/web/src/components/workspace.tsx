@@ -27,7 +27,7 @@ import { useWorkspacePluggy } from "./workspace-pluggy";
 import { InvestmentAccountFilter } from "./investment-accounts";
 import { readCategoryAllocations } from "./transaction-form-data";
 import type { DateRange } from "./date-range-select";
-import { TransactionList, transactionsUnavailableText } from "./transaction-list";
+import { TransactionList } from "./transaction-list";
 import { FinancialCycleSettings } from "./financial-cycle-settings";
 import { PluggySettingsPanel } from "./pluggy-settings";
 import { SpendingBreakdown } from "./spending-breakdown";
@@ -567,7 +567,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           </div> : <AccountSection loading={referencesLoading} references={references} />)}
           {section === "cards" && <CardSection loading={referencesLoading} references={references} />}
           {section === "entries" && <>
-            <TransactionList key={entryCategory} initialCategoryId={entryCategory} loading={historyLoading} newTransactionIds={newTransactionIds} rows={historyUnavailable ? [] : references.transactions} empty={historyUnavailable ? transactionsUnavailableText : undefined} transactionActions={{ correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
+            <TransactionList key={entryCategory} initialCategoryId={entryCategory} loading={historyLoading} newTransactionIds={newTransactionIds} rows={historyUnavailable ? [] : references.transactions} unavailable={historyUnavailable} transactionActions={{ correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
             <ExpenseForecasts loading={historyLoading} forecasts={forecasts} references={references} setForm={setForm} onRealize={forecast => openForecastAction("realizeForecast", forecast)} onCancel={forecast => openForecastAction("cancelForecast", forecast)} />
           </>}
           {section === "statements" && <StatementSection loading={historyLoading} rows={references.statements} period={historyPeriod} onStatementAction={openStatementAction} onAdjust={() => { setMessage(""); setForm("statementAdjustment"); }} />}
