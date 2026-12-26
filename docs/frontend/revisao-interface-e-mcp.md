@@ -8,23 +8,23 @@ Os sites de produto estavam bloqueados pela rede do ambiente. As referências ma
 
 | Produto | O que mostra primeiro | O que aproveitamos |
 | --- | --- | --- |
-| [Organizze](https://ajuda.organizze.com.br/hc/pt-br/sections/6106034604947-Vis%C3%A3o-geral) † | Saldo geral, contas a pagar e a receber, maiores gastos do mês, cartões com fatura e limite | Contas a pagar antes de gráficos; maiores gastos em ordem; cartão com fatura e limite |
+| [Organizze](https://ajuda.organizze.com.br/hc/pt-br/sections/6106034604947-Vis%C3%A3o-geral) † | Saldo geral, contas a pagar e a receber, maiores gastos do mês, cartões com fatura e limite | Maiores gastos em ordem; cartão com fatura e limite |
 | [Mobills](https://blog.mobills.com.br/saldo-no-mobills/) † | Saldo atual separado do previsto; despesa pendente ou efetivada | "Despesas previstas", "Pendentes" e "Marcar como paga" |
 | [Copilot Money](https://help.copilot.money/en/articles/6045480-dashboard-tab-overview) † | Quanto ainda pode gastar, itens a revisar, próximos vencimentos, resultado do mês | O início responde "o que vence e o que mudou" |
 | [Monarch](https://help.monarch.com/hc/en-us/articles/360058127551-Customize-Your-Dashboard) † | Blocos configuráveis de orçamento e patrimônio | Nada nesta entrega |
-| [Actual Budget](https://actualbudget.org/docs/reports/) † | Patrimônio, fluxo de caixa e análise de gastos em relatórios | Análise fica em Relatórios, não repetida no Início |
+| [Actual Budget](https://actualbudget.org/docs/reports/) † | Patrimônio, fluxo de caixa e análise de gastos em relatórios | Análise detalhada fica em Relatórios; o Início mostra só evolução e gastos por categoria |
 
 Sobre padrões de interface genérica gerada por IA: [60 signs of AI slop](https://supercharge.design/blog/60-signs-of-ai-slop-in-ui-design) †, [Spot the slop](https://world.hey.com/kostac/spot-the-slop-a-ui-designer-s-guide-to-fixing-ai-defaults-4c448c9c) † e a lista do pacote npm `pixelslop` 0.3.8, da qual lemos títulos e primeiras linhas.
 
 ## Critério
 
-Um bom painel financeiro responde, nesta ordem: quanto tenho, o que preciso pagar, o que mudou e para onde foi o dinheiro. Tratamos como excesso todo elemento que ocupa espaço sem ajudar a responder.
+Um bom painel financeiro responde, nesta ordem: quanto tenho, como o dinheiro evoluiu e para onde foi, o que preciso pagar e o que mudou. Tratamos como excesso todo elemento que ocupa espaço sem ajudar a responder.
 
 ## O que foi encontrado e corrigido
 
 | Problema | Correção |
 | --- | --- |
-| O Início abria com gráficos; faturas e movimentações ficavam bem abaixo | Ordem: resumo, faturas a pagar, saldos, movimentações, gráficos, investimentos |
+| Faturas e movimentações ficavam bem abaixo no Início | Ordem: resumo, gráficos, faturas a pagar, saldos, movimentações, investimentos. A primeira versão desta revisão pôs os gráficos depois das movimentações; eles voltaram para logo abaixo do resumo porque são a informação mais útil para quem usa o painel |
 | "Total a pagar" somava sete faturas, até abril | Lista as faturas fechadas ou vencidas e a próxima aberta de cada cartão; as demais viram uma linha separada, fora do total |
 | Três roscas na mesma tela, com verde e vermelho também usados em categorias | Categorias viraram lista ordenada por valor. Verde e vermelho ficaram para receita, despesa e estados |
 | Paleta de categorias falhava na checagem de daltonismo | Quatro cores novas, aprovadas no validador para o fundo `#121215` |
@@ -53,7 +53,7 @@ Capturas da demo, com dados fictícios.
 
 | Antes | Depois |
 | --- | --- |
-| ![Início antes: gráficos no topo e faturas no fim](../screenshots/revisao-interface/antes-home-desktop.webp) | ![Início depois: faturas, saldos e movimentações logo abaixo do resumo](../screenshots/revisao-interface/depois-home-desktop.webp) |
+| ![Início antes: gráficos no topo e faturas no fim](../screenshots/revisao-interface/antes-home-desktop.webp) | ![Início depois: gráficos logo abaixo do resumo, seguidos de faturas, saldos e movimentações](../screenshots/revisao-interface/depois-home-desktop.webp) |
 
 ### Celular
 

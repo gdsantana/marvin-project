@@ -783,7 +783,7 @@ async function main() {
           assert.equal(await bills.getByRole("listitem").count(), 2);
           await page.getByRole("region", { name: "Gastos por categoria em BRL" }).getByText("100%", { exact: true }).first().waitFor();
           assert.deepEqual(await page.getByRole("main").getByRole("heading", { level: 2 }).allTextContents(), [
-            "Resumo do período", "Faturas a pagar", "Saldos atuais", "Últimas movimentações", "Evolução mensal", "Gastos por categoria",
+            "Resumo do período", "Evolução mensal", "Gastos por categoria", "Faturas a pagar", "Saldos atuais", "Últimas movimentações",
           ]);
           const evolution = page.getByRole("region", { name: "Evolução mensal em BRL" });
           await evolution.locator(".recharts-line").nth(1).waitFor();

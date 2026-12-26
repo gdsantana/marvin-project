@@ -35,6 +35,16 @@ function monthlyTickLabel(amount: bigint, currency: string) {
   return `${amount < 0n ? "−" : ""}${symbol} ${compactMoney.format(magnitude(amount) / 100n)}`;
 }
 
+/** Recharts clones the legend content with its own props, so it must be a component rather than a DOM element. */
+function MonthlyLegend({ isDimmed }: Pick<ChartHighlight, "isDimmed">) {
+  return <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-3">
+    {monthlyKeys.map((key, index) => <li key={key} data-finance-series={key} className="flex items-center gap-1.5">
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: `var(--color-${key})` }} />
+      <span className={chartTextOpacity(isDimmed(index))}>{monthlyConfig[key].label}</span>
+    </li>)}
+  </ul>;
+}
+
 export function MonthlyFinanceChart({ series, currency, variant = "bar", showLegend = true, compactEmpty = false, financial = false, daily = false }: { series: FinanceSeriesPoint[]; currency: string; variant?: "bar" | "line"; showLegend?: boolean; compactEmpty?: boolean; financial?: boolean; daily?: boolean }) {
   const animate = useChartAnimation();
   const { isDimmed, setActive } = useChartHighlight();
@@ -73,12 +83,7 @@ export function MonthlyFinanceChart({ series, currency, variant = "bar", showLeg
           const key = name === "income" ? "incomeMinor" : "expenseMinor";
           return <span className={chartTextOpacity(isDimmed(name === "income" ? 0 : 1))}>{name === "income" ? monthlyConfig.income.label : monthlyConfig.expense.label}: <span className="tabular-nums">{formatCurrencyMinor(row[key], currency)}</span></span>;
         }} />} />
-        {showLegend && <ChartLegend content={<ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-3">
-          {monthlyKeys.map((key, index) => <li key={key} data-finance-series={key} className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: `var(--color-${key})` }} />
-            <span className={chartTextOpacity(isDimmed(index))}>{monthlyConfig[key].label}</span>
-          </li>)}
-        </ul>} />}
+        {showLegend && <ChartLegend content={<MonthlyLegend isDimmed={isDimmed} />} />}
         {monthlyKeys.map((key, index) => {
           const color = `var(--color-${key})`;
           const className = `finance-series-${key} ${chartOpacityTransition} ${isDimmed(index) ? "opacity-30" : "opacity-100"}`;
