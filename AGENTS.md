@@ -5,16 +5,15 @@ Este arquivo governa contribuições de agentes neste monorepo. Aplica-se a toda
 ## 1. Antes de alterar código
 
 1. Inspecione o estado atual do repositório e preserve alterações existentes; não sobrescreva arquivos ou remova dados sem autorização.
-2. Leia `README.md`, `ARCHITECTURE.md` e o documento de modelagem em `docs/data-model.md` **quando disponível**.
+2. Leia `README.md`, `ARCHITECTURE.md` e o documento de modelagem em `docs/data-model.md`.
 3. Leia os ADRs pertinentes antes de modificar stack, dependências, persistência ou fluxos financeiros.
 4. Identifique se a tarefa é **documentação/scaffolding**, **implementação**, **revisão** ou **diagnóstico**; não amplie o escopo silenciosamente.
-5. Se o handoff financeiro não tiver sido anexado ou copiado para `docs/data-model.md`, sinalize a ausência antes de implementar entidades financeiras.
 
 ## 2. Objetivo e premissas
 
 - Projeto pessoal, privado e self-hosted no homelab.
 - Interface Next.js responsiva e servidor MCP para Hermes em execução separada.
-- TypeScript, pnpm Workspaces, PostgreSQL e Drizzle propostos.
+- TypeScript, pnpm Workspaces, PostgreSQL e Drizzle.
 - Uma pessoa usuária inicialmente; não implementar multi-tenant sem pedido.
 - UX em pt-BR; código, campos e contratos preferencialmente em inglês.
 
@@ -60,7 +59,7 @@ Este arquivo governa contribuições de agentes neste monorepo. Aplica-se a toda
 
 - Use pnpm Workspaces; um lockfile na raiz.
 - Sem Turborepo e sem novos frameworks a menos que justificados.
-- Workspaces sugeridos: `@finance/contracts`, `@finance/domain`, `@finance/db`.
+- Workspaces: `@finance/contracts`, `@finance/domain`, `@finance/db`, `@finance/web`, `@finance/mcp`.
 - Adicione arquivos apenas ao workspace responsável.
 - Prefira dependências explícitas nos `package.json` dos workspaces.
 - Não altere arquitetura de deploy, banco ou autenticação sem ADR e aprovação quando relevante.
@@ -94,7 +93,7 @@ Este arquivo governa contribuições de agentes neste monorepo. Aplica-se a toda
 
 ## 9. Verificação mínima de mudanças
 
-- Rodar typecheck, lint e build nos workspaces afetados quando configurados.
+- Rodar `pnpm typecheck`, `pnpm lint`, `pnpm test` e `pnpm build` na raiz, ou nos workspaces afetados com `pnpm --filter`.
 - Em alterações financeiras, validar ao menos casos de receita, despesa, transferência, crédito, parcelamento, pagamento parcial e idempotência.
 - Não alegar que testes passaram se não foram executados.
 - Não adicionar suite/framework pesado de testes sem necessidade; testes de invariantes financeiros são prioritários.
@@ -113,21 +112,9 @@ Atualize:
 
 **Não documente como implementado o que ainda é apenas proposto.** Ao terminar, resuma arquivos alterados, verificação, decisões abertas e próximo passo seguro.
 
-## 11. Escopo especial: bootstrap do monorepo
+## 11. Investimentos
 
-Quando a solicitação for apenas **organizar diretórios e configurar o monorepo**:
-
-- Crie scaffold dos workspaces, scripts e configurações de TypeScript/lint/build.
-- Crie um Next.js inicial e um MCP mínimo com health check, sem ferramentas de escrita financeira reais.
-- Coloque placeholders pequenos para domínio, banco e contratos, sem migrations financeiras prematuras.
-- Disponibilize `.env.example`, `.gitignore`, Compose básico e README operacional.
-- Preserve estes documentos e prepare `docs/` com referências e ADRs iniciais.
-- **Não implemente lançamentos, faturas, integrações bancárias, login complexo ou deploy real nesta fase.**
-
-
-## 12. Investimentos — regras para implementação futura
-
-- Antes de alterar regras financeiras, consultar `docs/data-model.md`, incluindo §17, `ARCHITECTURE.md` §12 e o ADR `docs/adr/0001-investment-accounting.md`; resolver as decisões pertinentes antes de implementar.
+- Antes de alterar regras financeiras, consultar `docs/data-model.md`, incluindo §17, `ARCHITECTURE.md` §10 e o ADR `docs/adr/0001-investment-accounting.md`; resolver as decisões pertinentes antes de implementar.
 - Aporte entre contas próprias não é despesa; resgate integral não é integralmente receita. Separar principal, resultado realizado, taxas e impostos.
 - Compra de ativo converte caixa em posição; nunca somar o ativo novamente ao saldo disponível da conta `investment`.
 - Preservar quantidade e custo de aquisição remanescentes em vendas/resgates parciais. Não escolher silenciosamente método de custo, valorização ou reconhecimento de rendimentos.
@@ -135,4 +122,3 @@ Quando a solicitação for apenas **organizar diretórios e configurar o monorep
 - Preservar vínculos entre operações, lotes, transações e movimentações, com origem, datas, autoria e correções rastreáveis. Operações compostas devem ser atômicas, com idempotência e controle de concorrência.
 - Classificação de ativos é independente das categorias de receitas/despesas; dinheiro permanece inteiro e quantidades/taxas usam precisão decimal explícita, nunca ponto flutuante binário.
 - Hermes usa somente API HTTP autenticada via MCP; não inventar taxas, rendimentos ou vencimentos. Confirmar ambiguidades antes de escrever.
-- Esta preparação documental não autoriza schema, migrations, endpoints, ferramentas MCP, UI, cotações, integrações ou cálculos automáticos de índices/tributos.
