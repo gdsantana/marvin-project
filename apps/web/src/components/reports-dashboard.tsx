@@ -11,11 +11,11 @@ import type { CategoryReport, InvestmentSummary, MonthlySummary, ReportTrend } f
 import { useReportDetails, type ReportDetails } from "@/hooks/use-report-details";
 import { SegmentedControl } from "./ui/segmented-control";
 import { CategorySkeleton, loadedFade, MoneyFlowSkeleton, SeriesChartSkeleton, TableSkeleton } from "./workspace-skeleton";
-import { formatDate, formatCurrencyMinor, formatPercent, formatReportMonth, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
-import { MoneyFlowChart, SeriesChart, useMediaQuery, type ChartRow, type ChartSeries } from "./report-charts";
+import { formatDate, formatCurrencyMinor, formatPercent, formatReportMonth, monthTick, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
+import { MoneyFlowChart, ResultChart, SeriesChart, useMediaQuery, type ChartRow, type ChartSeries } from "./report-charts";
 import { CategoryTransactionsDialog, type CategorySelection } from "./report-transactions";
 import {
-  categoryMonths, categoryRanking, categoryTotal, divideRounded, foldCategories, moneyFlow, monthlyResults, savingRate, spendingPace,
+  categoryMonths, categoryRanking, categoryTotal, divideRounded, foldCategories, moneyFlow, monthlyResults, resultRows, savingRate, spendingPace,
   type CategoryField, type CategoryRow, type Period,
 } from "./reports-data";
 
@@ -39,7 +39,6 @@ const categoryColors = [1, 2, 3, 4, 5].map(index => `var(--chart-${index})`);
 const money = (amount: bigint | string, currency: string) => formatCurrencyMinor(String(amount), currency);
 const signed = (amount: bigint, currency: string) => `${amount > 0n ? "+" : ""}${money(amount, currency)}`;
 const periodLabel = ({ from }: Period, range: ReportRange) => range === "year" ? from.slice(0, 4) : formatReportMonth(from);
-const monthTick = (from: string) => formatReportMonth(from).split(" ")[0]!.replace(".", "").toLocaleLowerCase("pt-BR");
 
 export function ReportsDashboard({ range, report, series, categories, analyticsLoading, analyticsUnavailable = false, spending, commitments, reloadToken }: ReportsDashboardProps) {
   const { from, to } = report ?? reportPeriod(range);
@@ -126,8 +125,8 @@ export function Summary({ title, report, period, range, currency, previous, comp
 }
 
 function MonthlyResults({ currency, series, loading }: { currency: string; series: Series; loading: boolean }) {
-  const { months, average } = useMemo(() => monthlyResults(series, currency), [series, currency]);
-  const rows = useMemo(() => months.map(row => ({ key: row.from, tick: monthTick(row.from), title: `${formatReportMonth(row.from)}${row.closed ? "" : " (em andamento)"}`, values: { income: row.income, expense: row.expense, net: row.net } })), [months]);
+  const average = useMemo(() => monthlyResults(series, currency).average, [series, currency]);
+  const rows = useMemo(() => resultRows(series, currency), [series, currency]);
   return <Card className="min-w-0">
     <CardHeader>
       <CardTitle><h3>Evolução mensal</h3></CardTitle>
@@ -135,15 +134,9 @@ function MonthlyResults({ currency, series, loading }: { currency: string; serie
         ? <>Média de {average.months === 1 ? "1 mês encerrado" : `${average.months} meses encerrados`}: <Money>{money(average.income, currency)}</Money> de receitas, <Money>{money(average.expense, currency)}</Money> de despesas e resultado de <Money>{money(average.net, currency)}</Money>.</>
         : "Receitas acima da linha, despesas abaixo e o resultado de cada mês."}</CardDescription>
     </CardHeader>
-    <CardContent className="mt-auto">{loading ? <SeriesChartSkeleton /> : <div className={loadedFade}><SeriesChart series={resultSeries} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Receitas, despesas e resultado por mês em ${currency}`} /></div>}</CardContent>
+    <CardContent className="mt-auto">{loading ? <SeriesChartSkeleton /> : <div className={loadedFade}><ResultChart rows={rows} currency={currency} /></div>}</CardContent>
   </Card>;
 }
-
-const resultSeries: ChartSeries[] = [
-  { key: "income", label: "Receitas", color: "var(--chart-income)", type: "bar" },
-  { key: "expense", label: "Despesas", color: "var(--chart-expense)", type: "bar", below: true },
-  { key: "net", label: "Resultado", color: "var(--foreground)", type: "line" },
-];
 
 function SpendingPace({ details, period, range, currency }: { details: ReportDetails | null; period: Period; range: ReportRange; currency: string }) {
   const previousPeriod = details?.previous?.period ?? null;

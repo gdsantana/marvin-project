@@ -66,6 +66,11 @@ export function formatReportMonth(from: string) {
   return `${month[0]!.toUpperCase()}${month.slice(1)} ${year}`;
 }
 
+/** Short month for chart axes, such as "dez". */
+export function monthTick(date: string) {
+  return formatReportMonth(date).split(" ")[0]!.replace(".", "").toLocaleLowerCase("pt-BR");
+}
+
 export function reportPeriod(range: ReportRange, now = new Date()) {
   const [year, month] = todayCivil(now).split("-").map(Number);
   const start = range === "month" || range === "last-month" || range === "year"

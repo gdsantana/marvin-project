@@ -57,7 +57,7 @@ O extrato combina busca, tipo, conta e categoria. Categorias divididas são pesq
 
 Relatórios empilham os blocos em mobile. Em telas grandes, usam duas colunas e acrescentam o fluxo do dinheiro e a tabela de categorias por mês. Os gráficos mostram seis meses na visão mensal e doze na anual, a partir do primeiro mês com lançamentos.
 
-Os gráficos de Relatórios usam uma única escala por gráfico. Receitas ficam acima de zero e despesas abaixo. Cada gráfico tem legenda quando há mais de uma série, valores exatos na dica e tabela equivalente para leitores de tela. Selecionar uma categoria no ranking ou na tabela funciona por teclado. O fluxo do dinheiro repete essa ação apenas com ponteiro.
+O Início e Relatórios usam o mesmo gráfico de evolução mensal. Os gráficos usam uma única escala cada. Receitas ficam acima de zero e despesas abaixo. Cada gráfico tem legenda quando há mais de uma série, valores exatos na dica e tabela equivalente para leitores de tela. Selecionar uma categoria no ranking ou na tabela funciona por teclado. O fluxo do dinheiro repete essa ação apenas com ponteiro.
 
 A nova transação mantém os campos e o fluxo de revisão existentes, com uma lateral de saldos por conta e movimentações recentes no desktop. No mobile, esse contexto aparece depois do formulário. Saldos são atuais, sem simular um saldo projetado antes da validação.
 

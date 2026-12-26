@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { rankedSpending } from "../components/category-spending-list";
-import { axisTicks, monthlyChartData, monthlyTicks, recentMonths } from "../components/finance-chart-data";
+import { axisTicks, recentMonths } from "../components/finance-chart-data";
 import { dueStatements, type StatementOption } from "../components/workspace-types";
 
 test("annual chart includes all twelve months instead of only July through December", () => {
@@ -19,39 +19,11 @@ test("six-month history crosses years and preserves leap February", () => {
   assert.deepEqual(months[5], { from: "2028-03-01", to: "2028-03-31" });
 });
 
-test("monthly chart retains the exact amount behind its normalized scale", () => {
-  const [month] = recentMonths("2026-11-30", 1);
-  const amount = "9223372036854775808";
-  const { maximum, rows } = monthlyChartData([{
-    ...month!,
-    incomeMinorByCurrency: { BRL: amount },
-    expenseMinorByCurrency: { BRL: "-4611686018427387904" },
-  }], "BRL");
-
-  assert.equal(maximum, BigInt(amount));
-  assert.equal(rows[0]?.income, 100);
-  assert.equal(rows[0]?.expense, -50);
-  assert.equal(rows[0]?.incomeMinor, amount);
-});
-
-test("axis ticks are round, evenly spaced and cover positive and negative months", () => {
-  const ticks = monthlyTicks([{ incomeMinor: "610480", expenseMinor: "312345" }]);
-  assert.equal(ticks[0], 0n);
-  assert.ok(ticks.at(-1)! >= 610480n);
-  assert.ok(ticks.length <= 6);
-  assert.ok(ticks.every(tick => tick % 10_000n === 0n));
-
-  const refunded = monthlyTicks([{ incomeMinor: "100000", expenseMinor: "-45000" }]);
-  assert.ok(refunded[0]! <= -45000n && refunded.at(-1)! >= 100000n);
-  assert.ok(refunded.includes(0n));
-  assert.ok(monthlyTicks([]).includes(0n));
-});
-
-test("spending ranking drops income-only categories and sorts by amount", () => {
+test("spending ranking drops income-only categories and leaves net refunds last", () => {
   const row = (categoryName: string, expenseMinor: string) => ({ categoryId: categoryName, categoryName, expenseMinor });
   assert.deepEqual(
-    rankedSpending([row("Salário", "0"), row("Lazer", "1500"), row("Moradia", "90000"), row("Alimentação", "1500")]).map(item => item.categoryName),
-    ["Moradia", "Alimentação", "Lazer"],
+    rankedSpending([row("Salário", "0"), row("Lazer", "1500"), row("Moradia", "90000"), row("Compras", "-99999"), row("Alimentação", "1500")]).map(item => item.categoryName),
+    ["Moradia", "Alimentação", "Lazer", "Compras"],
   );
 });
 

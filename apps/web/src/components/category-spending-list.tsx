@@ -1,16 +1,15 @@
 import { chartOpacityTransition, chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import { AnimatedPercentage } from "./animated-percentage";
-import { chartCoordinate, magnitude } from "./finance-chart-data";
+import { chartCoordinate } from "./finance-chart-data";
 import { formatCurrencyMinor } from "./finance-format";
+import { descending } from "./reports-data";
 
 type SpendingRow = { categoryId: string | null; categoryName: string | null; expenseMinor: string };
 
-/** Largest expenses first. Income-only categories come from the API with zero expense. */
+/** Largest expenses first, with net refunds last, as in the reports. Income-only categories come from the API with zero expense. */
 export function rankedSpending(rows: SpendingRow[]) {
-  return rows.filter(row => BigInt(row.expenseMinor) !== 0n).sort((a, b) => {
-    const [first, second] = [magnitude(BigInt(a.expenseMinor)), magnitude(BigInt(b.expenseMinor))];
-    return first === second ? (a.categoryName ?? "").localeCompare(b.categoryName ?? "", "pt-BR") : first > second ? -1 : 1;
-  });
+  return rows.filter(row => BigInt(row.expenseMinor) !== 0n).sort((a, b) =>
+    descending(BigInt(a.expenseMinor), BigInt(b.expenseMinor)) || (a.categoryName ?? "Sem categoria").localeCompare(b.categoryName ?? "Sem categoria", "pt-BR"));
 }
 
 export function CategorySpendingList({ rows: source, currency, limit }: {
@@ -43,6 +42,6 @@ export function CategorySpendingList({ rows: source, currency, limit }: {
       <span>Outras {rest.length} categorias</span>
       <span className="text-xs tabular-nums">{formatCurrencyMinor(rest.reduce((sum, row) => sum + BigInt(row.expenseMinor), 0n).toString(), currency)}</span>
     </p>}
-    {ranked.some(item => BigInt(item.expenseMinor) < 0n) && <p className="mt-3 text-xs text-muted-foreground">Valores negativos não aparecem nas barras.</p>}
+    {ranked.some(item => BigInt(item.expenseMinor) < 0n) && <p className="mt-3 text-xs text-muted-foreground">Valores negativos indicam mais reembolsos do que gastos e não aparecem nas barras.</p>}
   </>;
 }
