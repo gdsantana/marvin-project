@@ -170,7 +170,7 @@ function SpendingPace({ details, period, range, currency }: { details: ReportDet
         : !reference ? "O período ainda não começou."
         : <>Até {formatDate(reference.date).slice(0, 5)}, <Money>{money(reference.current, currency)}</Money>{delta == null ? "." : delta === 0n ? `, igual a ${previousLabel} no mesmo ponto.` : <>: <Money>{money(delta < 0n ? -delta : delta, currency)}</Money>{reference.percent !== null && ` (${formatPercent(reference.percent < 0n ? -reference.percent : reference.percent)})`} {delta > 0n ? "a mais" : "a menos"} que {previousLabel} no mesmo ponto.</>}</>}</CardDescription>
     </CardHeader>
-    <CardContent className="mt-auto">{details ? <div className={loadedFade}><SeriesChart series={series} rows={rows} currency={currency} ticks={ticks} rowHeader="Dia" ariaLabel={`Despesas acumuladas em ${currency}`} /></div> : <SeriesChartSkeleton shape="lines" />}</CardContent>
+    <CardContent className="mt-auto">{details ? <div className={loadedFade}><SeriesChart series={series} rows={rows} currency={currency} ticks={ticks} rowHeader="Dia" ariaLabel={`Despesas acumuladas em ${currency}`} /></div> : <SeriesChartSkeleton shape="lines" legend={2} />}</CardContent>
   </Card>;
 }
 
@@ -246,7 +246,7 @@ function CategoryTrend({ trends, currency }: { trends?: ReportTrend[]; currency:
       <CardTitle><h3>Categorias ao longo do tempo</h3></CardTitle>
       <CardDescription>Despesas de cada mês, com as maiores categorias do intervalo em destaque.</CardDescription>
     </CardHeader>
-    <CardContent>{trends ? <div className={loadedFade}><SeriesChart series={series} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Despesas por categoria e mês em ${currency}`} /></div> : <SeriesChartSkeleton shape="stacked" />}</CardContent>
+    <CardContent>{trends ? <div className={loadedFade}><SeriesChart series={series} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Despesas por categoria e mês em ${currency}`} /></div> : <SeriesChartSkeleton shape="stacked" legend={categoryColors.length} />}</CardContent>
   </Card>;
 }
 
@@ -365,7 +365,7 @@ function Wealth({ series, trends, investments, currency, loading }: {
   }, [series, trends, currency, invested]);
   const change = wealth.length > 1 ? wealth.at(-1)!.values.total! - wealth[0]!.values.total! : null;
   const activity = investments?.consolidated.activity;
-  const chart = (rows: ChartRow[], items: ChartSeries[], label: string) => loading ? <SeriesChartSkeleton shape="stacked" /> : <div className={loadedFade}><SeriesChart series={items} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`${label} por mês em ${currency}`} /></div>;
+  const chart = (rows: ChartRow[], items: ChartSeries[], label: string) => loading ? <SeriesChartSkeleton shape={items.some(item => item.type === "line") ? "total" : "stacked"} legend={items.length > 1 ? items.length : 0} /> : <div className={loadedFade}><SeriesChart series={items} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`${label} por mês em ${currency}`} /></div>;
   return <div className={invested ? "grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]" : "grid min-w-0"}>
     <Card className={invested ? "min-w-0 lg:col-span-2 xl:col-span-1" : "min-w-0"}>
       <CardHeader>
