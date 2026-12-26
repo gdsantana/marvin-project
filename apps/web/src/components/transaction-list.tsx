@@ -3,7 +3,7 @@
 import { ListSkeleton } from "./workspace-skeleton";
 import { useListArrival } from "@/hooks/use-list-arrival";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDownIcon, ArrowDownIcon, SearchIcon, SlidersHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon, ArrowDownIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,8 @@ import type { TransactionOption } from "@/components/workspace-types";
 type Filter = "all" | "income" | "expense";
 type Props = {
   loading?: boolean;
+  /** Category ID, or "none" for allocations without a category. */
+  initialCategoryId?: string;
   rows: TransactionOption[];
   newTransactionIds?: string[];
   empty?: string;
@@ -72,7 +74,7 @@ export function visibleTransactions(rows: TransactionOption[], showCancelled = f
 export function filterTransactions(rows: TransactionOption[], { query = "", filter = "all", accountId = "", categoryId = "" }: { query?: string; filter?: Filter; accountId?: string; categoryId?: string }) {
   return rows.filter(row => {
     if (accountId && !row.entries?.some(entry => entry.accountId === accountId)) return false;
-    if (categoryId && !row.allocations?.some(item => item.categoryId === categoryId)) return false;
+    if (categoryId && !row.allocations?.some(item => item.categoryId === (categoryId === "none" ? null : categoryId))) return false;
     if (filter === "income" && !incomeKinds.has(row.kind)) return false;
     if (filter === "expense" && !expenseKinds.has(row.kind)) return false;
     const amounts = (row.entries ?? []).map(entry => `${entry.amountMinor} ${formatCurrencyMinor(entry.amountMinor, entry.currency)}`);
@@ -81,7 +83,7 @@ export function filterTransactions(rows: TransactionOption[], { query = "", filt
   }).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
 }
 
-export function TransactionList({ loading = false, rows, newTransactionIds = [], empty = "Seus lançamentos aparecerão aqui depois de registrados.", transactionActions }: Props) {
+export function TransactionList({ loading = false, initialCategoryId = "", rows, newTransactionIds = [], empty = "Seus lançamentos aparecerão aqui depois de registrados.", transactionActions }: Props) {
   const listRoot = useListArrival(newTransactionIds);
   // The list is rendered twice (cards and table), so "#transaction-<id>" links resolve to the visible copy.
   useEffect(() => {
@@ -100,7 +102,7 @@ export function TransactionList({ loading = false, rows, newTransactionIds = [],
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [accountId, setAccountId] = useState("");
-  const [categoryId, setCategoryId] = useState("");
+  const [categoryId, setCategoryId] = useState(initialCategoryId);
   const extraFilterCount = Number(Boolean(accountId)) + Number(Boolean(categoryId)) + Number(showCancelled);
   const hasFilters = Boolean(query || filter !== "all" || extraFilterCount);
   function clearFilters() {
@@ -112,6 +114,8 @@ export function TransactionList({ loading = false, rows, newTransactionIds = [],
   }
   const accounts = [...new Map(rows.flatMap(row => (row.entries ?? []).map(entry => [entry.accountId, entry.accountName] as const))).entries()];
   const categories = [...new Map(rows.flatMap(row => (row.allocations ?? []).filter(item => item.categoryId).map(item => [item.categoryId!, item.categoryName ?? "Sem categoria"] as const))).entries()];
+  if (categoryId === "none" || rows.some(row => row.allocations?.some(item => !item.categoryId))) categories.push(["none", "Sem categoria"]);
+  const categoryName = categoryId && categories.find(([id]) => id === categoryId)?.[1];
   const filteredRows = useMemo(() => filterTransactions(visibleRows, { query, filter, accountId, categoryId }), [filter, query, visibleRows, accountId, categoryId]);
   const grouped = useMemo(() => {
     const groups = new Map<string, TransactionOption[]>();
@@ -164,9 +168,10 @@ export function TransactionList({ loading = false, rows, newTransactionIds = [],
     </div>
 
       <div className="flex flex-wrap items-center justify-between gap-x-2 px-1">
-        <div className="flex flex-col min-[380px]:flex-row min-[380px]:items-baseline min-[380px]:gap-x-2">
+        <div className="flex flex-col min-[380px]:flex-row min-[380px]:items-center min-[380px]:gap-x-2">
           <h2 className="font-medium">Lançamentos</h2>
           <p className="text-xs tabular-nums text-muted-foreground" role="status">{loading ? "Carregando…" : `${filteredRows.length} ${filteredRows.length === 1 ? "transação" : "transações"}`}</p>
+          {!loading && categoryId && <Button type="button" variant="secondary" className="w-fit" onClick={() => setCategoryId("")}>{categoryName ?? "Categoria sem lançamentos"}<XIcon aria-hidden="true" /><span className="sr-only">Remover filtro de categoria</span></Button>}
         </div>
         <a href="#previsoes" className="ml-auto inline-flex min-h-11 items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:text-sm">Ver despesas previstas<ArrowDownIcon aria-hidden="true" className="size-3.5" /></a>
       </div>

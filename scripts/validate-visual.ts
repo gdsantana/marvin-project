@@ -47,7 +47,7 @@ const fixtures: Record<string, unknown> = {
   "/api/v1/cards/settings": { accountId: ids[2], creditLimitMinor: "100000", closingDay: 25, dueDay: 10, billingTimezone: "America/Sao_Paulo", billingMode: "manual" },
 };
 const summary = (url: URL, income = "12345") => ({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), balancesByCurrency: { BRL: "900719925474099301" }, incomeMinorByCurrency: { BRL: income }, expenseMinorByCurrency: { BRL: "6789" } });
-const json = (route: Route, data: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ ok: true, data }) });
+const json = (route: Route, data: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ ok: status < 400, data }) });
 type WriteAttempt = { path: string; body: Record<string, unknown>; key: string | undefined; csrf: string | undefined };
 type State = { authenticated: boolean; empty: boolean; failReport: boolean; writes: WriteAttempt[]; previews: Record<string, unknown>[]; unexpected: string[]; reportHook?: (route: Route, url: URL) => Promise<void> };
 
@@ -75,9 +75,17 @@ async function intercept(context: BrowserContext): Promise<State> {
     }
     if (request.method() === "GET" && ["/api/v1/reports/summary", "/api/v1/reports/monthly-series"].includes(url.pathname)) {
       if (state.reportHook && url.pathname.endsWith("/summary")) return state.reportHook(route, url);
-      if (state.failReport) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "Não foi possível carregar os dados. Tente novamente." } }) });
+      if (state.failReport) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "UNAVAILABLE", message: "Não foi possível carregar os dados. Tente novamente." } }) });
       const data = state.empty ? { ...summary(url), balancesByCurrency: {}, incomeMinorByCurrency: {}, expenseMinorByCurrency: {} } : summary(url);
       return json(route, url.pathname.endsWith("/monthly-series") ? [data, { ...data, from: "2026-08-01", to: "2026-08-31", incomeMinorByCurrency: {}, expenseMinorByCurrency: {} }] : data);
+    }
+    if (request.method() === "GET" && ["/api/v1/reports/trends", "/api/v1/reports/daily-spending"].includes(url.pathname)) {
+      if (state.failReport) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "UNAVAILABLE", message: "Não foi possível carregar os dados. Tente novamente." } }) });
+      const to = url.searchParams.get("to")!;
+      const data = url.pathname.endsWith("/trends")
+        ? [{ from: `${to.slice(0, 7)}-01`, to, categories: state.empty ? [] : fixtures["/api/v1/reports/categories"] }]
+        : state.empty ? [] : [{ date: url.searchParams.get("from"), expenseMinor: "6789" }];
+      return route.fulfill({ json: { ok: true, data } });
     }
     if (request.method() === "GET" && url.pathname in fixtures) return json(route, state.empty && Array.isArray(fixtures[url.pathname]) ? [] : fixtures[url.pathname]);
     if (request.method() === "POST" && url.pathname === "/api/v1/transactions/preview") {
@@ -92,7 +100,7 @@ async function intercept(context: BrowserContext): Promise<State> {
       return json(route, { transactionId: ids[3] });
     }
     state.unexpected.push(`${request.method()} ${url.pathname}`);
-    return route.fulfill({ status: 501, contentType: "application/json", body: JSON.stringify({ error: { message: "Fixture ausente" } }) });
+    return route.fulfill({ status: 501, contentType: "application/json", body: JSON.stringify({ ok: false, error: { message: "Fixture ausente" } }) });
   });
   return state;
 }
@@ -372,8 +380,10 @@ async function main() {
             if (route === "/reports") {
               await page.getByRole("banner").getByRole("combobox", { name: "Período do relatório" }).waitFor();
               await page.getByRole("heading", { name: "Gastos por meio de pagamento" }).waitFor();
+              const wide = viewport.width >= 1280;
               assert.deepEqual(await page.locator("main h2, main h3").allTextContents(), [
-                "Resumo do período", "Evolução mensal", "Gastos por categoria", "Indicadores do período", "Gastos por meio de pagamento", "Compromissos futuros",
+                "Resumo do período", "Evolução mensal", "Ritmo de gastos", ...(wide ? ["Fluxo do dinheiro"] : []), "Gastos por categoria", "Categorias ao longo do tempo",
+                ...(wide ? ["Detalhamento mensal"] : []), "Evolução do patrimônio", "Compromissos futuros", "Gastos por meio de pagamento",
               ]);
             } else await newTransaction(page).waitFor();
             if (viewport.width >= 768) await page.getByRole("combobox", { name: "Outras operações" }).waitFor();
@@ -593,12 +603,13 @@ async function main() {
           await payment.waitFor({ state: "hidden" });
           await noOverflow(page);
         });
-        await scenario("reports-comparison-commitments", async page => {
+        await scenario("reports-categories-commitments", async page => {
           // The server renders period labels with the real date, so fixtures follow it instead of freezing the browser clock.
           const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(Date.now() + offset * 86_400_000);
           const [year, month] = day(0).split("-").map(Number) as [number, number];
           const currentMonth = `${day(0).slice(0, 7)}-01`;
           const previousMonth = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+          const currentMonthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
           const previousYear = `${year - 1}-01-01`;
           const requestedPeriods = new Set<string>();
           await page.route("**/api/v1/reports/categories?*", async route => {
@@ -611,16 +622,21 @@ async function main() {
           await page.route("**/api/v1/expense-forecasts?*", route => json(route, [{ ...(fixtures["/api/v1/expense-forecasts"] as object[])[0], expectedOn: day(15), amountMinor: "5000" }]));
           await page.goto(`${base.origin}/reports`);
           await visibleText(page, "R$ 150,00");
-          assert.deepEqual([...requestedPeriods], [currentMonth]);
-          const comparison = page.getByRole("button", { name: "Comparação", exact: true });
-          await comparison.click();
-          await visibleText(page, "+R$ 17,89");
-          await visibleText(page, "+35,8%");
-          assert.equal(await comparison.getAttribute("aria-pressed"), "true");
-          assert(requestedPeriods.has(previousMonth));
+          const categories = page.locator("#spending-by-category-BRL");
+          await categories.getByText("+R$ 17,89 (+35,8%)", { exact: true }).waitFor();
+          assert.deepEqual([...requestedPeriods].sort(), [previousMonth, currentMonth].sort());
+          await categories.getByRole("button", { name: /Categoria sintética/ }).click();
+          const details = page.getByRole("dialog", { name: "Categoria sintética" });
+          await details.waitFor();
+          const link = new URL((await details.getByRole("link", { name: "Abrir em Transações" }).getAttribute("href"))!, base.origin);
+          assert.equal(link.pathname, "/entries");
+          assert.deepEqual(Object.fromEntries(link.searchParams), { category: ids[7], from: currentMonth, to: currentMonthEnd });
+          await page.keyboard.press("Escape");
+          await details.waitFor({ state: "hidden" });
+          assert.equal(await page.getByRole("heading", { name: "Detalhamento mensal" }).count(), viewport.width >= 1280 ? 1 : 0);
           await page.getByRole("combobox", { name: "Período do relatório" }).selectOption("year");
-          await visibleText(page, `${year} vs. ${year - 1}`);
-          await visibleText(page, "+R$ 17,89");
+          await page.getByText(`Variações em relação a ${year - 1}. O período atual ainda está em andamento.`, { exact: true }).waitFor();
+          await categories.getByText("+R$ 17,89 (+35,8%)", { exact: true }).waitFor();
           await visibleText(page, "R$ 150,00");
           assert(requestedPeriods.has(previousYear));
           assert.equal(await page.getByRole("link", { name: "Ver despesas previstas" }).getAttribute("href"), "/entries#previsoes");

@@ -28,7 +28,7 @@ async function main() {
           let data = [];
           if (url.pathname === "/api/auth/session") data = { authenticated: true, csrfToken: "synthetic" };
           else {
-            const group = url.pathname.endsWith("/summary") ? "summary" : /monthly-series|reports\/categories/.test(url.pathname) ? "analytics" : url.pathname.endsWith("/spending") ? "spending" : "references";
+            const group = url.pathname.endsWith("/summary") ? "summary" : /monthly-series|reports\/(categories|trends|daily-spending)/.test(url.pathname) ? "analytics" : url.pathname.endsWith("/spending") ? "spending" : "references";
             await gates[group];
             if (url.pathname.endsWith("/accounts")) data = accounts;
             if (url.pathname.endsWith("/categories")) data = url.pathname.includes("/reports/") ? categoryNames.map((categoryName, index) => ({ categoryId: `${categoryId.slice(0, -1)}${index}`, categoryName, currency: "BRL", expenseMinor: String(3000 - index * 400), incomeMinor: "0", netMinor: String(index * 400 - 3000) })) : [{ id: categoryId, name: "Moradia", type: "expense" }];
@@ -36,6 +36,8 @@ async function main() {
             if (url.pathname.endsWith("/statements")) data = accounts.filter(account => account.type === "credit_card").map((card, index) => ({ id: `statement-${index}`, cardAccountId: card.id, cardAccountName: card.name, currency: "BRL", dueOn: "2026-12-10", status: "open", remainingMinor: "10000", items: [] }));
             if (url.pathname.endsWith("/summary")) data = summary;
             if (url.pathname.endsWith("/monthly-series")) data = ["06-30", "07-31", "08-31", "09-30", "10-31", "11-30"].map((end, index) => ({ ...summary, from: `2026-${end.slice(0, 2)}-01`, to: `2026-${end}`, incomeMinorByCurrency: { BRL: String(700000 + index % 2 * 90000) }, expenseMinorByCurrency: { BRL: String(420000 - index % 3 * 50000) } }));
+            if (url.pathname.endsWith("/trends")) data = ["06-30", "07-31", "08-31", "09-30", "10-31", "11-30"].map(end => ({ from: `2026-${end.slice(0, 2)}-01`, to: `2026-${end}`, categories: categoryNames.map((categoryName, index) => ({ categoryId: `${categoryId.slice(0, -1)}${index}`, categoryName, currency: "BRL", expenseMinor: String(3000 - index * 400), incomeMinor: "0", netMinor: String(index * 400 - 3000) })) }));
+            if (url.pathname.endsWith("/daily-spending")) data = [{ date: summary.from, expenseMinor: "7655" }];
             if (url.pathname.endsWith("/spending")) data = { categories: categoryNames.map((categoryName, index) => ({ categoryId: `${categoryId.slice(0, -1)}${index}`, categoryName, amountMinor: String(3000 - index * 400) })), paymentMethods: ["credit", "debit", "pix", "other"].map(method => ({ method, amountMinor: "2000" })) };
           }
           await route.fulfill({ json: { ok: true, data } });

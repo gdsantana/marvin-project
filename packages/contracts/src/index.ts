@@ -293,6 +293,22 @@ export const monthlySummarySchema = z.object({
   incomeMinorByCurrency: z.record(currencyMapKeySchema, derivedMinorAmountSchema), expenseMinorByCurrency: z.record(currencyMapKeySchema, derivedMinorAmountSchema),
 });
 export const monthlySeriesSchema = z.array(monthlySummarySchema);
+export const maxReportTrendMonths = 24;
+export const reportTrendsQuerySchema = reportQuerySchema.refine(({ from, to }) => {
+  const month = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+  return month(to) - month(from) < maxReportTrendMonths;
+}, { path: ["to"], message: `Consulte até ${maxReportTrendMonths} meses por vez` });
+export const reportTrendsSchema = z.array(z.object({
+  from: dateSchema, to: dateSchema, categories: categoryReportSchema,
+  investments: z.object({
+    knownFinancialWealthMinor: derivedMinorAmountSchema, investedMinor: derivedMinorAmountSchema, incomplete: z.boolean(),
+    contributionMinor: derivedMinorAmountSchema, cashReturnMinor: derivedMinorAmountSchema,
+    incomeMinor: derivedMinorAmountSchema, realizedMinor: derivedMinorAmountSchema,
+  }).optional(),
+}));
+export type ReportTrend = z.infer<typeof reportTrendsSchema>[number];
+export const dailySpendingSchema = z.array(z.object({ date: dateSchema, expenseMinor: derivedMinorAmountSchema }));
+export type DailySpending = z.infer<typeof dailySpendingSchema>[number];
 export const statementForecastEntrySchema = z.object({ statementId: idSchema, dueOn: dateSchema, billedMinor: derivedMinorAmountSchema, paidMinor: derivedMinorAmountSchema, remainingMinor: derivedMinorAmountSchema });
 export const statementForecastSchema = z.record(currencyMapKeySchema, z.array(statementForecastEntrySchema));
 export const createdIdResponseSchema = z.object({ id: idSchema });
@@ -312,6 +328,8 @@ export const spendingReportResponseSchema = responseSchema(spendingReportSchema)
 export const categoryReportResponseSchema = responseSchema(categoryReportSchema);
 export const monthlySummaryResponseSchema = responseSchema(monthlySummarySchema);
 export const monthlySeriesResponseSchema = responseSchema(monthlySeriesSchema);
+export const reportTrendsResponseSchema = responseSchema(reportTrendsSchema);
+export const dailySpendingResponseSchema = responseSchema(dailySpendingSchema);
 export const statementForecastResponseSchema = responseSchema(statementForecastSchema);
 export const statementsResponseSchema = responseSchema(z.array(statementDetailSchema));
 export const statementResponseSchema = responseSchema(statementDetailSchema);
