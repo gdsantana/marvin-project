@@ -58,7 +58,7 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
       const select: Select = (category, window = period) => setSelection({ ...category, ...window, currency });
       const showCategories = !analyticsUnavailable;
       return <section key={currency} aria-labelledby={`report-${currency}`} className="grid min-w-0 gap-3 sm:gap-4">
-        <Summary title={`Resumo do período${currencies.length > 1 ? ` · ${currency}` : ""}`} report={report} period={period} range={range} currency={currency} previous={details?.previous ?? null} comparing={detailsLoading}
+        <Summary title={`Resumo do período${currencies.length > 1 ? ` · ${currency}` : ""}`} report={report} period={period} range={range} currency={currency} previous={details?.previous ?? null} comparing={detailsLoading} failed={failed && !details}
           usedFrom={range === "year" ? monthlyResults(series, currency).months[0]?.from : undefined} />
 
         {(showCategories || details || detailsLoading) && <div className={twoColumns}>
@@ -75,7 +75,7 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
         {wide && (details || detailsLoading) && <MonthlyDetail series={series} trends={seriesLoading ? undefined : details?.trends} currency={currency} onSelect={select} />}
 
         {index === 0 && <Wealth series={series} trends={details?.trends} investments={report?.investments} currency={currency}
-          loading={seriesLoading || detailsLoading} />}
+          loading={seriesLoading || detailsLoading} unavailable={analyticsUnavailable || (failed && !details)} />}
 
         {index === 0 && <div className={spending && commitments ? twoColumns : "grid min-w-0"}>{commitments}{spending}</div>}
       </section>;
@@ -84,8 +84,8 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
   </div>;
 }
 
-function Summary({ title, report, period, range, currency, previous, comparing, usedFrom }: {
-  title: string; report: MonthlySummary | null; period: Period; range: ReportRange; currency: string; previous: ReportDetails["previous"]; comparing: boolean; usedFrom?: string;
+export function Summary({ title, report, period, range, currency, previous, comparing, failed, usedFrom }: {
+  title: string; report: MonthlySummary | null; period: Period; range: ReportRange; currency: string; previous: ReportDetails["previous"]; comparing: boolean; failed: boolean; usedFrom?: string;
 }) {
   const income = BigInt(report?.incomeMinorByCurrency[currency] ?? "0"), expense = BigInt(report?.expenseMinorByCurrency[currency] ?? "0"), net = income - expense;
   const before = report && previous && {
@@ -104,7 +104,7 @@ function Summary({ title, report, period, range, currency, previous, comparing, 
   return <Card size="sm" className="gap-3 px-1">
     <CardHeader>
       <CardTitle><h2 id={`report-${currency}`}>{title}</h2></CardTitle>
-      <CardDescription className="text-xs">{previous ? `Variações em relação a ${periodLabel(previous.period, range)}${open ? ". O período atual ainda está em andamento." : "."}` : comparing ? "Carregando a comparação…" : "Sem lançamentos no período anterior para comparar."}</CardDescription>
+      <CardDescription className="text-xs">{previous ? `Variações em relação a ${periodLabel(previous.period, range)}${open ? ". O período atual ainda está em andamento." : "."}` : comparing ? "Carregando a comparação…" : failed ? "Não foi possível carregar a comparação com o período anterior." : "Sem lançamentos no período anterior para comparar."}</CardDescription>
     </CardHeader>
     <CardContent>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-4 md:grid-cols-3 2xl:grid-cols-6 2xl:gap-x-4">
@@ -338,8 +338,9 @@ const returnSeries: ChartSeries[] = [
   { key: "sales", label: "Ganho ou perda em saídas", color: "var(--chart-4)", type: "bar" },
 ];
 
-function Wealth({ series, trends, investments, currency, loading }: {
-  series: Series; trends?: ReportTrend[]; investments?: InvestmentSummary; currency: string; loading: boolean;
+/** Without the monthly data, only the totals of the period stay: empty charts would read as no movement. */
+export function Wealth({ series, trends, investments, currency, loading, unavailable }: {
+  series: Series; trends?: ReportTrend[]; investments?: InvestmentSummary; currency: string; loading: boolean; unavailable: boolean;
 }) {
   const invested = Boolean(investments?.accounts.length);
   // Small screens keep the period totals and leave the monthly bars to larger ones.
@@ -366,21 +367,24 @@ function Wealth({ series, trends, investments, currency, loading }: {
   const change = wealth.length > 1 ? wealth.at(-1)!.values.total! - wealth[0]!.values.total! : null;
   const activity = investments?.consolidated.activity;
   const chart = (rows: ChartRow[], items: ChartSeries[], label: string) => loading ? <SeriesChartSkeleton shape={items.some(item => item.type === "line") ? "total" : "stacked"} legend={items.length > 1 ? items.length : 0} /> : <div className={loadedFade}><SeriesChart series={items} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`${label} por mês em ${currency}`} /></div>;
-  return <div className={invested ? "grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]" : "grid min-w-0"}>
-    <Card className={invested ? "min-w-0 lg:col-span-2 xl:col-span-1" : "min-w-0"}>
+  // Balances come with the monthly series, so accounts without investments do not depend on the trends.
+  const charts = loading || !unavailable || (!invested && series.length > 0);
+  if (!charts && !invested) return null;
+  return <div className={invested ? `grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2 ${charts ? "xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]" : ""}` : "grid min-w-0"}>
+    {charts && <Card className={invested ? "min-w-0 lg:col-span-2 xl:col-span-1" : "min-w-0"}>
       <CardHeader>
         <CardTitle><h3>Evolução do patrimônio</h3></CardTitle>
         <CardDescription>{change !== null && <><Money>{signed(change, currency)}</Money> no intervalo. </>}{invested ? `Aplicações pelo último valor registrado em cada mês${partial ? ", com posições incompletas" : ""}.` : "Contas menos dívidas dos cartões no fim de cada mês."}</CardDescription>
       </CardHeader>
       <CardContent className="mt-auto">{chart(wealth, invested ? wealthSeries : balanceSeries, "Patrimônio")}</CardContent>
-    </Card>
+    </Card>}
     {invested && investments && <>
       <Card className="min-w-0">
         <CardHeader>
           <CardTitle><h3>Aportes e resgates</h3></CardTitle>
           <CardDescription>No período, <Money>{money(investments.consolidated.contributionMinor, currency)}</Money> para corretoras e <Money>{money(investments.consolidated.cashReturnMinor, currency)}</Money> de volta ao banco.</CardDescription>
         </CardHeader>
-        {large && <CardContent className="mt-auto">{chart(transfers, transferSeries, "Transferências com corretoras")}</CardContent>}
+        {large && charts && <CardContent className="mt-auto">{chart(transfers, transferSeries, "Transferências com corretoras")}</CardContent>}
       </Card>
       <Card className="min-w-0">
         <CardHeader>
@@ -388,7 +392,7 @@ function Wealth({ series, trends, investments, currency, loading }: {
           <CardAction><Link href="/investments" className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Investimentos <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link></CardAction>
           <CardDescription>{activity ? <>No período, <Money>{money(activity.incomeMinor, currency)}</Money> de rendimentos e <Money>{money(activity.realizedMinor, currency)}</Money> de resultado realizado.</> : "Sem operações de ativos no período."}</CardDescription>
         </CardHeader>
-        {large && <CardContent className="mt-auto">{chart(returns, returnSeries, "Rendimentos e resultado realizado")}</CardContent>}
+        {large && charts && <CardContent className="mt-auto">{chart(returns, returnSeries, "Rendimentos e resultado realizado")}</CardContent>}
       </Card>
     </>}
   </div>;
