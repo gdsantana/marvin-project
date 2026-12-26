@@ -1,6 +1,9 @@
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   assetCatalogSchema, assetInputSchema, lotBookSchema, lotCommandSchema, lotEffectSchema,
   investmentPositionHistorySchema, reclassifyPositionSchema, investmentPositionInputSchema, reserveSettingsSchema, investmentPositionQuerySchema,
@@ -15,7 +18,8 @@ import {
   statementItemResponseSchema, statementPaymentResponseSchema, transactionResponseSchema,
   pluggyAgentObservationSchema, pluggyAgentProposalResultSchema, pluggyAgentProposalSchema,
   creditPurchaseCreatedResponseSchema, monthlySummarySchema as apiMonthlySummarySchema, monthlySeriesSchema,
-  categoryReportSchema, financialCycleStartDaySchema, spendingReportSchema,
+  categoryReportSchema, financialCycleStartDaySchema, spendingReportSchema, financialOverviewSchema, transactionLimitSchema,
+  compactTransactionsSchema,
 } from "@finance/contracts";
 import { z } from "zod";
 import { bearerTokenIsValid } from "./auth.js";
@@ -31,6 +35,15 @@ const transactionQuerySchema = periodSchema.extend({
   accountId: transactionFilterSchema.shape.accountId.describe("Conta ou cartão, em qualquer lado da transferência. Copie de get_accounts."),
   categoryId: transactionFilterSchema.shape.categoryId.describe("Categoria exata, sem subcategorias. Copie de get_categories."),
   search: transactionFilterSchema.shape.search.describe("Trecho da descrição, contraparte ou notas. Ignora acentos e maiúsculas."),
+  limit: transactionLimitSchema.optional().describe("Quantidade máxima, dos mais recentes para os mais antigos. Sem valor, traz o período inteiro."),
+  detail: z.enum(["full", "compact"]).default("full").describe("compact traz só o necessário para analisar e omite campos vazios. full inclui revisões, ids de contas e categorias e canReverse."),
+});
+const withoutEmptyFields = (data: unknown): unknown => JSON.parse(JSON.stringify(data, (_key, value: unknown) =>
+  value === null || (Array.isArray(value) && value.length === 0) ? undefined : value) ?? "[]");
+const overviewQuerySchema = z.object({
+  from: periodSchema.shape.from.optional().describe("Sem from e to, usa o mês ou ciclo atual configurado no painel."), to: periodSchema.shape.to.optional(),
+  cycleStartDay: financialCycleStartDaySchema.optional().describe("Agrupa a série por ciclo financeiro. Informe quando from e to forem um ciclo. Sem from e to, segue o painel."),
+  includeTransactions: z.boolean().default(false).describe("Inclui os lançamentos do período em formato compacto. Use quando a análise precisar olhar compras ou recebimentos individuais."),
 });
 const seriesQuerySchema = periodSchema.extend({
   cycleStartDay: financialCycleStartDaySchema.optional().describe("Dia de início do ciclo financeiro. Sem valor, agrupa por mês calendário."),
@@ -83,6 +96,16 @@ function apiToolResult<T>(work: () => Promise<T>) {
 
 export function createFinanceMcpServer(api: WebApiClient) {
   const server = new McpServer({ name: "marvin-finance", version: serverVersion });
+  server.registerTool("get_financial_overview", {
+    annotations: readOnly,
+    description: "Comece por aqui para analisar a situação financeira. Uma chamada traz saldos, resumo do período com investimentos, categorias, série dos últimos seis meses ou ciclos, faturas do período e pendentes, e despesas previstas. Depois consulte get_transactions com detail compact somente se precisar dos lançamentos. Itens de fatura ficam em get_statements.",
+    inputSchema: overviewQuerySchema.shape,
+  }, input => apiToolResult(() => {
+    const period = input.from || input.to ? validatedPeriod(input as { from: string; to: string }) : null;
+    const query = new URLSearchParams({ ...(period && { from: period.from, to: period.to, ...(input.cycleStartDay && { cycleStartDay: String(input.cycleStartDay) }) }), ...(input.includeTransactions && { includeTransactions: "true" }) }).toString();
+    return api.request(`v1/overview${query && `?${query}`}`, financialOverviewSchema)
+      .then(({ transactions, ...overview }) => transactions ? { ...overview, transactions: withoutEmptyFields(transactions) } : overview);
+  }));
   server.registerTool("get_accounts", {
     annotations: readOnly,
     description: "Lista contas e saldos assinados. Em contas de investimento, balanceMinor representa caixa e openingInvestments traz os valores aplicados por classe na data de abertura. Em cartões, saldo negativo é dívida. hasUnallocatedOpeningDebt indica saldo inicial negativo sem vínculo a fatura; confirme quanto segue pendente antes de usar allocate_opening_debt.", inputSchema: {},
@@ -137,12 +160,13 @@ export function createFinanceMcpServer(api: WebApiClient) {
   }, () => apiToolResult(() => api.request("v1/categories", z.array(categorySchema))));
   server.registerTool("get_transactions", {
     annotations: readOnly,
-    description: "Lista lançamentos pela data da compra ou movimentação, com contas, categorias e revisões. Quando a pergunta citar conta, categoria ou estabelecimento, use os filtros em vez de ler o período inteiro. Para totais, use get_category_report ou get_monthly_summary.", inputSchema: transactionQuerySchema.shape,
+    description: "Lista lançamentos pela data da compra ou movimentação, com contas, categorias e revisões. Quando a pergunta citar conta, categoria ou estabelecimento, use os filtros em vez de ler o período inteiro. Para analisar vários lançamentos, use detail compact. Para totais, use get_category_report ou get_monthly_summary.", inputSchema: transactionQuerySchema.shape,
   }, input => apiToolResult(() => {
     const { from, to } = validatedPeriod(input);
-    const { accountId, categoryId, search } = transactionQuerySchema.parse(input);
-    const query = new URLSearchParams({ from, to, ...(accountId && { accountId }), ...(categoryId && { categoryId }), ...(search && { search }) });
-    return api.request(`v1/transactions?${query}`, transactionOutputSchema);
+    const { accountId, categoryId, search, limit, detail } = transactionQuerySchema.parse(input);
+    const query = new URLSearchParams({ from, to, ...(accountId && { accountId }), ...(categoryId && { categoryId }), ...(search && { search }), ...(limit && { limit: String(limit) }) });
+    return detail === "compact" ? api.request(`v1/transactions?${query}`, compactTransactionsSchema).then(withoutEmptyFields)
+      : api.request(`v1/transactions?${query}`, transactionOutputSchema);
   }));
   server.registerTool("get_dashboard_preferences", {
     annotations: readOnly,
@@ -361,11 +385,41 @@ function createPluggyMcpServer(api: WebApiClient) {
   return server;
 }
 
+/** The regex of an id or date repeats what `format` already says. The server still validates every call. */
+function withoutRedundantPatterns(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(withoutRedundantPatterns);
+  if (!schema || typeof schema !== "object") return schema;
+  const { pattern, ...rest } = schema as Record<string, unknown>;
+  const redundant = typeof pattern === "string" && (rest.format === "uuid" || rest.format === "date");
+  return Object.fromEntries(Object.entries(redundant ? rest : schema).map(([key, value]) => [key, withoutRedundantPatterns(value)]));
+}
+
+/** Tools never change while the process runs, so their schemas are converted only once. */
+async function describeTools(server: McpServer): Promise<Tool[]> {
+  const client = new Client({ name: "marvin-tool-catalog", version: serverVersion });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  await client.connect(clientSide);
+  try {
+    const { tools } = await client.listTools();
+    return tools.map(tool => ({ ...tool, inputSchema: withoutRedundantPatterns(tool.inputSchema) as Tool["inputSchema"] }));
+  } finally { await client.close(); }
+}
+
 export function createMcpApp(token: string, api: WebApiClient, pluggy?: { token: string; api: WebApiClient }): Express {
   if (Buffer.byteLength(token) < 32) throw new Error("MCP_HERMES_BEARER_TOKEN deve conter ao menos 32 bytes");
   if (pluggy && (pluggy.token === token || Buffer.byteLength(pluggy.token) < 32)) {
     throw new Error("A credencial MCP Pluggy deve ser distinta e conter ao menos 32 bytes");
   }
+  const catalogs = new Map<boolean, Promise<Tool[]>>();
+  const listTools = (scoped: boolean, create: () => McpServer) => {
+    const known = catalogs.get(scoped);
+    if (known) return known;
+    const loading = describeTools(create());
+    catalogs.set(scoped, loading);
+    loading.catch(() => catalogs.delete(scoped));
+    return loading;
+  };
   const app = express();
   app.disable("x-powered-by");
   app.get("/healthz", (_request, response) => response.json({ ok: true, data: { status: "ok", version: serverVersion } }));
@@ -379,7 +433,9 @@ export function createMcpApp(token: string, api: WebApiClient, pluggy?: { token:
 
     let cleanup: (() => void) | undefined;
     try {
-      const server = scoped && pluggy ? createPluggyMcpServer(pluggy.api) : createFinanceMcpServer(api);
+      const create = () => scoped && pluggy ? createPluggyMcpServer(pluggy.api) : createFinanceMcpServer(api);
+      const server = create();
+      server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listTools(scoped, create) }));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, maxRequestBodySize: 64 * 1024 });
       let cleaned = false;
       cleanup = () => {

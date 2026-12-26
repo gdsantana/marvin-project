@@ -206,3 +206,56 @@ concorrência real, grants de coluna, validação HTTP e encaminhamento MCP.
 Build reportou o aviso já existente de configuração do plugin ESLint do Next.js.
 Não houve alteração de dados reais nem deploy. A UI reutiliza o formulário
 responsivo existente; verificação visual em navegador mobile/desktop não realizada.
+
+## 2026-12-25 — Desempenho do painel e do MCP
+
+Mudança do [ADR 0023](adr/0023-bulk-reads-and-combined-endpoints.md). A base é a `main` com os PRs #74, #71 e #75, para comparar só o efeito desta etapa.
+
+Método: `scripts/benchmark-performance.mts`, build de produção, PostgreSQL 17 local, Chrome headless e 24 meses fictícios (1.737 lançamentos e 62 faturas). Mediana de 15 amostras após aquecimento, com as duas versões medidas em sequência na mesma máquina. Rede e disco do homelab não entram na conta.
+
+- **Visível:** do início da navegação até o conteúdo substituir os esqueletos, nunca antes da primeira pintura.
+- **Pronta:** visível, interativa, com todos os gráficos desenhados e sem requisição pendente.
+- **KB:** HTML mais respostas da API, sem compressão.
+
+| Tela | Visível (ms) | Pronta (ms) | Chamadas | KB | SQL |
+| --- | --- | --- | --- | --- | --- |
+| Início | 1.719 → 90 | 1.719 → 212 | 20 → 1 | 2.807 → 150 | 18.097 → 35 |
+| Transações | 270 → 108 | 426 → 202 | 13 → 0 | 154 → 543 | 1.210 → 20 |
+| Contas | 1.540 → 84 | 1.540 → 124 | 13 → 0 | 2.781 → 96 | 18.034 → 14 |
+| Faturas | 1.479 → 76 | 1.479 → 126 | 13 → 0 | 2.785 → 112 | 18.034 → 14 |
+| Investimentos | 56 → 96 | 1.492 → 190 | 21 → 1 | 2.791 → 133 | 18.106 → 49 |
+| Relatórios | 1.835 → 112 | 1.835 → 283 | 29 → 0 | 2.844 → 184 | 18.220 → 52 |
+| Soma | 6.898 → 566 | 8.490 → 1.137 | 109 → 2 | 14.161 → 1.217 | 91.701 → 184 |
+
+Limites medidos à parte: uma página vazia leva 28 ms no mesmo medidor, e a soma das telas prontas com gráficos de custo zero foi de 977 ms.
+
+Em Investimentos, o "visível" da base mede uma tela ainda sem dados e sem esqueletos. Em Transações, o HTML traz a lista pronta. Numa medição anterior do tráfego comprimido, essa tela caiu de 243 para 41 KB.
+
+| Análise pelo MCP | Tempo (ms) | Chamadas | KB | SQL |
+| --- | --- | --- | --- | --- |
+| Antes, oito ferramentas | 121 | 8 | 113 | 620 |
+| As mesmas oito ferramentas | 44 | 8 | 113 | 56 |
+| `get_financial_overview` | 9 | 1 | 11 | 17 |
+| `get_financial_overview` com lançamentos | 11 | 1 | 31 | 23 |
+
+A visão geral não traz itens de fatura, e só traz lançamentos quando pedidos. `tools/list` caiu de 103 para 67 KB.
+
+Verificação:
+
+- `pnpm typecheck`, `lint`, `build` e `build:demo` passaram.
+- `pnpm test` com PostgreSQL 17 descartável: 213 testes aprovados, nenhum ignorado.
+- 1.221 respostas das rotas existentes comparadas com a versão anterior em duas bases fictícias: nenhuma diferença de valor. Em 168, só a ordem das categorias mudou.
+- `validate-integration.ts --production`: aprovado. `validate-demo.mjs`: aprovado em todas as execuções (16, e mais 8 após a revisão) com um servidor estático em Node. O `http.server` do Python derruba conexões em paralelo e fez o roteiro falhar em 3 de 8 execuções.
+- `validate-visual.ts`: três execuções completas aprovadas. Uma anterior falhou em `390-dark-P3-preview-retry`, sem se repetir. `validate-route-transitions.cjs` e `validate-new-transaction.cjs`: aprovados.
+- `validate-loading-layout.cjs` e `validate-inline-category.cjs` falham com o mesmo resultado na base.
+- Em 390 e 1440 px, com banco real descartável: entrada, saída e nova entrada com dados atuais, link com período, atualização por SSE, reembolso, ausência de erro de hidratação e de rolagem horizontal.
+- Após a revisão de código, com a Web em UTC e o navegador em São Paulo: lançamento com revisão sem erro de hidratação; gravação entre a leitura da página e a conexão do SSE aparece na tela; com um banco que aceita a conexão e não responde, a página abre em 1,6 s e a sessão retorna erro em 5 s.
+
+Verificação dos limites de [performance.md](performance.md), com PostgreSQL 17.10 local fora do Docker:
+
+- Quatro gravações seguidas da referência foram idênticas nas 84 medidas, e o `check` passou nas duas execuções com o código atual.
+- A versão anterior à melhoria é reprovada em chamadas, SQL e JavaScript de todas as telas. Uma regressão isolada, com a carga inicial desligada, também é reprovada: de 3 a 11 chamadas por tela.
+- Nova medição de tempo: 6.996 → 560 ms até ver os dados (12,5x), 8.576 → 1.162 ms até a tela ficar pronta (7,4x) e 122,5 → 11,0 ms na análise pelo MCP com lançamentos (11,1x).
+- `infra/compose.performance.yml` ainda não foi executado: não havia um motor Docker na máquina.
+
+Não houve teste em aparelho físico, no homelab nem com dados reais.

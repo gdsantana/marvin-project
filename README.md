@@ -73,6 +73,7 @@ A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runti
 - [Modelo de dados e invariantes financeiros](docs/data-model.md)
 - [API HTTP](docs/api.md)
 - [Ferramentas MCP](docs/mcp.md)
+- [Padrão de desempenho](docs/performance.md)
 - [Verificações e validação](docs/verification.md)
 - [Decisões arquiteturais](docs/adr/)
 

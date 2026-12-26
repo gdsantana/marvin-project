@@ -1,14 +1,15 @@
 "use client";
 
 import { useId, useRef, useState, type FormEvent } from "react";
-import {
+import type {
   pluggyAccountLinksSchema,
   pluggyConnectionInputSchema,
   pluggySettingsPatchSchema,
-  type PluggyConnection,
-  type PluggySettings,
-  type PluggySyncSummary,
+  PluggyConnection,
+  PluggySettings,
+  PluggySyncSummary,
 } from "@finance/contracts";
+import { loadContracts } from "@/lib/contract-schemas";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -94,7 +95,7 @@ export function PluggySettingsPanel({
     }
   }
 
-  function saveCredentials(event: FormEvent<HTMLFormElement>) {
+  async function saveCredentials(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!settings || inflight.current) return;
     const form = event.currentTarget;
@@ -115,7 +116,9 @@ export function PluggySettingsPanel({
       return;
     }
 
-    const parsed = pluggySettingsPatchSchema.safeParse({ clientId, clientSecret });
+    const contracts = await loadContracts().catch(() => null);
+    if (!contracts) return setNotice({ text: "Não foi possível validar os dados. Tente novamente.", error: true });
+    const parsed = contracts.pluggySettingsPatchSchema.safeParse({ clientId, clientSecret });
     if (!parsed.success) {
       setNotice({ text: "Confira o Client ID e o Client Secret.", error: true });
       return;
@@ -127,11 +130,13 @@ export function PluggySettingsPanel({
     }, "Não foi possível salvar as credenciais. Confira os dados no painel da Pluggy.");
   }
 
-  function addConnection(event: FormEvent<HTMLFormElement>) {
+  async function addConnection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
-    const parsed = pluggyConnectionInputSchema.safeParse({
+    const contracts = await loadContracts().catch(() => null);
+    if (!contracts) return setNotice({ text: "Não foi possível validar os dados. Tente novamente.", error: true });
+    const parsed = contracts.pluggyConnectionInputSchema.safeParse({
       itemId: String(fields.get("itemId") ?? "").trim(),
       name: fields.get("name"),
     });
@@ -157,7 +162,7 @@ export function PluggySettingsPanel({
     }, "Não foi possível salvar os vínculos. Confira se cada conta do Marvin está vinculada uma única vez e tente novamente.");
   }
 
-  function updateReconciliation(event: FormEvent<HTMLFormElement>) {
+  async function updateReconciliation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!settings) return;
     const reconciliationEnabled = !settings.reconciliationEnabled;
@@ -167,7 +172,9 @@ export function PluggySettingsPanel({
       setNotice({ text: "Escolha uma data de início entre hoje e 90 dias atrás.", error: true });
       return;
     }
-    const parsed = pluggySettingsPatchSchema.safeParse({
+    const contracts = await loadContracts().catch(() => null);
+    if (!contracts) return setNotice({ text: "Não foi possível validar os dados. Tente novamente.", error: true });
+    const parsed = contracts.pluggySettingsPatchSchema.safeParse({
       reconciliationEnabled,
       ...(nextStart ? { fromOn: nextStart } : {}),
     });

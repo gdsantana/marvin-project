@@ -3,9 +3,10 @@
 import { useWorkspaceClient, useWorkspaceMutation } from "./workspace-client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import {
-  createdIdResponseSchemaEnvelope, investmentCategorySchema, investmentPositionHistoryResponseSchema,
-  investmentPositionInputSchema, type InvestmentPosition,
+import { investmentCategories as categories } from "@finance/contracts/panel";
+import { loadContracts, readAnswer } from "@/lib/contract-schemas";
+import type {
+  InvestmentPosition,
 } from "@finance/contracts";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -18,7 +19,6 @@ import { formatCurrencyMinor, formatDate, majorInputFromMinor, parseMajorToMinor
 import { investmentCategoryLabels } from "./investment-categories";
 
 const path = "/api/v1/investments/positions";
-const categories = investmentCategorySchema.options;
 const formatShare = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 const money = (value?: string | null) => value == null ? "Não informado" : formatCurrencyMinor(value, "BRL");
 
@@ -47,7 +47,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
         const response = await request(`${path}?accountId=${encodeURIComponent(account.accountId)}`, {
           cache: "no-store", signal: controller.signal,
         });
-        const result = investmentPositionHistoryResponseSchema.parse(await response.json());
+        const result = await readAnswer(response, contracts => contracts.investmentPositionHistoryResponseSchema);
         if (!result.ok) throw new Error(result.error.message);
         if (!controller.signal.aborted) setHistory(result.data);
       } catch (error) {
@@ -162,7 +162,11 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
       const terms = read("terms-" + category);
       return terms ? [[category, terms]] : [];
     }));
-    const parsed = investmentPositionInputSchema.safeParse({
+    setBusy(true);
+    const contracts = await loadContracts().catch(() => null);
+    setBusy(false);
+    if (!contracts) return setError("Não foi possível confirmar o registro. Tente novamente.");
+    const parsed = contracts.investmentPositionInputSchema.safeParse({
       purpose: { reserveByCategory, liquidity, ...(principal
         ? { strategicNetPrincipalMinor: gain("strategicGain"), reserveNetPrincipalMinor: gain("reserveGain") }
         : { strategicGainMinor: gain("strategicGain"), reserveGainMinor: gain("reserveGain") }) },
@@ -187,7 +191,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
       const response = await request(path, { method: "POST", body, headers: {
         "content-type": "application/json", ...(csrf && { "x-csrf-token": csrf }), "idempotency-key": pending.current.key,
       } });
-      const result = createdIdResponseSchemaEnvelope.parse(await response.json());
+      const result = contracts.createdIdResponseSchemaEnvelope.parse(await response.json());
       if (!result.ok) { setError(result.error.message); return; }
       onSaved(parsed.data.referenceOn);
     } catch {

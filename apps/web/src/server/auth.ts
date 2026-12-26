@@ -15,12 +15,17 @@ export function authApplication() {
   if (globalAuth.marvinAuth) return globalAuth.marvinAuth;
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL não configurado");
-  globalAuth.marvinAuth = createAuthRepository(createDatabase(url).db);
+  globalAuth.marvinAuth = createAuthRepository(createDatabase(url, { connectionTimeoutMillis: 5_000 }).db);
   return globalAuth.marvinAuth;
 }
 export async function readSession(token: string | undefined) {
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   return authApplication().readSession(token);
+}
+
+/** What the browser may know about its own session. */
+export function sessionResponse(session: AuthSession | null) {
+  return { authenticated: Boolean(session), csrfToken: session?.csrfToken ?? null, user: session ? { id: session.userId, username: session.username } : null, dashboardPreferences: session?.dashboardPreferences ?? null };
 }
 
 export function originIsAllowed(request: Request) {

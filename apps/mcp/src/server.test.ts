@@ -81,6 +81,13 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     if (url.pathname === "/api/v1/reports/categories") return Response.json({ ok: true, data: [{ currency: "BRL", categoryId: null, categoryName: null, incomeMinor: "0", expenseMinor: "4200", netMinor: "-4200" }] });
     if (url.pathname === "/api/v1/reports/spending") return Response.json({ ok: true, data: { categories: [], paymentMethods: [{ method: "pix", amountMinor: "4200" }] } });
     if (url.pathname === "/api/v1/transactions/expense") return Response.json({ ok: false, error: { code: "PLUGGY_POSSIBLE_DUPLICATE", message: "Um lançamento semelhante já está vinculado à Pluggy.", details: { matches: [{ transactionId: "private-match" }] } } }, { status: 409 });
+    if (url.pathname === "/api/v1/overview") return Response.json({ ok: true, data: {
+      accounts: [], categories: [], series: [], forecasts: [],
+      summary: { from: url.searchParams.get("from") ?? "2026-10-01", to: url.searchParams.get("to") ?? "2026-10-31", balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "0" }, expenseMinorByCurrency: { BRL: "0" } },
+      statements: [{ id: "1a6ef40c-371d-4ead-a763-b6be838fdd60", cardAccountId: "66e865b1-4778-4e96-a243-5300a7226f7e", cardAccountName: "Cartão", closingOn: "2026-10-20", dueOn: "2026-10-28",
+        status: "open", openingDebtMinor: null, billedMinor: "300", paidMinor: "0", remainingMinor: "300", creditBalanceMinor: "0" }],
+      ...(url.searchParams.has("includeTransactions") && { transactions: [historyTransaction] }),
+    } });
     if (url.pathname === "/api/v1/statements") return Response.json({ ok: true, data: [] });
     if (url.pathname === "/api/v1/statements/payment") return Response.json({ ok: true, data: { value: {
       transaction: {
@@ -274,6 +281,34 @@ test("Streamable HTTP exposes typed tools and forwards reads/writes to the authe
     assert.equal(filtered.isError, undefined);
     const filteredUrl = new URL(requests.at(-1)!.url);
     assert.deepEqual(Object.fromEntries(filteredUrl.searchParams), { from: "2026-10-01", to: "2026-10-31", accountId, search: "pão & café" });
+    const text = (result: unknown) => JSON.parse((result as { content: Array<{ text: string }> }).content[0]!.text);
+    const compact = await client.callTool({ name: "get_transactions", arguments: { from: "2026-10-01", to: "2026-10-31", limit: 20, detail: "compact" } });
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/transactions?from=2026-10-01&to=2026-10-31&limit=20");
+    assert.deepEqual(text(compact), [{ id: "c32a74c0-cbbb-4ecc-9fbb-6d0e902c65b6", kind: "expense", occurredOn: "2026-10-01", description: "Lanche", paymentMethod: "debit" }]);
+
+    const beforeOverview = requests.length;
+    const overview = text(await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-01", to: "2026-10-31" } }));
+    assert.deepEqual(requests.slice(beforeOverview).map(item => item.url), ["http://web.test/api/v1/overview?from=2026-10-01&to=2026-10-31"]);
+    assert.equal(overview.statements[0].remainingMinor, "300");
+    assert.equal("transactions" in overview, false);
+    const complete = text(await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-01", to: "2026-10-31", includeTransactions: true } }));
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/overview?from=2026-10-01&to=2026-10-31&includeTransactions=true");
+    assert.deepEqual(complete.transactions, text(compact));
+    await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-11", to: "2026-11-10", cycleStartDay: 11 } });
+    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/overview?from=2026-10-11&to=2026-11-10&cycleStartDay=11");
+    const beforeCurrent = requests.length;
+    await client.callTool({ name: "get_financial_overview", arguments: {} });
+    assert.deepEqual(requests.slice(beforeCurrent).map(item => item.url), ["http://web.test/api/v1/overview"]);
+    assert.equal((await client.callTool({ name: "get_financial_overview", arguments: { from: "2026-10-01" } })).isError, true);
+
+    // Ids and dates keep only their format in the catalog, and the server still rejects invalid ones.
+    assert.deepEqual(z.object({ format: z.string(), pattern: z.string().optional() }).parse(properties("get_card_settings").accountId), { format: "uuid" });
+    assert.deepEqual((await client.listTools()).tools, tools);
+    const beforeInvalid = requests.length;
+    assert.equal((await client.callTool({ name: "get_card_settings", arguments: { accountId: "cartao" } })).isError, true);
+    assert.equal((await client.callTool({ name: "get_category_report", arguments: { from: "2026-13-01", to: "2026-13-31" } })).isError, true);
+    assert.equal(requests.length, beforeInvalid);
+
     const categoryReport = await client.callTool({ name: "get_category_report", arguments: { from: "2026-10-01", to: "2026-10-31" } });
     assert.equal(categoryReport.isError, undefined);
     assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/reports/categories?from=2026-10-01&to=2026-10-31");

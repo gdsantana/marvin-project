@@ -39,7 +39,28 @@ export type StoredInvestmentPosition = InvestmentPositionInput & {
   recordedAt: string;
 };
 
-export type ReportingData = { transactions: Transaction[]; entries: Entry[]; allocations: Allocation[]; revisions: TransactionRevision[]; accounts: Account[]; categories: Category[] };
+/**
+ * Facts of the requested period, plus every account movement from its opening up to the end of the period. Movements
+ * before the period may arrive condensed per account, except in investment accounts, whose statements need the exact dates.
+ */
+export type ReportingData = {
+  transactions: Array<Pick<Transaction, "id" | "kind" | "occurredOn" | "paymentMethod"> & { isReversed: boolean }>;
+  entries: Array<Omit<Entry, "id">>; allocations: Array<Omit<Allocation, "id">>;
+  /** Only corrections that replaced the allocations. */
+  revisions: Array<Pick<TransactionRevision, "transactionId" | "revisionNumber" | "allocations">>;
+  movements: Array<{ accountId: UUID; occurredOn: string; amountMinor: Minor }>;
+  accounts: Account[]; categories: Category[];
+};
+export type HistorySelection = { ids: UUID[] } | { from: string; to: string; accountId?: UUID; /** Newest transactions that are not part of a cancellation. */ latest?: number };
+export type HistoryData = {
+  /** Newest first. */
+  transactions: Transaction[]; entries: Entry[]; allocations: Allocation[]; revisions: TransactionRevision[];
+  /** Reversals and refunds of the selected transactions, whatever their date. */
+  related: Array<Pick<Transaction, "id" | "kind" | "relatedTransactionId">>;
+  /** Selected transfers that pay a statement or fund an investment purchase. */
+  committedIds: UUID[];
+};
+export type StatementTotals = Statement & { itemCount: number; itemsMinor: Minor; paymentCount: number; paidMinor: Minor };
 
 export interface TransactionContext {
   readonly investments: {
@@ -57,23 +78,29 @@ export interface TransactionContext {
     latest(to: string): Promise<Pick<StoredInvestmentPosition, "id" | "accountId" | "referenceOn" | "usesOpeningCash" | "cashMinor" | "byCategory" | "purpose">[]>;
     insert(position: StoredInvestmentPosition): Promise<void>;
   };
-  readonly reporting: { load(): Promise<ReportingData> };
+  readonly reporting: { load(period: { from: string; to: string }): Promise<ReportingData> };
+  readonly history: { load(selection: HistorySelection): Promise<HistoryData> };
   readonly institutions: { get(id: UUID): Promise<Institution | null>; save(value: Institution): Promise<void>; list(): Promise<Institution[]> };
-  readonly accounts: { correctOpeningBalance(id: UUID, amount: Minor): Promise<void>; get(id: UUID): Promise<Account | null>; save(value: Account): Promise<void>; balance(id: UUID, through?: string): Promise<Minor>; list(): Promise<Account[]> };
+  readonly accounts: { correctOpeningBalance(id: UUID, amount: Minor): Promise<void>; get(id: UUID): Promise<Account | null>; save(value: Account): Promise<void>; balance(id: UUID, through?: string): Promise<Minor>; /** Sum of movements by account. Accounts without movements are absent. */ balances(through?: string): Promise<Map<UUID, Minor>>; list(): Promise<Account[]> };
   readonly categories: { get(id: UUID): Promise<Category | null>; save(value: Category & { name: string; parentId: UUID | null }): Promise<void>; list(): Promise<Category[]> };
-  readonly transactions: { save(value: Transaction): Promise<void>; findByIdempotency(key: string): Promise<{ transaction: Transaction; payload: unknown } | null>; get(id: UUID): Promise<Transaction | null>; list(from: string, to: string): Promise<Transaction[]> };
+  readonly transactions: { save(value: Transaction): Promise<void>; findByIdempotency(key: string): Promise<{ transaction: Transaction; payload: unknown } | null>; get(id: UUID): Promise<Transaction | null>; list(from: string, to: string): Promise<Transaction[]>; /** Reversals and refunds of a transaction. */ listRelated(id: UUID): Promise<Transaction[]> };
   readonly entries: { add(value: Omit<Entry, "id">): Promise<Entry>; listByAccount(id: UUID, through?: string): Promise<Entry[]>; listByTransaction(id: UUID): Promise<Entry[]> };
   readonly allocations: { addMany(values: Array<Omit<Allocation, "id">>): Promise<Allocation[]>; listByTransaction(id: UUID): Promise<Allocation[]> };
   readonly forecasts: { save(value: ExpenseForecast): Promise<void>; get(id: UUID, lock?: boolean): Promise<ExpenseForecast | null>; list(from: string, to: string, currency?: string): Promise<ExpenseForecast[]> };
   readonly revisions: { add(value: TransactionRevision): Promise<void>; listByTransaction(id: UUID): Promise<TransactionRevision[]> };
   readonly cards: {
     getSettings(accountId: UUID): Promise<(CardSettings & { accountId: UUID }) | null>;
+    listSettings(): Promise<Array<CardSettings & { accountId: UUID }>>;
     listReportingCards(accountId: UUID): Promise<UUID[]>;
     saveSettings(value: CardSettings & { accountId: UUID }): Promise<void>;
   };
   readonly statements: {
     get(id: UUID): Promise<Statement | null>; findByClosingDate(cardAccountId: UUID, closingOn: string): Promise<Statement | null>;
     list(cardAccountId: UUID, from?: string, to?: string): Promise<Statement[]>; save(value: Statement): Promise<void>;
+    /** Cards whose opening debt already belongs to a statement. */
+    openingDebtCards(): Promise<UUID[]>;
+    totals(): Promise<StatementTotals[]>;
+    details(ids: UUID[]): Promise<{ items: StatementItem[]; payments: StatementPayment[] }>;
     setOpeningDebt(id: UUID, amount: Minor | null, status?: "open" | "closed"): Promise<void>;
     addItems(values: Array<Omit<StatementItem, "id">>): Promise<StatementItem[]>; items(id: UUID): Promise<StatementItem[]>;
   };
@@ -84,10 +111,19 @@ export interface TransactionContext {
 
 export interface FinanceRepository {
   /** Must provide serializable/row-locked atomic writes, unique idempotency claims, and conflict on payload mismatch. */
-  transaction<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T>;
+  transaction<T>(work: (tx: TransactionContext) => Promise<T>, options?: { /** One consistent snapshot, without write locks. */ readOnly?: boolean }): Promise<T>;
 }
 
 const fail = (code: DomainErrorCode, message: string, details?: Record<string, unknown>): never => { throw new DomainError(code, message, details); };
+const civilDateFormats = new Map<string, Intl.DateTimeFormat>();
+/** Building a formatter costs far more than using it, and a list of statements needs one per item. */
+function civilDateFormat(timeZone: string) {
+  const known = civilDateFormats.get(timeZone);
+  if (known) return known;
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  civilDateFormats.set(timeZone, format);
+  return format;
+}
 const todayInBrazil = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
 const isBank = (type: AccountType | undefined) => type === "checking" || type === "savings";
 
@@ -221,8 +257,46 @@ function mergePortfolio(total: Portfolio, current: Portfolio) {
 
 const searchable = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
+function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>();
+  for (const row of rows) {
+    const group = groups.get(key(row));
+    if (group) group.push(row); else groups.set(key(row), [row]);
+  }
+  return groups;
+}
+
+export type HistoryFilter = { accountId?: UUID; categoryId?: UUID; search?: string; limit?: number };
+export type TransactionHistory = Array<Omit<Transaction, "idempotencyKey"> & {
+  entries: Array<Entry & { accountName: string; accountType: Account["type"]; currency: string }>;
+  allocations: Array<{ id?: UUID; categoryId: UUID | null; amountMinor: Minor; categoryName: string | null; categoryType: Category["type"] | null }>;
+  revisions: Array<Pick<TransactionRevision, "id" | "revisionNumber" | "reason" | "actor" | "source" | "createdAt">>;
+  investmentFlow?: InvestmentFlow;
+  reversalOfTransactionId: UUID | null; reversedByTransactionIds: UUID[]; canReverse: boolean;
+}>;
+type Period = { from: string; to: string };
+type EconomicProjection = Array<{ date: string; currency: "BRL"; categoryId: UUID | null; income: bigint; expense: bigint; entries: ReportingData["entries"]; kind: string; paymentMethod: string | null }>;
+export type ReportDetails = { trends: ReportTrend[]; days: DailySpending[]; previous: { categories: CategoryReport[]; days: DailySpending[] } | null };
+type StatementSelection = Period & { includePending?: boolean; includeOpeningDebtTargets?: boolean };
+
+/** The reserve covers essential spending of the six complete months before the reference date. */
+function essentialPeriod(to: string) {
+  const today = todayInBrazil(), months = 6n;
+  const asOf = to < today ? to : today;
+  const expensesBefore = addMonths(asOf, 0, 1);
+  return { asOf, months, expensesBefore, expensesFrom: addMonths(expensesBefore, -Number(months), 1) };
+}
+
+/** First date a summary of the period needs. */
+function summaryWindow(from: string, to: string) {
+  const { expensesFrom } = essentialPeriod(to);
+  return from < expensesFrom ? from : expensesFrom;
+}
+
 export class FinanceService {
   constructor(private readonly repository: FinanceRepository) {}
+
+  private read<T>(work: (tx: TransactionContext) => Promise<T>): Promise<T> { return this.repository.transaction(work, { readOnly: true }); }
 
   private async idempotent<T>(operation: string, key: string, payload: unknown, work: (tx: TransactionContext) => Promise<T>): Promise<Persisted<T>> {
     return this.repository.transaction(async tx => {
@@ -236,7 +310,7 @@ export class FinanceService {
   }
 
   investmentAssets() {
-    return this.repository.transaction(tx => tx.investments.assets());
+    return this.read(tx => tx.investments.assets());
   }
 
   async createInvestmentAsset(raw: Omit<InvestmentAsset, "id">, key: string, source: LotEvent["source"]) {
@@ -276,11 +350,9 @@ export class FinanceService {
       }
     }
     projectLots(book, assets, events, through, portfolio);
-    const data = await tx.reporting.load();
-    const reversed = new Set(data.transactions.filter(row => row.kind === "adjustment").map(row => row.relatedTransactionId));
+    const data = await tx.reporting.load({ from: "0001-01-01", to: through });
     const accounts = new Map(data.accounts.map(row => [row.id, row.type]));
-    const transfers = new Map(data.transactions.filter(row => row.kind === "transfer" && row.occurredOn <= through &&
-      !reversed.has(row.id)).map(row => [row.id, row]));
+    const transfers = new Map(data.transactions.filter(row => row.kind === "transfer" && !row.isReversed).map(row => [row.id, row]));
     const incoming = new Set(data.entries.filter(row => row.amountMinor < 0n && isBank(accounts.get(row.accountId))).map(row => row.transactionId));
     const used = new Map<UUID, bigint>();
     for (const event of events) if (event.transferId) {
@@ -297,7 +369,7 @@ export class FinanceService {
   }
 
   investmentLots(accountId: UUID) {
-    return this.repository.transaction(async tx => (await this.readLots(tx, accountId, todayInBrazil())).book);
+    return this.read(async tx => (await this.readLots(tx, accountId, todayInBrazil())).book);
   }
 
   private async prepareLot(tx: TransactionContext, raw: LotCommand) {
@@ -336,7 +408,7 @@ export class FinanceService {
   }
 
   previewLot(input: LotCommand) {
-    return this.repository.transaction(async tx => (await this.prepareLot(tx, input)).effect);
+    return this.read(async tx => (await this.prepareLot(tx, input)).effect);
   }
 
   async recordLot(raw: LotCommand, key: string, source: LotEvent["source"]) {
@@ -469,7 +541,7 @@ export class FinanceService {
   }
 
   async investmentPositionHistory(accountId: UUID): Promise<InvestmentPosition[]> {
-    return this.repository.transaction(async tx => {
+    return this.read(async tx => {
       const account = await tx.accounts.get(accountId);
       if (!account) return fail("NOT_FOUND", "Conta não encontrada.");
       if (account.type !== "investment") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta de investimento.");
@@ -653,10 +725,12 @@ export class FinanceService {
   }
 
   async listExpenseForecasts(from: string, to: string, currency?: string, includePending = false): Promise<ExpenseForecast[]> {
-    return this.repository.transaction(async tx => {
-      if (!includePending) return tx.forecasts.list(from, to, currency);
-      return (await tx.forecasts.list("0001-01-01", "9999-12-31", currency)).filter(row => row.status === "projected" || (row.expectedOn >= from && row.expectedOn <= to));
-    });
+    return this.read(tx => this.forecastsFor(tx, from, to, currency, includePending));
+  }
+
+  private async forecastsFor(tx: TransactionContext, from: string, to: string, currency?: string, includePending = false): Promise<ExpenseForecast[]> {
+    if (!includePending) return tx.forecasts.list(from, to, currency);
+    return (await tx.forecasts.list("0001-01-01", "9999-12-31", currency)).filter(row => row.status === "projected" || (row.expectedOn >= from && row.expectedOn <= to));
   }
 
   async realizeExpenseForecast(forecastId: UUID, input: RealizeExpenseForecastInput, key: string): Promise<Persisted<{ forecast: ExpenseForecast; transaction: Transaction }>> {
@@ -689,7 +763,7 @@ export class FinanceService {
       if (Object.keys(input.metadata).length === 0 && input.allocations === undefined) return fail("VALIDATION_ERROR", "Informe ao menos um campo a corrigir");
       const transaction = await tx.transactions.get(input.transactionId);
       if (!transaction || !["income", "expense", "transfer"].includes(transaction.kind)) return fail("CONFLICT", "Tipo de transação não permite correção de metadados");
-      const existingRefunds = (await tx.transactions.list("0001-01-01", "9999-12-31")).some(item => item.kind === "refund" && item.relatedTransactionId === transaction.id);
+      const existingRefunds = (await tx.transactions.listRelated(transaction.id)).some(item => item.kind === "refund");
       if (input.allocations && existingRefunds) return fail("CONFLICT", "Não reclassifique categorias após reembolso; preserve os valores já conciliados");
       const priorRevisions = await tx.revisions.listByTransaction(transaction.id);
       const current = [...priorRevisions].reverse().find(revision => revision.allocations !== null)?.allocations ?? await tx.allocations.listByTransaction(transaction.id);
@@ -715,10 +789,10 @@ export class FinanceService {
       if (!original || !["income", "expense", "transfer"].includes(original.kind)) return fail("CONFLICT", "Só é possível reverter receita, despesa avulsa ou transferência");
       if (original.kind === "expense" && original.paymentMethod === "credit") return fail("CONFLICT", "Compra no crédito exige correção via estorno vinculado; parcelas permanecem inalteradas");
       if ((await tx.payments.findByTransfer(original.id)).length) return fail("CONFLICT", "Pagamento de fatura não pode ser revertido por esta operação");
-      const allTransactions = await tx.transactions.list("0001-01-01", "9999-12-31");
+      const related = await tx.transactions.listRelated(original.id);
       if (original.kind === "transfer" && (await tx.investments.events()).some(row => row.transferId === original.id))
         fail("CONFLICT", "Transferência vinculada a uma compra.");
-      const existingReverse = allTransactions.find(item => item.kind === "adjustment" && item.relatedTransactionId === original.id);
+      const existingReverse = related.find(item => item.kind === "adjustment");
       if (existingReverse) return fail("CONFLICT", "Transação já possui reversão");
       const originalEntries = await tx.entries.listByTransaction(original.id);
       for (const entry of originalEntries) {
@@ -726,7 +800,7 @@ export class FinanceService {
         if (account.type === "credit_card") return fail("CONFLICT", "Reversão em conta de cartão pode divergir da fatura; use estorno vinculado quando aplicável");
         this.assertAfterOpening(account, input.occurredOn);
       }
-      if (original.kind === "expense" && allTransactions.some(item => item.kind === "refund" && item.relatedTransactionId === original.id)) return fail("CONFLICT", "Despesa com reembolso não pode ser revertida");
+      if (original.kind === "expense" && related.some(item => item.kind === "refund")) return fail("CONFLICT", "Despesa com reembolso não pode ser revertida");
       const reversal: Transaction = { ...this.transactionFrom({ occurredOn: input.occurredOn, description: `Reversão: ${original.description}`, notes: input.reason, source: audit.source }, "adjustment", original.id, `${key}:reversal`, null), counterpartyName: null };
       await tx.transactions.save(reversal);
       for (const entry of originalEntries) await tx.entries.add({ transactionId: reversal.id, accountId: entry.accountId, amountMinor: -entry.amountMinor });
@@ -867,96 +941,158 @@ export class FinanceService {
     });
   }
 
-  async accountBalance(id: UUID, through?: string): Promise<Minor> { return this.repository.transaction(async tx => { const account = await this.requireAccount(tx, id); return this.balanceAt(tx, account, through); }); }
+  async accountBalance(id: UUID, through?: string): Promise<Minor> { return this.read(async tx => { const account = await this.requireAccount(tx, id); return this.balanceAt(tx, account, through); }); }
 
-  async listInstitutions(): Promise<Institution[]> { return this.repository.transaction(tx => tx.institutions.list()); }
+  async listInstitutions(): Promise<Institution[]> { return this.read(tx => tx.institutions.list()); }
 
   async listAccounts(through?: string): Promise<Array<Account & { balanceMinor: Minor; availableCreditMinor?: Minor | null; hasUnallocatedOpeningDebt?: boolean }>> {
-    return this.repository.transaction(async tx => Promise.all((await tx.accounts.list()).map(async account => {
-      const result = { ...account, balanceMinor: await this.balanceAt(tx, account, through) };
-      if (account.type !== "credit_card") return result;
-      const settings = await tx.cards.getSettings(account.id);
-      const hasUnallocatedOpeningDebt = !account.isArchived && account.openingBalanceMinor < 0n
-        && !(await tx.statements.list(account.id)).some(statement => statement.openingDebtMinor != null);
-      return { ...result, hasUnallocatedOpeningDebt, availableCreditMinor: settings?.creditLimitMinor === null || !settings ? null : settings.creditLimitMinor + result.balanceMinor };
-    })));
+    return this.read(tx => this.accountsWithBalance(tx, through));
+  }
+
+  private async cardSettingsById(tx: TransactionContext, accounts: Account[]) {
+    return new Map((accounts.some(account => account.type === "credit_card") ? await tx.cards.listSettings() : []).map(row => [row.accountId, row]));
+  }
+
+  private async accountsWithBalance(tx: TransactionContext, through?: string, known?: { accounts: Account[]; settings: Map<UUID, CardSettings>; balances: Map<UUID, Minor> }) {
+    const accounts = known?.accounts ?? await tx.accounts.list(), balances = known?.balances ?? await tx.accounts.balances(through);
+    const settings = known?.settings ?? await this.cardSettingsById(tx, accounts);
+    const linkedDebts = new Set(accounts.some(account => account.type === "credit_card" && !account.isArchived && account.openingBalanceMinor < 0n) ? await tx.statements.openingDebtCards() : []);
+    return accounts.map(account => {
+      const balanceMinor = through && through < account.openingDate ? 0n : account.openingBalanceMinor + (balances.get(account.id) ?? 0n);
+      if (account.type !== "credit_card") return { ...account, balanceMinor };
+      const limit = settings.get(account.id)?.creditLimitMinor ?? null;
+      return { ...account, balanceMinor, hasUnallocatedOpeningDebt: !account.isArchived && account.openingBalanceMinor < 0n && !linkedDebts.has(account.id),
+        availableCreditMinor: limit === null ? null : limit + balanceMinor };
+    });
   }
 
   async cardSettings(accountId: UUID): Promise<CardSettings & { accountId: UUID }> {
-    return this.repository.transaction(async tx => {
+    return this.read(async tx => {
       const account = await this.requireAccount(tx, accountId); if (account.type !== "credit_card") return fail("INVALID_ACCOUNT_TYPE", "Configuração exige conta de cartão");
       const settings = await tx.cards.getSettings(accountId); if (!settings) return fail("NOT_FOUND", "Configuração do cartão não encontrada");
       return settings;
     });
   }
 
-  async listCategories(): Promise<Category[]> { return this.repository.transaction(tx => tx.categories.list()); }
+  async listCategories(): Promise<Category[]> { return this.read(tx => tx.categories.list()); }
 
   /**
    * Filters look at the effective transaction, after corrections. An account matches either side of a transfer,
-   * and search ignores case and accents in description, counterparty and notes.
+   * and search ignores case and accents in description, counterparty and notes. The limit keeps the newest matches.
    */
-  async transactionHistory(from: string, to: string, filter: { accountId?: UUID; categoryId?: UUID; search?: string } = {}): Promise<Array<Omit<Transaction, "idempotencyKey"> & {
-    entries: Array<Entry & { accountName: string; accountType: Account["type"]; currency: string }>;
-    allocations: Array<{ id?: UUID; categoryId: UUID | null; amountMinor: Minor; categoryName: string | null; categoryType: Category["type"] | null }>;
-    revisions: Array<Pick<TransactionRevision, "id" | "revisionNumber" | "reason" | "actor" | "source" | "createdAt">>;
-    investmentFlow?: InvestmentFlow;
-    reversalOfTransactionId: UUID | null; reversedByTransactionIds: UUID[]; canReverse: boolean;
-  }>> {
-    return this.repository.transaction(async tx => {
+  async transactionHistory(from: string, to: string, filter: HistoryFilter = {}): Promise<TransactionHistory> {
+    return this.read(async tx => {
       if (filter.accountId) await this.requireAccount(tx, filter.accountId);
       if (filter.categoryId && !await tx.categories.get(filter.categoryId)) return fail("NOT_FOUND", "Categoria não encontrada");
-      const search = filter.search ? searchable(filter.search.trim()) : "";
-      const result = [];
-      const linked = new Set((await tx.investments.events()).map(row => row.transferId));
-      const allTransactions = await tx.transactions.list("0001-01-01", "9999-12-31");
-      for (const transaction of allTransactions.filter(item => item.occurredOn >= from && item.occurredOn <= to)) {
-        const revisions = await tx.revisions.listByTransaction(transaction.id);
-        const effectiveMetadata = revisions.reduce((value, revision) => ({ ...value, ...revision.metadata }), transaction);
-        if (search && ![effectiveMetadata.description, effectiveMetadata.counterpartyName, effectiveMetadata.notes].some(text => text && searchable(text).includes(search))) continue;
-        const entries = [];
-        for (const entry of await tx.entries.listByTransaction(transaction.id)) {
-          const account = await this.requireAccount(tx, entry.accountId);
-          entries.push({ ...entry, accountName: account.name, accountType: account.type, currency: account.currency });
-        }
-        if (filter.accountId && !entries.some(entry => entry.accountId === filter.accountId)) continue;
-        const allocations: Array<{ id?: UUID; categoryId: UUID | null; amountMinor: Minor; categoryName: string | null; categoryType: Category["type"] | null }> = [];
-        const allocationRevision = [...revisions].reverse().find(revision => revision.allocations !== null);
-        for (const allocation of allocationRevision?.allocations ?? await tx.allocations.listByTransaction(transaction.id)) {
-          const category = allocation.categoryId ? await tx.categories.get(allocation.categoryId) : null;
-          const allocationId = (allocation as { id?: unknown }).id;
-          allocations.push({ ...(typeof allocationId === "string" ? { id: allocationId } : {}), categoryId: allocation.categoryId, amountMinor: allocation.amountMinor, categoryName: category?.name ?? null, categoryType: category?.type ?? null });
-        }
-        if (filter.categoryId && !allocations.some(allocation => allocation.categoryId === filter.categoryId)) continue;
-        const { idempotencyKey: _idempotencyKey, ...publicTransaction } = effectiveMetadata;
-        const reversedByTransactionIds = allTransactions.filter(item => item.kind === "adjustment" && item.relatedTransactionId === transaction.id).map(item => item.id);
-        const hasRefund = allTransactions.some(item => item.kind === "refund" && item.relatedTransactionId === transaction.id);
-        const hasStatementPayment = transaction.kind === "transfer" && (await tx.payments.findByTransfer(transaction.id)).length > 0;
-        const canReverse = !linked.has(transaction.id) && transaction.paymentMethod !== "credit" && !entries.some(entry => entry.accountType === "credit_card") && ["income", "expense", "transfer"].includes(transaction.kind) && reversedByTransactionIds.length === 0 && !hasRefund && !hasStatementPayment;
-        const investmentFlow = investmentTransfer(transaction.kind, entries, entry => entry.accountType)?.flow;
-        result.push({ ...publicTransaction, ...(investmentFlow ? { investmentFlow } : {}), revisions: revisions.map(({ id, revisionNumber, reason, actor, source, createdAt }) => ({ id, revisionNumber, reason, actor, source, createdAt })), reversalOfTransactionId: transaction.kind === "adjustment" ? transaction.relatedTransactionId : null, reversedByTransactionIds, canReverse, entries, allocations });
-      }
-      return result;
+      return this.historyFor(tx, { from, to, accountId: filter.accountId }, await tx.accounts.list(), await tx.categories.list(), filter);
     });
+  }
+
+  /** Effective transactions by ID, for reading back what was just written. */
+  async transactionsById(ids: UUID[]): Promise<TransactionHistory> {
+    return this.read(async tx => this.historyFor(tx, { ids }, await tx.accounts.list(), await tx.categories.list()));
+  }
+
+  private async historyFor(tx: TransactionContext, selection: HistorySelection, accountRows: Account[], categoryRows: Category[], filter: HistoryFilter = {}): Promise<TransactionHistory> {
+    return this.describeHistory(await tx.history.load(selection), accountRows, categoryRows, filter);
+  }
+
+  private describeHistory(data: HistoryData, accountRows: Account[], categoryRows: Category[], filter: HistoryFilter = {}): TransactionHistory {
+    const accounts = new Map(accountRows.map(row => [row.id, row])), categories = new Map(categoryRows.map(row => [row.id, row]));
+    const entriesOf = groupBy(data.entries, row => row.transactionId), allocationsOf = groupBy(data.allocations, row => row.transactionId);
+    const revisionsOf = groupBy(data.revisions, row => row.transactionId), relatedOf = groupBy(data.related, row => row.relatedTransactionId);
+    const committed = new Set(data.committedIds);
+    const search = filter.search ? searchable(filter.search.trim()) : "";
+    const result: TransactionHistory = [];
+    for (const transaction of data.transactions) {
+      if (filter.limit !== undefined && result.length >= filter.limit) break;
+      const revisions = (revisionsOf.get(transaction.id) ?? []).sort((a, b) => a.revisionNumber - b.revisionNumber);
+      const effective = revisions.reduce((value, revision) => ({ ...value, ...revision.metadata }), transaction);
+      if (search && ![effective.description, effective.counterpartyName, effective.notes].some(text => text && searchable(text).includes(search))) continue;
+      const entries = (entriesOf.get(transaction.id) ?? []).map(entry => {
+        const account = accounts.get(entry.accountId);
+        if (!account || account.isArchived) return fail("NOT_FOUND", "Conta não encontrada ou arquivada");
+        return { ...entry, accountName: account.name, accountType: account.type, currency: account.currency };
+      });
+      if (filter.accountId && !entries.some(entry => entry.accountId === filter.accountId)) continue;
+      const revised = [...revisions].reverse().find(revision => revision.allocations !== null)?.allocations;
+      const allocations = (revised ?? allocationsOf.get(transaction.id) ?? []).map((allocation: { id?: UUID; categoryId: UUID | null; amountMinor: Minor }) => {
+        const category = allocation.categoryId ? categories.get(allocation.categoryId) : undefined;
+        return { ...(allocation.id ? { id: allocation.id } : {}), categoryId: allocation.categoryId, amountMinor: allocation.amountMinor, categoryName: category?.name ?? null, categoryType: category?.type ?? null };
+      });
+      if (filter.categoryId && !allocations.some(allocation => allocation.categoryId === filter.categoryId)) continue;
+      const { idempotencyKey: _idempotencyKey, ...publicTransaction } = effective;
+      const related = relatedOf.get(transaction.id) ?? [];
+      const reversedByTransactionIds = related.filter(item => item.kind === "adjustment").map(item => item.id);
+      const canReverse = ["income", "expense", "transfer"].includes(transaction.kind) && transaction.paymentMethod !== "credit" && !committed.has(transaction.id)
+        && !related.length && !entries.some(entry => entry.accountType === "credit_card");
+      const investmentFlow = investmentTransfer(transaction.kind, entries, entry => entry.accountType)?.flow;
+      result.push({ ...publicTransaction, ...(investmentFlow ? { investmentFlow } : {}), revisions: revisions.map(({ id, revisionNumber, reason, actor, source, createdAt }) => ({ id, revisionNumber, reason, actor, source, createdAt })), reversalOfTransactionId: transaction.kind === "adjustment" ? transaction.relatedTransactionId : null, reversedByTransactionIds, canReverse, entries, allocations });
+    }
+    return result;
   }
 
   async statementDetail(statementId: UUID) {
-    return this.repository.transaction(async tx => {
+    return this.read(async tx => {
       const statement = await tx.statements.get(statementId); if (!statement) return fail("NOT_FOUND", "Fatura não encontrada");
       const card = await this.requireAccount(tx, statement.cardAccountId);
-      const [items, payments] = await Promise.all([tx.statements.items(statementId), tx.payments.list(statementId)]);
-      const billedMinor = statementBilled(statement, items);
-      const paidMinor = payments.reduce((sum, payment) => sum + payment.amountMinor, 0n);
-      const remainingMinor = billedMinor - paidMinor;
-      const settings = await tx.cards.getSettings(card.id);
-      const localToday = new Intl.DateTimeFormat("en-CA", { timeZone: settings?.billingTimezone ?? "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-      const status = statement.status === "open" ? "open" : remainingMinor <= 0n ? "paid" : localToday > statement.dueOn ? "overdue" : paidMinor > 0n ? "partially_paid" : "closed";
-      return { ...statement, status: status as Statement["status"], cardAccountName: card.name, currency: card.currency, items, payments, billedMinor, paidMinor, remainingMinor, creditBalanceMinor: remainingMinor < 0n ? -remainingMinor : 0n };
+      const { items, payments } = await tx.statements.details([statementId]);
+      return this.describeStatement(statement, card, await tx.cards.getSettings(card.id), items, payments);
     });
   }
 
+  private describeStatement(statement: Statement, card: Account, settings: CardSettings | null, items: StatementItem[], payments: StatementPayment[]) {
+    return { ...statement, items, payments, ...this.statementPosition(statement, card, settings, statementBilled(statement, items), payments.reduce((sum, payment) => sum + payment.amountMinor, 0n)) };
+  }
+
+  private statementPosition(statement: Statement, card: Account, settings: CardSettings | null, billedMinor: Minor, paidMinor: Minor) {
+    const remainingMinor = billedMinor - paidMinor;
+    const localToday = civilDateFormat(settings?.billingTimezone ?? "UTC").format(new Date());
+    const status = statement.status === "open" ? "open" : remainingMinor <= 0n ? "paid" : localToday > statement.dueOn ? "overdue" : paidMinor > 0n ? "partially_paid" : "closed";
+    return { status: status as Statement["status"], cardAccountName: card.name, currency: card.currency, billedMinor, paidMinor, remainingMinor, creditBalanceMinor: remainingMinor < 0n ? -remainingMinor : 0n };
+  }
+
+  /** The statements of `statementForecast`, with items and payments, from a single snapshot. */
+  async statementDetails(selection: StatementSelection) {
+    return this.read(async tx => this.statementDetailsFor(tx, await tx.accounts.list(), selection));
+  }
+
+  private async statementDetailsFor(tx: TransactionContext, accountRows: Account[], selection: StatementSelection) {
+    const selected = await this.selectStatements(tx, accountRows, selection);
+    if (!selected.length) return [];
+    const accounts = new Map(accountRows.map(row => [row.id, row])), settings = new Map((await tx.cards.listSettings()).map(row => [row.accountId, row]));
+    const { items, payments } = await tx.statements.details(selected.map(row => row.id));
+    const itemsOf = groupBy(items, row => row.statementId), paymentsOf = groupBy(payments, row => row.statementId);
+    return selected.map(({ itemCount: _items, itemsMinor: _billed, paymentCount: _payments, paidMinor: _paid, ...statement }) => {
+      const card = accounts.get(statement.cardAccountId);
+      if (!card || card.isArchived) return fail("NOT_FOUND", "Conta não encontrada ou arquivada");
+      return this.describeStatement(statement, card, settings.get(card.id) ?? null, itemsOf.get(statement.id) ?? [], paymentsOf.get(statement.id) ?? []);
+    });
+  }
+
+  private async selectStatements(tx: TransactionContext, accounts: Account[], { from, to, includePending = false, includeOpeningDebtTargets = false }: StatementSelection, totals?: StatementTotals[]) {
+    const cards = accounts.filter(account => account.type === "credit_card");
+    if (!cards.length) return [];
+    const statementsOf = groupBy(totals ?? await tx.statements.totals(), row => row.cardAccountId);
+    const selected: StatementTotals[] = [];
+    for (const account of cards) {
+      const statements = statementsOf.get(account.id) ?? [];
+      const source = includeOpeningDebtTargets && !account.isArchived
+        ? statements.find(statement => statement.status === "open" && statement.openingDebtMinor != null)
+        : undefined;
+      for (const statement of statements) {
+        const isEmptyCorrectionTarget = source && statement.status === "closed" && statement.closingOn < source.closingOn;
+        if (!isEmptyCorrectionTarget && statement.openingDebtMinor == null && statement.itemCount === 0 && statement.paymentCount === 0) continue;
+        const billed = (statement.openingDebtMinor ?? 0n) + statement.itemsMinor;
+        if ((statement.dueOn < from || statement.dueOn > to) && !(includePending && billed > statement.paidMinor)) continue;
+        selected.push(statement);
+      }
+    }
+    return selected.sort((a, b) => a.dueOn.localeCompare(b.dueOn));
+  }
+
   async availableCredit(cardAccountId: UUID): Promise<Minor | null> {
-    return this.repository.transaction(async tx => {
+    return this.read(async tx => {
       const card = await this.requireAccount(tx, cardAccountId); if (card.type !== "credit_card") fail("INVALID_ACCOUNT_TYPE", "Limite disponível exige cartão");
       const settings = await tx.cards.getSettings(card.id); if (!settings) return fail("NOT_FOUND", "Configuração do cartão não encontrada");
       return settings.creditLimitMinor === null ? null : settings.creditLimitMinor + await this.balanceAt(tx, card);
@@ -964,7 +1100,7 @@ export class FinanceService {
   }
 
   async balancesByCurrency(through?: string): Promise<Record<string, string>> {
-    return this.repository.transaction(async tx => {
+    return this.read(async tx => {
       const totals = new Map<string, Minor>();
       for (const account of await tx.accounts.list()) if (!through || through >= account.openingDate) totals.set(account.currency, (totals.get(account.currency) ?? 0n) + await this.balanceAt(tx, account, through));
       return Object.fromEntries([...totals].map(([currency, amount]) => [currency, amount.toString()]));
@@ -972,41 +1108,29 @@ export class FinanceService {
   }
 
   async statementForecast(from: string, to: string, includePending = false, includeOpeningDebtTargets = false): Promise<Record<string, Array<{ statementId: UUID; dueOn: string; billedMinor: string; paidMinor: string; remainingMinor: string }>>> {
-    return this.repository.transaction(async tx => {
+    return this.read(async tx => {
+      const accounts = await tx.accounts.list(), currencies = new Map(accounts.map(account => [account.id, account.currency]));
       const forecast: Record<string, Array<{ statementId: UUID; dueOn: string; billedMinor: string; paidMinor: string; remainingMinor: string }>> = {};
-      for (const account of await tx.accounts.list()) {
-        if (account.type !== "credit_card") continue;
-        const statements = await tx.statements.list(account.id);
-        const source = includeOpeningDebtTargets && !account.isArchived
-          ? statements.find(statement => statement.status === "open" && statement.openingDebtMinor != null)
-          : undefined;
-        for (const statement of statements) {
-          const [items, payments] = await Promise.all([tx.statements.items(statement.id), tx.payments.list(statement.id)]);
-          const isEmptyCorrectionTarget = source && statement.status === "closed" && statement.closingOn < source.closingOn;
-          if (!isEmptyCorrectionTarget && statement.openingDebtMinor == null && items.length === 0 && payments.length === 0) continue;
-          const billed = statementBilled(statement, items);
-          const paid = payments.reduce((sum, payment) => sum + payment.amountMinor, 0n);
-          if ((statement.dueOn < from || statement.dueOn > to) && !(includePending && billed > paid)) continue;
-          (forecast[account.currency] ??= []).push({ statementId: statement.id, dueOn: statement.dueOn, billedMinor: billed.toString(), paidMinor: paid.toString(), remainingMinor: (billed - paid).toString() });
-        }
+      for (const { id, cardAccountId, dueOn, openingDebtMinor, itemsMinor, paidMinor } of await this.selectStatements(tx, accounts, { from, to, includePending, includeOpeningDebtTargets })) {
+        const billed = (openingDebtMinor ?? 0n) + itemsMinor;
+        (forecast[currencies.get(cardAccountId)!] ??= []).push({ statementId: id, dueOn, billedMinor: billed.toString(), paidMinor: paidMinor.toString(), remainingMinor: (billed - paidMinor).toString() });
       }
-      for (const statements of Object.values(forecast)) statements.sort((a, b) => a.dueOn.localeCompare(b.dueOn));
       return forecast;
     });
   }
 
   async monthlyReport(from: string, to: string): Promise<Record<string, { incomeMinor: string; expenseMinor: string; netMinor: string }>> {
-    return this.repository.transaction(async tx => this.reportTotals(this.economicProjection(await tx.reporting.load()), from, to));
+    return this.read(async tx => this.reportTotals(this.economicProjection(await tx.reporting.load({ from, to })), from, to));
   }
 
   async categoryReport(from: string, to: string): Promise<CategoryReport[]> {
-    return this.repository.transaction(async tx => {
-      const data = await tx.reporting.load();
+    return this.read(async tx => {
+      const data = await tx.reporting.load({ from, to });
       return this.categoryTotals(data, this.economicProjection(data), from, to);
     });
   }
 
-  private categoryTotals(data: ReportingData, projection: ReturnType<FinanceService["economicProjection"]>, from: string, to: string): CategoryReport[] {
+  private categoryTotals(data: ReportingData, projection: EconomicProjection, from: string, to: string): CategoryReport[] {
     const categories = new Map(data.categories.map(category => [category.id, category.name]));
     const grouped = new Map<string, { currency: "BRL"; categoryId: UUID | null; categoryName: string | null; income: bigint; expense: bigint }>();
     for (const row of projection) {
@@ -1019,46 +1143,65 @@ export class FinanceService {
   }
 
   async reportTrends(from: string, to: string): Promise<ReportTrend[]> {
-    return this.repository.transaction(async tx => {
-      const data = await tx.reporting.load(), projection = this.economicProjection(data);
-      const result: ReportTrend[] = [];
-      for (const period of reportPeriods(from, to)) {
-        const wealth = BigInt(this.summaryFromData(data, projection, period.from, period.to).balancesByCurrency.BRL ?? 0);
-        const investments = await this.investmentSummary(tx, data, period.from, period.to, projection, wealth);
-        result.push({
-          ...period, categories: this.categoryTotals(data, projection, period.from, period.to),
-          ...(investments?.accounts.length ? { investments: {
-            knownFinancialWealthMinor: investments.knownFinancialWealthMinor, incomplete: investments.portfolio.incomplete,
-            investedMinor: (BigInt(investments.portfolio.strategic.amountMinor) + BigInt(investments.portfolio.reserve.amountMinor)).toString(),
-            contributionMinor: investments.consolidated.contributionMinor, cashReturnMinor: investments.consolidated.cashReturnMinor,
-            incomeMinor: investments.consolidated.activity?.incomeMinor ?? "0", realizedMinor: investments.consolidated.activity?.realizedMinor ?? "0",
-          } } : {}),
-        });
-      }
-      return result;
+    return this.read(async tx => {
+      const data = await tx.reporting.load({ from: summaryWindow(from, reportPeriods(from, to)[0]!.to), to });
+      return this.trendsFrom(tx, data, this.economicProjection(data), from, to);
     });
+  }
+
+  /** What the reports screen shows beyond the panel: trends, daily spending and the previous period. */
+  async reportDetails({ from, to, trendsFrom, previous }: Period & { trendsFrom: string; previous?: Period }): Promise<ReportDetails> {
+    return this.read(async tx => {
+      const start = [from, summaryWindow(trendsFrom, reportPeriods(trendsFrom, to)[0]!.to), ...(previous ? [previous.from] : [])].sort()[0]!;
+      const data = await tx.reporting.load({ from: start, to }), projection = this.economicProjection(data);
+      return {
+        trends: await this.trendsFrom(tx, data, projection, trendsFrom, to), days: this.dailyTotals(projection, from, to),
+        previous: previous ? { categories: this.categoryTotals(data, projection, previous.from, previous.to), days: this.dailyTotals(projection, previous.from, previous.to) } : null,
+      };
+    });
+  }
+
+  private async trendsFrom(tx: TransactionContext, data: ReportingData, projection: EconomicProjection, from: string, to: string): Promise<ReportTrend[]> {
+    const result: ReportTrend[] = [];
+    const portfolio = await this.loadPortfolio(tx, data, to);
+    for (const period of reportPeriods(from, to)) {
+      const wealth = BigInt(this.summaryFromData(data, projection, period.from, period.to).balancesByCurrency.BRL ?? 0);
+      const investments = await this.investmentSummary(tx, data, period.from, period.to, projection, wealth, portfolio);
+      result.push({
+        ...period, categories: this.categoryTotals(data, projection, period.from, period.to),
+        ...(investments?.accounts.length ? { investments: {
+          knownFinancialWealthMinor: investments.knownFinancialWealthMinor, incomplete: investments.portfolio.incomplete,
+          investedMinor: (BigInt(investments.portfolio.strategic.amountMinor) + BigInt(investments.portfolio.reserve.amountMinor)).toString(),
+          contributionMinor: investments.consolidated.contributionMinor, cashReturnMinor: investments.consolidated.cashReturnMinor,
+          incomeMinor: investments.consolidated.activity?.incomeMinor ?? "0", realizedMinor: investments.consolidated.activity?.realizedMinor ?? "0",
+        } } : {}),
+      });
+    }
+    return result;
   }
 
   async dailySpending(from: string, to: string): Promise<DailySpending[]> {
-    return this.repository.transaction(async tx => {
-      const days = new Map<string, Minor>();
-      for (const row of this.economicProjection(await tx.reporting.load())) {
-        if (row.expense === 0n || row.date < from || row.date > to) continue;
-        days.set(row.date, (days.get(row.date) ?? 0n) + row.expense);
-      }
-      return [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, amount]) => ({ date, expenseMinor: amount.toString() }));
-    });
+    return this.read(async tx => this.dailyTotals(this.economicProjection(await tx.reporting.load({ from, to })), from, to));
+  }
+
+  private dailyTotals(projection: EconomicProjection, from: string, to: string): DailySpending[] {
+    const days = new Map<string, Minor>();
+    for (const row of projection) {
+      if (row.expense === 0n || row.date < from || row.date > to) continue;
+      days.set(row.date, (days.get(row.date) ?? 0n) + row.expense);
+    }
+    return [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, amount]) => ({ date, expenseMinor: amount.toString() }));
   }
 
   async spendingReport(from: string, to: string, accountId?: UUID): Promise<SpendingReport> {
-    return this.repository.transaction(async tx => {
+    return this.read(async tx => {
       let scope: Set<UUID> | undefined;
       if (accountId) {
         const account = await this.requireAccount(tx, accountId);
         if (account.type === "credit_card") fail("INVALID_ACCOUNT_TYPE", "Selecione uma conta para consultar os gastos");
         scope = new Set([accountId, ...await tx.cards.listReportingCards(accountId)]);
       }
-      const data = await tx.reporting.load();
+      const data = await tx.reporting.load({ from, to });
       const names = new Map(data.categories.map(category => [category.id, category.name]));
       const categories = new Map<UUID | null, Minor>();
       const methods = new Map<SpendingReport["paymentMethods"][number]["method"], Minor>();
@@ -1081,32 +1224,95 @@ export class FinanceService {
   }
 
   async listReversalsFor(transactionId: UUID): Promise<UUID[]> {
-    return this.repository.transaction(async tx => (await tx.transactions.list("0001-01-01", "9999-12-31")).filter(item => item.kind === "adjustment" && item.relatedTransactionId === transactionId).map(item => item.id));
+    return this.read(async tx => (await tx.transactions.listRelated(transactionId)).filter(item => item.kind === "adjustment").map(item => item.id));
   }
 
   async monthlySummary(from: string, to: string) {
-    return this.repository.transaction(async tx => {
-      const data = await tx.reporting.load();
-      const projection = this.economicProjection(data);
-      const summary = this.summaryFromData(data, projection, from, to);
-      const investments = await this.investmentSummary(tx, data, from, to, projection, BigInt(summary.balancesByCurrency.BRL ?? 0));
-      return { ...summary, ...(investments ? { investments } : {}) };
+    return this.read(async tx => {
+      const data = await tx.reporting.load({ from: summaryWindow(from, to), to });
+      return this.summaryWithInvestments(tx, data, this.economicProjection(data), from, to);
     });
+  }
+
+  private async summaryWithInvestments(tx: TransactionContext, data: ReportingData, projection: EconomicProjection, from: string, to: string) {
+    const summary = this.summaryFromData(data, projection, from, to);
+    const investments = await this.investmentSummary(tx, data, from, to, projection, BigInt(summary.balancesByCurrency.BRL ?? 0));
+    return { ...summary, ...(investments ? { investments } : {}) };
   }
 
   async monthlySeries(from: string, to: string, cycleStartDay = 1) {
-    return this.repository.transaction(async tx => {
-      const data = await tx.reporting.load(), projection = this.economicProjection(data);
-      const result = reportPeriods(from, to, cycleStartDay).map(period => this.summaryFromData(data, projection, period.from, period.to));
-      return result;
+    return this.read(async tx => {
+      const data = await tx.reporting.load({ from, to });
+      return this.seriesFrom(data, this.economicProjection(data), from, to, cycleStartDay);
     });
   }
 
-  private async investmentSummary(tx: TransactionContext, data: ReportingData, from: string, to: string,
-    projection: ReturnType<FinanceService["economicProjection"]>, wealth: bigint): Promise<InvestmentSummary | undefined> {
-    const brokers = data.accounts.filter(account => account.type === "investment");
+  private seriesFrom(data: ReportingData, projection: EconomicProjection, from: string, to: string, cycleStartDay?: number) {
+    return reportPeriods(from, to, cycleStartDay).map(period => this.summaryFromData(data, projection, period.from, period.to));
+  }
+
+  /** Summary, categories and series of the panel from a single snapshot. */
+  async dashboardReport({ from, to, seriesFrom, cycleStartDay }: Period & { seriesFrom: string; cycleStartDay?: number }) {
+    return this.read(async tx => {
+      const window = summaryWindow(from, to);
+      const data = await tx.reporting.load({ from: seriesFrom < window ? seriesFrom : window, to }), projection = this.economicProjection(data);
+      return {
+        summary: await this.summaryWithInvestments(tx, data, projection, from, to),
+        categories: this.categoryTotals(data, projection, from, to),
+        series: this.seriesFrom(data, projection, seriesFrom, to, cycleStartDay),
+      };
+    });
+  }
+
+  /** Registers and pending items behind the Web screens, from a single snapshot. */
+  async workspaceReferences({ transactions, statements, forecasts }: { transactions?: Period | { latest: number }; statements: StatementSelection; forecasts: Period }) {
+    return this.read(async tx => {
+      const accounts = await this.accountsWithBalance(tx), categories = await tx.categories.list();
+      return {
+        accounts, categories, institutions: await tx.institutions.list(),
+        transactions: transactions ? await this.historyFor(tx, "latest" in transactions ? { ...transactions, from: "0001-01-01", to: todayInBrazil() } : transactions, accounts, categories) : [],
+        statements: await this.statementDetailsFor(tx, accounts, statements),
+        forecasts: await this.forecastsFor(tx, forecasts.from, forecasts.to, undefined, true),
+      };
+    });
+  }
+
+  /** Compact answer to "how are my finances": balances, results, spending, statements to pay and planned expenses. */
+  async financialOverview(from: string, to: string, { includeTransactions = false, cycleStartDay }: { includeTransactions?: boolean; cycleStartDay?: number } = {}) {
+    return this.read(async tx => {
+      const firstMonth = addMonths(to, -5, 1), window = summaryWindow(from, to);
+      const seriesFrom = cycleStartDay === undefined ? firstMonth : financialCycleAt(firstMonth, cycleStartDay).from;
+      const [data, balances, cardSettings, totals, forecasts, history] = await Promise.all([
+        tx.reporting.load({ from: seriesFrom < window ? seriesFrom : window, to }), tx.accounts.balances(), tx.cards.listSettings(), tx.statements.totals(),
+        this.forecastsFor(tx, from, to, undefined, true), includeTransactions ? tx.history.load({ from, to }) : null,
+      ]);
+      const projection = this.economicProjection(data), settings = new Map(cardSettings.map(row => [row.accountId, row]));
+      const accounts = await this.accountsWithBalance(tx, undefined, { accounts: data.accounts, settings, balances }), cards = new Map(accounts.map(row => [row.id, row]));
+      const statements = await this.selectStatements(tx, accounts, { from, to, includePending: true }, totals);
+      return {
+        accounts, summary: await this.summaryWithInvestments(tx, data, projection, from, to),
+        categories: this.categoryTotals(data, projection, from, to), series: this.seriesFrom(data, projection, seriesFrom, to, cycleStartDay),
+        statements: statements.map(row => ({ ...row, ...this.statementPosition(row, cards.get(row.cardAccountId)!, settings.get(row.cardAccountId) ?? null, (row.openingDebtMinor ?? 0n) + row.itemsMinor, row.paidMinor) })),
+        forecasts,
+        ...(history && { transactions: this.describeHistory(history, data.accounts, data.categories) }),
+      };
+    });
+  }
+
+  /** Investment records up to a date. Periods that end earlier reuse them. */
+  private async loadPortfolio(tx: TransactionContext, data: ReportingData, to: string) {
     const settings = await tx.reserveSettings.get();
-    if (!brokers.length && !settings.version) return;
+    if (!settings.version && !data.accounts.some(account => account.type === "investment")) return null;
+    const events = await tx.investments.events(undefined, to);
+    return { settings, events, assets: events.length ? await tx.investments.assets() : [], positions: new Map<UUID, StoredInvestmentPosition[]>() };
+  }
+
+  private async investmentSummary(tx: TransactionContext, data: ReportingData, from: string, to: string,
+    projection: EconomicProjection, wealth: bigint, shared?: Awaited<ReturnType<FinanceService["loadPortfolio"]>>): Promise<InvestmentSummary | undefined> {
+    const brokers = data.accounts.filter(account => account.type === "investment");
+    const records = shared === undefined ? await this.loadPortfolio(tx, data, to) : shared;
+    if (!records) return;
+    const { settings, assets } = records;
     const emptyScope = () => ({
       hasActivity: false, purchases: 0n, exits: 0n, income: 0n, realized: 0n,
       cashMinor: 0n, contributionCount: 0, contributionMinor: 0n, cashReturnCount: 0, cashReturnMinor: 0n,
@@ -1116,8 +1322,7 @@ export class FinanceService {
     const scopes = new Map(brokers.map(account => [account.id, emptyScope()]));
     const accounts = new Map(data.accounts.map(account => [account.id, account]));
     const transactions = new Map(data.transactions.map(transaction => [transaction.id, transaction]));
-    const reversed = new Set(data.transactions.filter(row => row.kind === "adjustment").map(row => row.relatedTransactionId));
-    const transfers = new Map<UUID, Entry[]>();
+    const transfers = new Map<UUID, ReportingData["entries"]>();
     let bankCashMinor = 0n, checkingCashMinor = 0n;
 
     for (const account of data.accounts) {
@@ -1134,20 +1339,20 @@ export class FinanceService {
         consolidated.openingByCategory[key] = (consolidated.openingByCategory[key] ?? 0n) + amount;
       }
     }
+    for (const { accountId, occurredOn, amountMinor } of data.movements) {
+      const account = accounts.get(accountId);
+      if (!account || occurredOn > to || occurredOn < account.openingDate) continue;
+      const scope = scopes.get(accountId);
+      if (scope) scope.cashMinor += amountMinor;
+      if (isBank(account.type)) bankCashMinor += amountMinor;
+      if (account.type === "checking") checkingCashMinor += amountMinor;
+    }
     for (const entry of data.entries) {
-      const transaction = transactions.get(entry.transactionId), account = accounts.get(entry.accountId);
-      if (!transaction || !account || transaction.occurredOn > to) continue;
-      if (transaction.occurredOn >= account.openingDate) {
-        const scope = scopes.get(account.id);
-        if (scope) scope.cashMinor += entry.amountMinor;
-        if (isBank(account.type)) bankCashMinor += entry.amountMinor;
-        if (account.type === "checking") checkingCashMinor += entry.amountMinor;
-      }
-      if (transaction.kind === "transfer" && transaction.occurredOn >= from && !reversed.has(transaction.id)) {
-        const entries = transfers.get(transaction.id) ?? [];
-        entries.push(entry);
-        transfers.set(transaction.id, entries);
-      }
+      const transaction = transactions.get(entry.transactionId);
+      if (transaction?.kind !== "transfer" || transaction.isReversed || transaction.occurredOn < from || transaction.occurredOn > to) continue;
+      const entries = transfers.get(transaction.id) ?? [];
+      entries.push(entry);
+      transfers.set(transaction.id, entries);
     }
     for (const entries of transfers.values()) {
       const transfer = investmentTransfer("transfer", entries, entry => accounts.get(entry.accountId)?.type);
@@ -1163,7 +1368,7 @@ export class FinanceService {
       }
     }
     for (const scope of scopes.values()) consolidated.cashMinor += scope.cashMinor;
-    const events = await tx.investments.events(undefined, to);
+    const events = shared === undefined ? records.events : records.events.filter(row => row.on <= to);
     for (const { accountId, on, action, effect } of events) {
       if (on < from || (action.kind !== "buy" && action.kind !== "exit" && action.kind !== "payment")) continue;
       for (const scope of [scopes.get(accountId)!, consolidated]) {
@@ -1186,23 +1391,22 @@ export class FinanceService {
     });
     const portfolio = emptyPortfolio();
     const positions = new Map((await tx.investmentPositions.latest(to)).map(row => [row.accountId, row]));
-    const assets = events.length ? await tx.investments.assets() : [];
     const detailed = new Set(events.map(row => row.accountId));
     for (const accountId of detailed) {
       const first = events.find(row => row.accountId === accountId)!;
-      const base = (await tx.investmentPositions.list(accountId)).filter(row => row.referenceOn <= first.on)
+      const stored = records.positions.get(accountId) ?? await tx.investmentPositions.list(accountId);
+      records.positions.set(accountId, stored);
+      const base = stored.filter(row => row.referenceOn <= first.on)
         .sort((a, b) => b.referenceOn.localeCompare(a.referenceOn))[0];
       if (base) positions.set(accountId, base);
       else positions.delete(accountId);
     }
     // A statement replaces broker cash through its date. Later transfers remain in the ledger.
-    for (const entry of data.entries) {
-      const position = positions.get(entry.accountId);
-      const date = transactions.get(entry.transactionId)?.occurredOn;
-      if (!detailed.has(entry.accountId) && position && !position.usesOpeningCash && date && date >= accounts.get(entry.accountId)!.openingDate && date <= position.referenceOn) wealth -= entry.amountMinor;
+    for (const { accountId, occurredOn, amountMinor } of data.movements) {
+      const position = positions.get(accountId);
+      if (position && !position.usesOpeningCash && !detailed.has(accountId) && occurredOn >= accounts.get(accountId)!.openingDate && occurredOn <= position.referenceOn) wealth -= amountMinor;
     }
-    const today = todayInBrazil();
-    const asOf = to < today ? to : today;
+    const { asOf, months, expensesFrom, expensesBefore } = essentialPeriod(to);
     const details: InvestmentSummary["accounts"] = [];
     for (const account of brokers) {
       const { id: accountId, name, openingDate } = account;
@@ -1223,9 +1427,6 @@ export class FinanceService {
       details.push({ accountId, name, openingDate, referenceOn, ...(latest && !lastOperationOn && { positionId: latest.id }), ...(lastOperationOn && { lastOperationOn }), portfolio: current, ...serialize(scopes.get(accountId)!) });
     }
     const essential = new Set(settings.essentialCategoryIds);
-    const expensesBefore = addMonths(asOf, 0, 1);
-    const months = 6n;
-    const expensesFrom = addMonths(expensesBefore, -Number(months), 1);
     let expenses = 0n;
     for (const row of projection) {
       if (row.categoryId && essential.has(row.categoryId) && row.date >= expensesFrom && row.date < expensesBefore) expenses += row.expense;
@@ -1247,16 +1448,14 @@ export class FinanceService {
     };
   }
 
-  private economicProjection(data: ReportingData) {
-    const reversed = new Set(data.transactions.filter(row => row.kind === "adjustment").map(row => row.relatedTransactionId));
+  private economicProjection(data: ReportingData): EconomicProjection {
     const accounts = new Map(data.accounts.map(row => [row.id, row]));
-    const entries = new Map<string, Entry[]>(), allocations = new Map<string, Array<{ categoryId: UUID | null; amountMinor: bigint }>>();
-    for (const entry of data.entries) { const rows = entries.get(entry.transactionId) ?? []; rows.push(entry); entries.set(entry.transactionId, rows); }
-    for (const allocation of data.allocations) { const rows = allocations.get(allocation.transactionId) ?? []; rows.push(allocation); allocations.set(allocation.transactionId, rows); }
+    const entries = groupBy(data.entries, row => row.transactionId);
+    const allocations = new Map<UUID, Array<{ categoryId: UUID | null; amountMinor: bigint }>>(groupBy(data.allocations, row => row.transactionId));
     for (const revision of [...data.revisions].sort((a, b) => a.revisionNumber - b.revisionNumber)) if (revision.allocations !== null) allocations.set(revision.transactionId, revision.allocations);
-    const result: Array<{ date: string; currency: "BRL"; categoryId: UUID | null; income: bigint; expense: bigint; entries: Entry[]; kind: string; paymentMethod: string | null }> = [];
+    const result: EconomicProjection = [];
     for (const transaction of data.transactions) {
-      if (!["income", "expense", "refund"].includes(transaction.kind) || reversed.has(transaction.id)) continue;
+      if (!["income", "expense", "refund"].includes(transaction.kind) || transaction.isReversed) continue;
       const transactionEntries = entries.get(transaction.id) ?? [];
       const currencies = new Set(transactionEntries.map(entry => accounts.get(entry.accountId)?.currency).filter((value): value is string => Boolean(value)));
       if (currencies.size > 1) fail("CURRENCY_MISMATCH", "Operação possui moedas incompatíveis");
@@ -1267,7 +1466,7 @@ export class FinanceService {
     return result;
   }
 
-  private reportTotals(projection: ReturnType<FinanceService["economicProjection"]>, from: string, to: string) {
+  private reportTotals(projection: EconomicProjection, from: string, to: string) {
     const grouped = new Map<string, { income: bigint; expense: bigint }>();
     for (const row of projection) if (row.date >= from && row.date <= to) {
       const group = grouped.get(row.currency) ?? { income: 0n, expense: 0n };
@@ -1276,21 +1475,20 @@ export class FinanceService {
     return Object.fromEntries([...grouped].map(([currency, row]) => [currency, { incomeMinor: row.income.toString(), expenseMinor: row.expense.toString(), netMinor: (row.income - row.expense).toString() }]));
   }
 
-  private summaryFromData(data: ReportingData, projection: ReturnType<FinanceService["economicProjection"]>, from: string, to: string) {
+  private summaryFromData(data: ReportingData, projection: EconomicProjection, from: string, to: string) {
     const totals = this.reportTotals(projection, from, to);
     const balances = new Map<string, bigint>();
     const accounts = new Map(data.accounts.map(account => [account.id, account]));
-    const dates = new Map(data.transactions.map(transaction => [transaction.id, transaction.occurredOn]));
     for (const account of data.accounts) if (account.openingDate <= to) balances.set(account.currency, (balances.get(account.currency) ?? 0n) + account.openingBalanceMinor);
-    for (const entry of data.entries) {
-      const account = accounts.get(entry.accountId), date = dates.get(entry.transactionId);
-      if (account && date && date >= account.openingDate && date <= to) balances.set(account.currency, (balances.get(account.currency) ?? 0n) + entry.amountMinor);
+    for (const { accountId, occurredOn, amountMinor } of data.movements) {
+      const account = accounts.get(accountId);
+      if (account && occurredOn >= account.openingDate && occurredOn <= to) balances.set(account.currency, (balances.get(account.currency) ?? 0n) + amountMinor);
     }
     return { from, to, balancesByCurrency: Object.fromEntries([...balances].map(([currency, amount]) => [currency, amount.toString()])), incomeMinorByCurrency: Object.fromEntries(Object.entries(totals).map(([currency, row]) => [currency, row.incomeMinor])), expenseMinorByCurrency: Object.fromEntries(Object.entries(totals).map(([currency, row]) => [currency, row.expenseMinor])) };
   }
 
   async previewTransaction(input: PreviewTransactionInput): Promise<PreviewTransactionOutput> {
-    return this.repository.transaction(async tx => {
+    return this.read(async tx => {
       const amount = (value: string) => asMinor(value);
       this.validateInputDates(input);
       switch (input.operation) {
@@ -1450,12 +1648,15 @@ export class FinanceService {
   private async prepareRefund(tx: TransactionContext, input: CreateRefundInput) {
     this.validateInputDates(input);
     const original = await tx.transactions.get(input.originalTransactionId); if (!original || original.kind !== "expense") return fail("INVALID_REFUND", "Estorno exige despesa original");
-    if ((await tx.transactions.list("0001-01-01", "9999-12-31")).some(item => item.kind === "adjustment" && item.relatedTransactionId === original.id)) return fail("INVALID_REFUND", "Despesa revertida não pode receber novo estorno");
-    const originalEntries = await tx.entries.listByAccount(input.accountId); const originalEntry = originalEntries.find(e => e.transactionId === original.id);
+    const related = await tx.transactions.listRelated(original.id);
+    if (related.some(item => item.kind === "adjustment")) return fail("INVALID_REFUND", "Despesa revertida não pode receber novo estorno");
+    const originalEntry = (await tx.entries.listByTransaction(original.id)).find(entry => entry.accountId === input.accountId);
     if (!originalEntry || originalEntry.amountMinor >= 0n) return fail("INVALID_REFUND", "Conta não corresponde à despesa original");
     const account = await this.requireAccount(tx, input.accountId); this.assertAfterOpening(account, input.occurredOn);
-    const priorRefunds = new Set((await tx.transactions.list("0001-01-01", "9999-12-31")).filter(t => t.kind === "refund" && t.relatedTransactionId === original.id).map(row => row.id));
-    const refunded = originalEntries.filter(entry => priorRefunds.has(entry.transactionId)).reduce((sum, entry) => sum + entry.amountMinor, 0n);
+    let refunded = 0n;
+    for (const refund of related) if (refund.kind === "refund") {
+      for (const entry of await tx.entries.listByTransaction(refund.id)) if (entry.accountId === input.accountId) refunded += entry.amountMinor;
+    }
     const amount = asMinor(input.amountMinor); if (amount + refunded > -originalEntry.amountMinor) fail("INVALID_REFUND", "Estorno excede o valor restante da compra");
     const originalAllocations = await tx.allocations.listByTransaction(original.id);
     const refundAllocations = await this.refundAllocations(tx, original.id, originalAllocations, amount);
@@ -1524,7 +1725,7 @@ export class FinanceService {
     const revisions = await tx.revisions.listByTransaction(originalId);
     original = [...revisions].reverse().find(revision => revision.allocations !== null)?.allocations ?? original;
     if (!original.length) return [{ categoryId: null, amountMinor: amount }];
-    const prior = (await tx.transactions.list("0001-01-01", "9999-12-31")).filter(t => t.kind === "refund" && t.relatedTransactionId === originalId);
+    const prior = (await tx.transactions.listRelated(originalId)).filter(item => item.kind === "refund");
     const originalByCategory = new Map<UUID | null, bigint>();
     for (const allocation of original) originalByCategory.set(allocation.categoryId, (originalByCategory.get(allocation.categoryId) ?? 0n) - allocation.amountMinor);
     const refundedByCategory = new Map<UUID | null, bigint>();

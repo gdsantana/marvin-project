@@ -20,7 +20,7 @@ test("route boundary maps domain validation failures to 422", async () => {
 
 test("POST awaits rejected financial writes and returns the domain envelope", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
   const previousService = runtime.marvinFinance;
   const previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
@@ -50,7 +50,7 @@ test("POST awaits rejected financial writes and returns the domain envelope", as
 
 test("credit purchase maps a DomainError from a second module instance to its typed conflict", async () => {
   const originalToken = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
   const previousService = runtime.marvinFinance;
   const previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
@@ -95,7 +95,7 @@ test("a failed session lookup stays a JSON 401 at the GET handler boundary", asy
 
 test("category report endpoint validates the period and serializes categorized totals", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
   const previousService = runtime.marvinFinance;
   const previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
@@ -121,7 +121,7 @@ test("category report endpoint validates the period and serializes categorized t
 
 test("monthly series validates dates and serializes its response", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
   const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long"; runtime.marvinRepository = {};
   runtime.marvinFinance = { monthlySeries: async (from: string, to: string) => [{ from, to, balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "100" }, expenseMinorByCurrency: { BRL: "20" } }] };
@@ -140,7 +140,7 @@ test("monthly series validates dates and serializes its response", async () => {
 
 test("report trends and daily spending validate the period and serialize their responses", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
   const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long"; runtime.marvinRepository = {};
   const trends = [{ from: "2026-10-01", to: "2026-10-31", categories: [{ currency: "BRL", categoryId: null, categoryName: null, incomeMinor: "0", expenseMinor: "1250", netMinor: "-1250" }] }];
@@ -169,10 +169,10 @@ test("report trends and daily spending validate the period and serialize their r
 
 test("pending query validates booleans and account creation rejects non-BRL currency", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
   const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long"; runtime.marvinRepository = {};
-  runtime.marvinFinance = { statementForecast: async (_from: string, _to: string, pending: boolean) => { assert.equal(pending, true); return {}; }, listExpenseForecasts: async (_from: string, _to: string, _currency: string | undefined, pending: boolean) => { assert.equal(pending, true); return []; } };
+  runtime.marvinFinance = { statementDetails: async ({ includePending }: { includePending: boolean }) => { assert.equal(includePending, true); return []; }, listExpenseForecasts: async (_from: string, _to: string, _currency: string | undefined, pending: boolean) => { assert.equal(pending, true); return []; } };
   try {
     const headers = { authorization: `Bearer ${process.env.MCP_API_TOKEN}` };
     for (const route of ["statements", "expense-forecasts"]) {
@@ -194,7 +194,7 @@ test("pending query validates booleans and account creation rejects non-BRL curr
 
 test("opening balance endpoint validates signed values and passes idempotency to domain", async () => {
   const originalToken = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
   const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
   runtime.marvinRepository = {};
@@ -216,7 +216,7 @@ test("opening balance endpoint validates signed values and passes idempotency to
 
 test("spending report validates the account filter and keeps the consolidated scope optional", async () => {
   const token = process.env.MCP_API_TOKEN;
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
   const previousService = runtime.marvinFinance, previousRepository = runtime.marvinRepository;
   process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
   const accountId = crypto.randomUUID();
@@ -280,5 +280,63 @@ test("MCP bearer filters transactions and only reads the dashboard preference", 
     if (token === undefined) delete process.env.MCP_API_TOKEN;
     else process.env.MCP_API_TOKEN = token;
     Object.assign(runtime, previous);
+  }
+});
+
+test("combined reads validate their query and reach the service once", async () => {
+  const token = process.env.MCP_API_TOKEN;
+  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown; marvinAuth?: unknown };
+  const previous = { marvinFinance: runtime.marvinFinance, marvinRepository: runtime.marvinRepository };
+  process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
+  const calls: unknown[][] = [];
+  const record = (name: string, data: unknown) => async (...input: unknown[]) => { calls.push([name, ...input]); return data; };
+  const from = "2026-10-01", to = "2026-10-31";
+  const summary = { from, to, balancesByCurrency: {}, incomeMinorByCurrency: {}, expenseMinorByCurrency: {} };
+  runtime.marvinRepository = {};
+  runtime.marvinFinance = {
+    workspaceReferences: record("workspace", { accounts: [], categories: [], institutions: [], transactions: [], statements: [], forecasts: [] }),
+    dashboardReport: record("dashboard", { summary, categories: [], series: [] }),
+    reportDetails: record("details", { trends: [], days: [], previous: null }),
+    financialOverview: record("overview", { accounts: [], summary, categories: [], series: [], statements: [], forecasts: [] }),
+    transactionHistory: record("history", []),
+  };
+  const get = (path: string, query: string) => GET(new Request(`http://localhost/api/v1/${path}?from=${from}&to=${to}${query}`, { headers: { authorization: `Bearer ${process.env.MCP_API_TOKEN}` } }),
+    { params: Promise.resolve({ path: path.split("/") }) });
+  try {
+    for (const [path, query] of [["workspace", "&latestTransactions=8"], ["workspace", "&includeTransactions=true&statementsTo=2028-12-31"], ["workspace", ""],
+      ["reports/dashboard", "&seriesFrom=2026-05-01&cycleStartDay=11"], ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-09-01&previousTo=2026-09-30"],
+      ["overview", ""], ["overview", "&includeTransactions=true"], ["transactions", "&limit=20"]] as const) {
+      const response = await get(path, query);
+      assert.equal(response.status, 200, `${path}${query}: ${await response.clone().text()}`);
+    }
+    const statements = { from, to, includePending: true, includeOpeningDebtTargets: true }, forecasts = { from, to };
+    assert.deepEqual(calls, [
+      ["workspace", { transactions: { latest: 8 }, statements, forecasts }],
+      ["workspace", { transactions: { from, to }, statements: { ...statements, to: "2028-12-31" }, forecasts }],
+      ["workspace", { transactions: undefined, statements, forecasts }],
+      ["dashboard", { from, to, seriesFrom: "2026-05-01", cycleStartDay: 11 }],
+      ["details", { from, to, trendsFrom: "2026-05-01", previous: { from: "2026-09-01", to: "2026-09-30" } }],
+      ["overview", from, to, { includeTransactions: false, cycleStartDay: undefined }], ["overview", from, to, { includeTransactions: true, cycleStartDay: undefined }], ["history", from, to, { limit: 20 }],
+    ]);
+    for (const [path, query] of [["workspace", "&latestTransactions=0"], ["workspace", "&latestTransactions=501"], ["workspace", "&includeTransactions=yes"], ["workspace", "&statementsTo=2028-13-01"],
+      ["reports/dashboard", ""], ["reports/dashboard", "&seriesFrom=2026-11-01"], ["reports/dashboard", "&seriesFrom=2026-05-01&cycleStartDay=32"], ["reports/details", "&trendsFrom=2020-01-01"],
+      ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-09-01"], ["reports/details", "&trendsFrom=2026-05-01&previousFrom=2026-10-01&previousTo=2026-10-05"],
+      ["overview", "&includeTransactions=yes"], ["transactions", "&limit=0"], ["transactions", "&limit=1.5"]] as const) {
+      assert.equal((await get(path, query)).status, 400, `${path}${query}`);
+    }
+    assert.equal(calls.length, 8);
+    // Without dates, the summary and the series follow the cycle that the panel shows.
+    const auth = runtime.marvinAuth;
+    runtime.marvinAuth = { readOwnerPreferences: async () => ({ cycleStartDay: 11, periodMode: "financial" }) };
+    try {
+      assert.equal((await GET(new Request("http://localhost/api/v1/overview", { headers: { authorization: `Bearer ${process.env.MCP_API_TOKEN}` } }), { params: Promise.resolve({ path: ["overview"] }) })).status, 200);
+      const [, cycleFrom, cycleTo, options] = calls.at(-1) as [string, string, string, unknown];
+      assert.match(`${cycleFrom} ${cycleTo}`, /-11 \d{4}-\d{2}-10$/);
+      assert.deepEqual(options, { includeTransactions: false, cycleStartDay: 11 });
+    } finally { if (auth === undefined) delete runtime.marvinAuth; else runtime.marvinAuth = auth; }
+  } finally {
+    if (token === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = token;
+    if (previous.marvinFinance === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previous.marvinFinance;
+    if (previous.marvinRepository === undefined) delete runtime.marvinRepository; else runtime.marvinRepository = previous.marvinRepository;
   }
 });

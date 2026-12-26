@@ -13,7 +13,7 @@ export function financeApplication() {
   if (!globalFinance.marvinFinance || !globalFinance.marvinRepository) {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL não configurado");
-    const { db, pool } = createDatabase(connectionString);
+    const { db, pool } = createDatabase(connectionString, { connectionTimeoutMillis: 5_000 });
     globalFinance.marvinPool = pool;
     globalFinance.marvinRepository = createFinanceRepository(db);
     globalFinance.marvinPluggyRepository = createPluggyRepository(db);

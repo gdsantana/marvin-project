@@ -22,6 +22,8 @@ type Props = {
   rows: TransactionOption[];
   newTransactionIds?: string[];
   empty?: string;
+  /** The list could not be loaded, so nothing here may read as "no transactions". */
+  unavailable?: boolean;
   transactionActions?: {
     correct: (transaction: TransactionOption) => void;
     reverse: (transaction: TransactionOption) => void;
@@ -83,7 +85,9 @@ export function filterTransactions(rows: TransactionOption[], { query = "", filt
   }).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
 }
 
-export function TransactionList({ loading = false, initialCategoryId = "", rows, newTransactionIds = [], empty = "Seus lançamentos aparecerão aqui depois de registrados.", transactionActions }: Props) {
+export const transactionsUnavailableText = "Não foi possível carregar os lançamentos.";
+
+export function TransactionList({ loading = false, initialCategoryId = "", rows, newTransactionIds = [], empty = "Seus lançamentos aparecerão aqui depois de registrados.", unavailable = false, transactionActions }: Props) {
   const listRoot = useListArrival(newTransactionIds);
   // The list is rendered twice (cards and table), so "#transaction-<id>" links resolve to the visible copy.
   useEffect(() => {
@@ -138,9 +142,9 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
       <div className="flex items-center gap-2">
         <SegmentedControl className="flex-1" label="Filtrar transações por tipo" value={filter} onChange={setFilter}
           items={[
-            { value: "all", label: "Todas", count: counts.all },
-            { value: "income", label: "Receitas", count: counts.income },
-            { value: "expense", label: "Despesas", count: counts.expense },
+            { value: "all", label: "Todas", count: unavailable ? undefined : counts.all },
+            { value: "income", label: "Receitas", count: unavailable ? undefined : counts.income },
+            { value: "expense", label: "Despesas", count: unavailable ? undefined : counts.expense },
           ]} />
         <Popover.Root>
           <Popover.Trigger render={<Button type="button" variant={extraFilterCount ? "secondary" : "outline"} />}>
@@ -170,13 +174,13 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
       <div className="flex flex-wrap items-center justify-between gap-x-2 px-1">
         <div className="flex flex-col min-[380px]:flex-row min-[380px]:items-center min-[380px]:gap-x-2">
           <h2 className="font-medium">Lançamentos</h2>
-          <p className="text-xs tabular-nums text-muted-foreground" role="status">{loading ? "Carregando…" : `${filteredRows.length} ${filteredRows.length === 1 ? "transação" : "transações"}`}</p>
-          {!loading && categoryId && <Button type="button" variant="secondary" className="w-fit" onClick={() => setCategoryId("")}>{categoryName ?? "Categoria sem lançamentos"}<XIcon aria-hidden="true" /><span className="sr-only">Remover filtro de categoria</span></Button>}
+          <p className="text-xs tabular-nums text-muted-foreground" role="status">{loading ? "Carregando…" : unavailable ? "Lançamentos indisponíveis" : `${filteredRows.length} ${filteredRows.length === 1 ? "transação" : "transações"}`}</p>
+          {!loading && !unavailable && categoryId && <Button type="button" variant="secondary" className="w-fit" onClick={() => setCategoryId("")}>{categoryName ?? "Categoria sem lançamentos"}<XIcon aria-hidden="true" /><span className="sr-only">Remover filtro de categoria</span></Button>}
         </div>
         <a href="#previsoes" className="ml-auto inline-flex min-h-11 items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:text-sm">Ver despesas previstas<ArrowDownIcon aria-hidden="true" className="size-3.5" /></a>
       </div>
 
-    <div>{loading ? <ListSkeleton rows={3} rowClassName="min-h-28 xl:min-h-16" /> : !filteredRows.length ? <Empty><EmptyDescription>{rows.length ? "Nenhuma transação corresponde aos filtros." : empty}</EmptyDescription>{hasFilters && <Button type="button" variant="outline" onClick={clearFilters}>Limpar filtros</Button>}</Empty> : <>
+    <div>{loading ? <ListSkeleton rows={3} rowClassName="min-h-28 xl:min-h-16" /> : !filteredRows.length ? <Empty><EmptyDescription>{unavailable ? transactionsUnavailableText : rows.length ? "Nenhuma transação corresponde aos filtros." : empty}</EmptyDescription>{hasFilters && !unavailable && <Button type="button" variant="outline" onClick={clearFilters}>Limpar filtros</Button>}</Empty> : <>
       <div className="flex flex-col gap-4 xl:hidden">
         {grouped.map(([date, items]) => <section key={date} aria-label={formatDate(date)}>
           <h3 className="mb-1 px-1 text-xs tabular-nums text-muted-foreground">{formatDate(date)}</h3>
@@ -225,7 +229,7 @@ function TransactionTableRow({ row, rows, transactionActions, isNew }: { isNew: 
 }
 
 function TransactionMeta({ row }: { row: TransactionOption }) {
-  return <div className="grid gap-2">{row.entries?.length ? <div><p className="font-medium text-foreground">Contas movimentadas</p>{row.entries.map((entry, index) => <p key={`${entry.accountId}-${index}`} className="mt-1 flex justify-between gap-2"><span className="truncate">{entry.accountName}</span><span className="shrink-0 tabular-nums">{formatCurrencyMinor(entry.amountMinor, entry.currency)}</span></p>)}</div> : null}{row.allocations?.length ? <div><p className="font-medium text-foreground">Categorias</p>{row.allocations.map((item, index) => <p key={`${item.categoryId}-${index}`} className="mt-1 flex justify-between gap-2"><span>{item.categoryName ?? "Sem categoria"}</span><span className="tabular-nums">{formatCurrencyMinor(item.amountMinor, row.entries?.[0]?.currency ?? "BRL")}</span></p>)}</div> : null}{(row.reversalOfTransactionId || Boolean(row.reversedByTransactionIds?.length)) && <div><p className="font-medium text-foreground">Vínculos</p>{row.reversalOfTransactionId && <a className="block min-h-8 pt-2 text-primary underline-offset-4 hover:underline" href={`#transaction-${row.reversalOfTransactionId}`}>Reverte o lançamento {row.reversalOfTransactionId.slice(0, 8)}</a>}{row.reversedByTransactionIds?.map(id => <a key={id} className="block min-h-8 pt-2 text-primary underline-offset-4 hover:underline" href={`#transaction-${id}`}>Revertido pelo lançamento {id.slice(0, 8)}</a>)}</div>}{row.revisions?.length ? <div><p className="font-medium text-foreground">Revisões</p>{row.revisions.map(revision => <p key={revision.id} className="mt-1">Revisão {revision.revisionNumber} · {revision.reason} · {revision.actor} ({revision.source}) · {new Date(revision.createdAt).toLocaleString("pt-BR")}</p>)}</div> : null}</div>;
+  return <div className="grid gap-2">{row.entries?.length ? <div><p className="font-medium text-foreground">Contas movimentadas</p>{row.entries.map((entry, index) => <p key={`${entry.accountId}-${index}`} className="mt-1 flex justify-between gap-2"><span className="truncate">{entry.accountName}</span><span className="shrink-0 tabular-nums">{formatCurrencyMinor(entry.amountMinor, entry.currency)}</span></p>)}</div> : null}{row.allocations?.length ? <div><p className="font-medium text-foreground">Categorias</p>{row.allocations.map((item, index) => <p key={`${item.categoryId}-${index}`} className="mt-1 flex justify-between gap-2"><span>{item.categoryName ?? "Sem categoria"}</span><span className="tabular-nums">{formatCurrencyMinor(item.amountMinor, row.entries?.[0]?.currency ?? "BRL")}</span></p>)}</div> : null}{(row.reversalOfTransactionId || Boolean(row.reversedByTransactionIds?.length)) && <div><p className="font-medium text-foreground">Vínculos</p>{row.reversalOfTransactionId && <a className="block min-h-8 pt-2 text-primary underline-offset-4 hover:underline" href={`#transaction-${row.reversalOfTransactionId}`}>Reverte o lançamento {row.reversalOfTransactionId.slice(0, 8)}</a>}{row.reversedByTransactionIds?.map(id => <a key={id} className="block min-h-8 pt-2 text-primary underline-offset-4 hover:underline" href={`#transaction-${id}`}>Revertido pelo lançamento {id.slice(0, 8)}</a>)}</div>}{row.revisions?.length ? <div><p className="font-medium text-foreground">Revisões</p>{row.revisions.map(revision => <p key={revision.id} className="mt-1">Revisão {revision.revisionNumber} · {revision.reason} · {revision.actor} ({revision.source}) · {new Date(revision.createdAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</p>)}</div> : null}</div>;
 }
 
 function ActionButtons({ row, rows: _rows, actions }: { row: TransactionOption; rows: TransactionOption[]; actions: NonNullable<Props["transactionActions"]> }) {

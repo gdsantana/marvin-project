@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { createRequire } = require("node:module");
 const { resolve, join } = require("node:path");
+const { interceptCombinedRoutes } = require("./combined-routes.cjs");
 const { mkdtemp } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 
@@ -36,6 +37,7 @@ const { tmpdir } = require("node:os");
         if (failCategory) { failCategory = false; return route.fulfill({ status: 503, json: { ok: false, error: { message: "Falha simulada" } } }); }
         return reply({ id: `20000000-0000-4000-8000-${String(writes.length).padStart(12, "0")}` });
       });
+      await interceptCombinedRoutes(context);
       const page = await context.newPage();
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(new URL("/new", base).href);

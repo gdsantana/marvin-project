@@ -3,6 +3,8 @@ import { financeApplication } from "@/server/finance";
 import { notifyFinanceChanges, withFinanceNotifications } from "@/server/finance-events";
 import { PluggyPossibleDuplicateError, withManualPluggyGuard } from "@/server/pluggy/manual";
 import { financeMutation, financeQuery } from "@/lib/finance-api";
+import { authApplication } from "@/server/auth";
+import { currentPeriod } from "@/components/finance-format";
 
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   let access: Awaited<ReturnType<typeof authorize>>;
@@ -11,7 +13,15 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
   if (!access.ok) return access.response;
   try {
     const { path } = await context.params;
-    return await financeQuery(financeApplication().service, path.join("/"), new URL(request.url));
+    const url = new URL(request.url), route = path.join("/");
+    if (route === "overview" && !url.searchParams.has("from") && !url.searchParams.has("to")) {
+      const preferences = await authApplication().readOwnerPreferences();
+      if (!preferences) return apiError("NOT_FOUND", "Usuário não configurado.", 404);
+      const { from, to } = currentPeriod(preferences);
+      url.searchParams.set("from", from); url.searchParams.set("to", to);
+      if (preferences.periodMode === "financial") url.searchParams.set("cycleStartDay", String(preferences.cycleStartDay));
+    }
+    return await financeQuery(financeApplication().service, route, url);
   } catch (error) { return domainErrorResponse(error); }
 }
 

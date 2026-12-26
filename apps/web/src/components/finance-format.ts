@@ -1,4 +1,5 @@
-import { financialCycleAt } from "@finance/contracts";
+import type { DashboardPreferences } from "@finance/contracts";
+import { financialCycleAt } from "@finance/contracts/panel";
 
 export function parseMajorToMinor(value: string): string | null {
   const match = /^(-?)(\d+)(?:[.,](\d{1,2}))?$/.exec(value.trim());
@@ -79,6 +80,14 @@ export function reportPeriod(range: ReportRange, now = new Date()) {
   const end = new Date(start);
   end.setUTCMonth(range === "year" ? 12 : start.getUTCMonth() + 1, 0);
   return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
+}
+export function isCivilDate(value: string) {
+  const date = new Date(`${value}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+}
+/** Month or financial cycle that the panel shows today. */
+export function currentPeriod({ periodMode, cycleStartDay }: DashboardPreferences, now = new Date()) {
+  return periodMode === "financial" ? financialCycleAt(todayCivil(now), cycleStartDay) : reportPeriod("month", now);
 }
 export function financialReportPeriod(range: ReportRange, startDay: number, now = new Date()) {
   if (range === "year") return reportPeriod(range, now);

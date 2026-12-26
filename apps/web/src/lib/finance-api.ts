@@ -10,7 +10,8 @@ import {
   correctTransactionSchema, expenseForecastCreatedResponseSchema, expenseForecastResponseSchema, expenseForecastSchema,
   allocateOpeningDebtSchema, createStatementAdjustmentSchema, payStatementSchema, previewTransactionResponseEnvelopeSchema, previewTransactionSchema, realizeExpenseForecastSchema, responseSchema,
   financialCycleStartDaySchema, reportQuerySchema, spendingReportQuerySchema, spendingReportResponseSchema, reverseTransactionSchema, persistedResultSchema, statementCloseResponseSchema, statementPaymentCreatedResponseSchema,
-  statementsResponseSchema, transactionCorrectionResponseSchema, transactionCreatedResponseSchema, transactionReversedResponseSchema, transactionFilterSchema, transactionResponseSchema, transactionsResponseSchema,
+  statementsResponseSchema, transactionCorrectionResponseSchema, transactionCreatedResponseSchema, transactionReversedResponseSchema, transactionHistoryQuerySchema, transactionResponseSchema, transactionsResponseSchema,
+  dashboardReportQuerySchema, dashboardReportResponseSchema, financialOverviewQuerySchema, financialOverviewResponseSchema, reportDetailsQuerySchema, reportDetailsResponseSchema, workspaceQuerySchema, workspaceReferencesResponseSchema,
 } from "@finance/contracts";
 import type { PreviewTransactionInput } from "@finance/contracts";
 import type { FinanceService } from "@finance/domain";
@@ -42,6 +43,21 @@ export async function financeQuery(service: FinanceService, route: string, url: 
       if (!parsed.success) return validationError(parsed.error);
       return json(await service.investmentPositionHistory(parsed.data.accountId), 200, investmentPositionHistoryResponseSchema);
     }
+    if (route === "workspace") {
+      const parsed = workspaceQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!parsed.success) return validationError(parsed.error);
+      const { from, to, statementsTo = to, includeTransactions, latestTransactions } = parsed.data;
+      return json(await service.workspaceReferences({
+        transactions: latestTransactions !== undefined ? { latest: latestTransactions } : includeTransactions ? { from, to } : undefined,
+        statements: { from, to: statementsTo, includePending: true, includeOpeningDebtTargets: true }, forecasts: { from, to },
+      }), 200, workspaceReferencesResponseSchema);
+    }
+    if (route === "overview") {
+      const query = financialOverviewQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!query.success) return validationError(query.error);
+      const { from, to, includeTransactions, cycleStartDay } = query.data;
+      return json(await service.financialOverview(from, to, { includeTransactions, cycleStartDay }), 200, financialOverviewResponseSchema);
+    }
     if (route === "institutions") return json(await service.listInstitutions(), 200, institutionsResponseSchema);
     if (route === "accounts") {
       return json(await service.listAccounts(), 200, accountsResponseSchema);
@@ -55,7 +71,7 @@ export async function financeQuery(service: FinanceService, route: string, url: 
     if (route === "transactions") {
       const dates = parsePeriod(url);
       if (!dates.success) return dates.response;
-      const filter = transactionFilterSchema.safeParse(Object.fromEntries(url.searchParams));
+      const filter = transactionHistoryQuerySchema.safeParse(Object.fromEntries(url.searchParams));
       if (!filter.success) return validationError(filter.error);
       return json(await service.transactionHistory(dates.from, dates.to, filter.data), 200, transactionsResponseSchema);
     }
@@ -75,9 +91,7 @@ export async function financeQuery(service: FinanceService, route: string, url: 
       if (!includePending.success) return validationError(includePending.error);
       const includeOpeningDebtTargets = z.enum(["true", "false"]).safeParse(url.searchParams.get("includeOpeningDebtTargets") ?? "false");
       if (!includeOpeningDebtTargets.success) return validationError(includeOpeningDebtTargets.error);
-      const forecast = await service.statementForecast(dates.from, dates.to, includePending.data === "true", includeOpeningDebtTargets.data === "true");
-      const statementIds = Object.values(forecast).flat().map(item => item.statementId);
-      const statements = await Promise.all(statementIds.map(id => service.statementDetail(id)));
+      const statements = await service.statementDetails({ from: dates.from, to: dates.to, includePending: includePending.data === "true", includeOpeningDebtTargets: includeOpeningDebtTargets.data === "true" });
       return json(statements, 200, statementsResponseSchema);
     }
     if (route === "reports/spending") {
@@ -90,6 +104,17 @@ export async function financeQuery(service: FinanceService, route: string, url: 
       const dates = parsePeriod(url);
       if (!dates.success) return dates.response;
       return json(await service.categoryReport(dates.from, dates.to), 200, categoryReportResponseSchema);
+    }
+    if (route === "reports/dashboard") {
+      const parsed = dashboardReportQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!parsed.success) return validationError(parsed.error);
+      return json(await service.dashboardReport(parsed.data), 200, dashboardReportResponseSchema);
+    }
+    if (route === "reports/details") {
+      const parsed = reportDetailsQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+      if (!parsed.success) return validationError(parsed.error);
+      const { from, to, trendsFrom, previousFrom, previousTo } = parsed.data;
+      return json(await service.reportDetails({ from, to, trendsFrom, ...(previousFrom && previousTo ? { previous: { from: previousFrom, to: previousTo } } : {}) }), 200, reportDetailsResponseSchema);
     }
     if (route === "reports/trends") {
       const parsed = reportTrendsQuerySchema.safeParse(Object.fromEntries(url.searchParams));
@@ -195,35 +220,35 @@ export async function financeMutation(service: FinanceService, route: string, ra
     if (route === "transactions/income") {
       const parsed = createIncomeSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult((guard ? guard({ ...parsed.data, operation: "income" }, key, guarded => guarded.createIncome(parsed.data, key)) : service.createIncome(parsed.data, key)), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult((guard ? guard({ ...parsed.data, operation: "income" }, key, guarded => guarded.createIncome(parsed.data, key)) : service.createIncome(parsed.data, key)), service, 201);
     }
     if (route === "transactions/expense") {
       const parsed = createExpenseSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult((guard ? guard({ ...parsed.data, operation: "expense" }, key, guarded => guarded.createExpense(parsed.data, key)) : service.createExpense(parsed.data, key)), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult((guard ? guard({ ...parsed.data, operation: "expense" }, key, guarded => guarded.createExpense(parsed.data, key)) : service.createExpense(parsed.data, key)), service, 201);
     }
     if (route === "transactions/transfer") {
       const parsed = createTransferSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult(service.createTransfer(parsed.data, key), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult(service.createTransfer(parsed.data, key), service, 201);
     }
     if (route === "transactions/credit-purchase") {
       const parsed = createCreditPurchaseSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
       const result = await (guard ? guard({ ...parsed.data, operation: "credit_purchase" }, key, guarded => guarded.createCreditPurchase(parsed.data, key)) : service.createCreditPurchase(parsed.data, key));
-      const transaction = (await service.transactionHistory(parsed.data.occurredOn, parsed.data.occurredOn)).find(row => row.id === result.value.transaction.id);
+      const transaction = (await service.transactionsById([result.value.transaction.id]))[0];
       if (!transaction) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar a compra registrada.", 500);
       return json({ value: { ...result.value, transaction }, replayed: result.replayed }, 201, creditPurchaseCreatedResponseSchema);
     }
     if (route === "transactions/cashback") {
       const parsed = createCashbackSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult(service.createCashback(parsed.data, key), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult(service.createCashback(parsed.data, key), service, 201);
     }
     if (route === "transactions/refund") {
       const parsed = createRefundSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult(service.createRefund(parsed.data, key), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult(service.createRefund(parsed.data, key), service, 201);
     }
     if (route === "statements/opening-debt") {
       const parsed = allocateOpeningDebtSchema.safeParse(raw);
@@ -233,13 +258,13 @@ export async function financeMutation(service: FinanceService, route: string, ra
     if (route === "statements/adjustment") {
       const parsed = createStatementAdjustmentSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
-      return await transactionResult(service.createStatementAdjustment(parsed.data, key), service.transactionHistory.bind(service), parsed.data.occurredOn, 201);
+      return await transactionResult(service.createStatementAdjustment(parsed.data, key), service, 201);
     }
     if (route === "statements/payment") {
       const parsed = payStatementSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
       const result = await service.payStatement(parsed.data, key);
-      const transaction = (await service.transactionHistory(parsed.data.occurredOn, parsed.data.occurredOn)).find(row => row.id === result.value.transaction.id);
+      const transaction = (await service.transactionsById([result.value.transaction.id]))[0];
       if (!transaction) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar o pagamento registrado.", 500);
       return json({ value: { transaction, payment: result.value.payment }, replayed: result.replayed }, 201, statementPaymentCreatedResponseSchema);
     }
@@ -265,7 +290,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
       const parsed = realizeExpenseForecastSchema.safeParse(raw);
       if (!parsed.success) return validationError(parsed.error);
       const result = await service.realizeExpenseForecast(id.data, parsed.data, key);
-      const transaction = (await service.transactionHistory(result.value.transaction.occurredOn, result.value.transaction.occurredOn)).find(item => item.id === result.value.transaction.id);
+      const transaction = (await service.transactionsById([result.value.transaction.id]))[0];
       if (!transaction) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar a despesa realizada.", 500);
       return json({ value: { forecast: result.value.forecast, transaction }, replayed: result.replayed }, 201, expenseForecastRealizedResponseSchema);
     }
@@ -274,7 +299,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
       if (!parsed.success) return validationError(parsed.error);
       const audit = { actor: client === "mcp" ? "hermes" : "local-user", source: client === "mcp" ? "hermes" as const : "manual" as const };
       const result = await service.correctTransaction(parsed.data, key, audit);
-      const transaction = (await service.transactionHistory("0001-01-01", "9999-12-31")).find(item => item.id === parsed.data.transactionId);
+      const transaction = (await service.transactionsById([parsed.data.transactionId]))[0];
       if (!transaction) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar o lançamento corrigido.", 500);
       return json({ value: transaction, replayed: result.replayed }, 200, transactionCorrectionResponseSchema);
     }
@@ -283,8 +308,7 @@ export async function financeMutation(service: FinanceService, route: string, ra
       if (!parsed.success) return validationError(parsed.error);
       const audit = { actor: client === "mcp" ? "hermes" : "local-user", source: client === "mcp" ? "hermes" as const : "manual" as const };
       const result = await service.reverseTransaction(parsed.data, key, audit);
-      const dates = [parsed.data.occurredOn, parsed.data.replacement?.occurredOn].filter((date): date is string => Boolean(date)).sort();
-      const history = await service.transactionHistory(dates[0]!, dates.at(-1)!);
+      const history = await service.transactionsById([result.value.reversal.id, ...(result.value.replacement ? [result.value.replacement.id] : [])]);
       const reversal = history.find(item => item.id === result.value.reversal.id);
       const replacement = result.value.replacement ? history.find(item => item.id === result.value.replacement!.id) ?? null : null;
       if (!reversal || (result.value.replacement && !replacement)) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar a reversão ou sua substituição.", 500);
@@ -294,9 +318,9 @@ export async function financeMutation(service: FinanceService, route: string, ra
   } catch (error) { return onError?.(error) ?? handleError(error); }
 }
 
-async function transactionResult(operation: Promise<{ value: { id: string }; replayed: boolean }>, history: (from: string, to: string) => Promise<Array<{ id: string } & Record<string, unknown>>>, date: string, status: number) {
+async function transactionResult(operation: Promise<{ value: { id: string }; replayed: boolean }>, service: FinanceService, status: number) {
   const result = await operation;
-  const transaction = (await history(date, date)).find(row => row.id === result.value.id);
+  const transaction = (await service.transactionsById([result.value.id]))[0];
   if (!transaction) return apiError("INVARIANT_VIOLATION", "Não foi possível recuperar a movimentação registrada.", 500);
   return json({ value: transaction, replayed: result.replayed }, status, transactionCreatedResponseSchema);
 }

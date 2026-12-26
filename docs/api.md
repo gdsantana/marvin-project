@@ -93,6 +93,7 @@ Filtros opcionais, combinados com "e":
 - `accountId`: lançamentos que movimentam a conta ou o cartão, inclusive em qualquer lado de uma transferência.
 - `categoryId`: lançamentos com ao menos uma alocação nessa categoria exata, sem incluir subcategorias.
 - `search`: trecho de 1 a 100 caracteres da descrição, contraparte ou notas, sem diferenciar acentos nem maiúsculas.
+- `limit`: quantidade máxima, de 1 a 500, a partir do mais recente. É aplicado depois dos outros filtros.
 
 Os filtros consideram os dados já corrigidos e devolvem o lançamento inteiro. `canReverse` continua calculado pelo histórico completo. Filtro inválido retorna `400 VALIDATION_ERROR`; conta ou categoria inexistente, `404 NOT_FOUND`.
 
@@ -117,6 +118,30 @@ de um cartão ativo.
 ### `GET /v1/cards/settings?accountId=<uuid>`
 
 Retorna as configurações atuais do cartão: `accountId`, `creditLimitMinor`, dias de fechamento/vencimento, fuso horário, modo manual/automático e `reportingAccountId` (UUID ou `null`). `accountId` precisa apontar para uma conta de cartão.
+
+### Leituras combinadas
+
+Cada rota lê um único snapshot e devolve, sob as chaves indicadas, o mesmo conteúdo das rotas individuais. Parâmetro inválido retorna `400 VALIDATION_ERROR`. Ver [ADR 0023](adr/0023-bulk-reads-and-combined-endpoints.md).
+
+#### `GET /v1/workspace?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Dados de apoio das telas: `accounts`, `categories`, `institutions`, `transactions`, `statements` e `forecasts`. Faturas e previsões incluem pendências fora do período, e faturas incluem os destinos possíveis da dívida inicial.
+
+- `statementsTo`: data final das faturas. Sem valor, usa `to`.
+- `includeTransactions=true`: lista os lançamentos do período. Sem este parâmetro e sem `latestTransactions`, `transactions` vem vazio.
+- `latestTransactions`: de 1 a 500. Lista os mais recentes até hoje, qualquer que seja o período, sem os cancelados.
+
+#### `GET /v1/reports/dashboard?from=YYYY-MM-DD&to=YYYY-MM-DD&seriesFrom=YYYY-MM-DD`
+
+`summary`, `categories` e `series`. A série vai de `seriesFrom` a `to` e aceita `cycleStartDay`.
+
+#### `GET /v1/reports/details?from=YYYY-MM-DD&to=YYYY-MM-DD&trendsFrom=YYYY-MM-DD`
+
+`trends`, de `trendsFrom` a `to`, com até 24 meses, e `days`, as despesas por dia. Com `previousFrom` e `previousTo`, anteriores a `from`, `previous` traz `categories` e `days` desse período. Sem eles, é `null`.
+
+#### `GET /v1/overview?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Resposta curta para análise: `accounts` com saldo e limite, `summary`, `categories`, `series` dos últimos seis meses, `statements` do período e pendentes, sem itens nem pagamentos, e `forecasts`. Sem `from` e `to`, usa o mês ou ciclo atual do painel. Com `cycleStartDay` (1 a 31), a série é agrupada por ciclo; sem datas, ele vem da preferência do painel. Com `includeTransactions=true`, traz também `transactions` do período em formato compacto. É a rota de `get_financial_overview` no MCP.
 
 ### `GET /v1/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
@@ -406,7 +431,7 @@ de fatura. Dívida de cartão usa valor negativo. Ver ADR 0015.
 
 ### Atualização da interface por SSE
 
-`GET /api/events` abre um fluxo `text/event-stream` para uma sessão Web válida. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Comentários periódicos mantêm a conexão ativa e a sessão é revalidada. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
+`GET /api/events` abre um fluxo `text/event-stream` para uma sessão Web válida. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Ao conectar, o evento `revision` informa a versão atual dos dados, um valor opaco que muda a cada escrita e a cada reinício da Web. Comentários periódicos mantêm a conexão ativa e a sessão é revalidada. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
 
 ## Histórico manual da carteira
 

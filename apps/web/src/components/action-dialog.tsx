@@ -3,7 +3,7 @@
 import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
-import { investmentCategorySchema } from "@finance/contracts";
+import { investmentCategories } from "@finance/contracts/panel";
 import { investmentCategoryLabels } from "./investment-categories";
 import { ChevronDown, XIcon } from "lucide-react";
 import { type FormEvent, createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -222,7 +222,7 @@ function AccountFields({ references, investment }: { references: References; inv
       <FieldDescription>{purpose === "split" ? "Informe o total de cada classe e quanto dele pertence à reserva. O restante fica na carteira de longo prazo." :
         "Informe apenas o que já estava aplicado na abertura. O caixa inicial fica separado."}</FieldDescription>
       <FieldGroup className="grid gap-3 sm:grid-cols-2">
-        {investmentCategorySchema.options.map(category => <div key={category} className="grid min-w-0 gap-2">
+        {investmentCategories.map(category => <div key={category} className="grid min-w-0 gap-2">
           <FormField label={investmentCategoryLabels[category]} name={`${category}Minor`} required={false} prefix="R$" placeholder="0,00" />
           {purpose === "split" && <FormField label={`Reserva · ${investmentCategoryLabels[category]}`} name={`reserved-${category}`} required={false} prefix="R$" placeholder="0,00" />}
         </div>)}

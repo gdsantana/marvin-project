@@ -8,6 +8,7 @@ import { formatCurrencyMinor } from "./finance-format";
 import { AnimatedPercentage } from "./animated-percentage";
 import { amountChartData, chartCoordinate, magnitude } from "./finance-chart-data";
 import { chartOpacityTransition, chartPointerOnly, chartTextOpacity, useChartHighlight } from "./chart-highlight";
+import { loadedFade } from "./workspace-skeleton";
 
 type ChartHighlight = ReturnType<typeof useChartHighlight>;
 
@@ -58,7 +59,7 @@ export function ExpenseDonutChart({ rows, portfolio = false, centerMinor, highli
   const total = rows.reduce((sum, row) => sum + BigInt(row.amountMinor), 0n);
   // Tabular digits use about 0.6em per character. Leave a little space on either side of long amounts.
   const centerAmount = formatCurrencyMinor(centerMinor ?? total.toString(), currency);
-  return <div className={`relative mx-auto w-full ${portfolio ? "max-w-60" : compact ? "max-w-48" : "my-4 max-w-64"} ${expanded ? "md:my-0 md:max-w-72" : ""}`}>
+  return <div className={`relative mx-auto w-full ${loadedFade} ${portfolio ? "max-w-60" : compact ? "max-w-48" : "my-4 max-w-64"} ${expanded ? "md:my-0 md:max-w-72" : ""}`}>
     <ChartContainer {...chartPointerOnly} onPointerLeave={() => highlight.setActive(null)} config={{ value: { label: totalLabel } }} className={`w-full aspect-auto ${compact && !portfolio ? "h-44 min-h-44" : "h-56 min-h-56"} ${expanded ? "md:h-70" : ""}`} aria-label={ariaLabel ?? `Distribuição das despesas por ${groupLabel} em ${currency}`}>
       <PieChart accessibilityLayer>
         <ChartTooltip content={<ChartTooltipContent hideLabel formatter={(_value, _name, item) => {
