@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { CategoryReport, InvestmentSummary, MonthlySummary, ReportTrend } from "@finance/contracts";
 import { useReportDetails, type ReportDetails } from "@/hooks/use-report-details";
 import { SegmentedControl } from "./ui/segmented-control";
-import { CategorySkeleton, SeriesChartSkeleton } from "./workspace-skeleton";
+import { CategorySkeleton, loadedFade, MoneyFlowSkeleton, SeriesChartSkeleton, TableSkeleton } from "./workspace-skeleton";
 import { formatDate, formatCurrencyMinor, formatPercent, formatReportMonth, monthTick, percentChangeBasisPoints, reportPeriod, todayCivil, type ReportRange } from "./finance-format";
 import { MoneyFlowChart, ResultChart, SeriesChart, type ChartRow, type ChartSeries } from "./report-charts";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -68,7 +68,7 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
 
         {showCategories && <div className={wide ? twoColumns : "grid min-w-0"}>
           {wide && <MoneyFlow categories={categories} currency={currency} loading={analyticsLoading && !categories.length} onSelect={select} />}
-          <CategoryBreakdown categories={categories} previous={details?.previous ?? null} range={range} currency={currency} loading={analyticsLoading && !categories.length} onSelect={select} />
+          <CategoryBreakdown categories={categories} previous={details?.previous ?? null} comparing={detailsLoading} range={range} currency={currency} loading={analyticsLoading && !categories.length} onSelect={select} />
         </div>}
 
         {(details || detailsLoading) && <CategoryTrend trends={details?.trends} currency={currency} />}
@@ -135,7 +135,7 @@ function MonthlyResults({ currency, series, loading }: { currency: string; serie
         ? <>Média de {average.months === 1 ? "1 mês encerrado" : `${average.months} meses encerrados`}: <Money>{money(average.income, currency)}</Money> de receitas, <Money>{money(average.expense, currency)}</Money> de despesas e resultado de <Money>{money(average.net, currency)}</Money>.</>
         : "Receitas acima da linha, despesas abaixo e o resultado de cada mês."}</CardDescription>
     </CardHeader>
-    <CardContent className="mt-auto">{loading ? <SeriesChartSkeleton /> : <ResultChart rows={rows} currency={currency} />}</CardContent>
+    <CardContent className="mt-auto">{loading ? <SeriesChartSkeleton /> : <div className={loadedFade}><ResultChart rows={rows} currency={currency} /></div>}</CardContent>
   </Card>;
 }
 
@@ -164,7 +164,7 @@ function SpendingPace({ details, period, range, currency }: { details: ReportDet
         : !reference ? "O período ainda não começou."
         : <>Até {formatDate(reference.date).slice(0, 5)}, <Money>{money(reference.current, currency)}</Money>{delta == null ? "." : delta === 0n ? `, igual a ${previousLabel} no mesmo ponto.` : <>: <Money>{money(delta < 0n ? -delta : delta, currency)}</Money>{reference.percent !== null && ` (${formatPercent(reference.percent < 0n ? -reference.percent : reference.percent)})`} {delta > 0n ? "a mais" : "a menos"} que {previousLabel} no mesmo ponto.</>}</>}</CardDescription>
     </CardHeader>
-    <CardContent className="mt-auto">{details ? <SeriesChart series={series} rows={rows} currency={currency} ticks={ticks} rowHeader="Dia" ariaLabel={`Despesas acumuladas em ${currency}`} /> : <SeriesChartSkeleton />}</CardContent>
+    <CardContent className="mt-auto">{details ? <div className={loadedFade}><SeriesChart series={series} rows={rows} currency={currency} ticks={ticks} rowHeader="Dia" ariaLabel={`Despesas acumuladas em ${currency}`} /></div> : <SeriesChartSkeleton shape="lines" legend={2} />}</CardContent>
   </Card>;
 }
 
@@ -175,12 +175,12 @@ function MoneyFlow({ categories, currency, loading, onSelect }: { categories: Ca
       <CardTitle><h3>Fluxo do dinheiro</h3></CardTitle>
       <CardDescription>De onde veio e para onde foi. Selecione uma categoria para ver as transações.</CardDescription>
     </CardHeader>
-    <CardContent className="my-auto">{loading ? <Skeleton className="h-85 w-full" /> : <MoneyFlowChart flow={flow} currency={currency} onSelect={category => onSelect(category)} />}</CardContent>
+    <CardContent className="my-auto">{loading ? <MoneyFlowSkeleton /> : <div className={loadedFade}><MoneyFlowChart flow={flow} currency={currency} onSelect={category => onSelect(category)} /></div>}</CardContent>
   </Card>;
 }
 
-function CategoryBreakdown({ currency, categories, previous, range, loading, onSelect }: {
-  currency: string; categories: CategoryReport[]; previous: ReportDetails["previous"]; range: ReportRange; loading: boolean; onSelect: Select;
+function CategoryBreakdown({ currency, categories, previous, comparing, range, loading, onSelect }: {
+  currency: string; categories: CategoryReport[]; previous: ReportDetails["previous"]; comparing: boolean; range: ReportRange; loading: boolean; onSelect: Select;
 }) {
   const [field, setField] = useState<CategoryField>("expenseMinor");
   const rows = categoryRanking(categories, previous?.categories ?? null, currency, field);
@@ -189,13 +189,13 @@ function CategoryBreakdown({ currency, categories, previous, range, loading, onS
   return <Card id={`spending-by-category-${currency}`} className="min-w-0 scroll-mt-20">
     <CardHeader className="gap-2">
       <CardTitle><h3>{expense ? "Gastos por categoria" : "Receitas por categoria"}</h3></CardTitle>
-      <CardDescription>{previous ? `Variação em relação a ${periodLabel(previous.period, range)}. ` : ""}Selecione uma categoria para ver as transações.</CardDescription>
+      <CardDescription className={comparing ? "min-h-10 lg:min-h-5 xl:min-h-10" : undefined}>{previous ? `Variação em relação a ${periodLabel(previous.period, range)}. ` : ""}Selecione uma categoria para ver as transações.</CardDescription>
       <SegmentedControl label="Tipo de categoria" value={field} onChange={setField}
         items={[{ value: "expenseMinor", label: "Despesas" }, { value: "incomeMinor", label: "Receitas" }]} />
     </CardHeader>
     <CardContent aria-busy={loading}>
-      {loading ? <CategorySkeleton /> : !rows.length ? <p className="text-sm text-muted-foreground">{expense ? "Sem despesas por categoria neste período." : "Sem receitas por categoria neste período."}</p> : <>
-        <ul className="-mx-2 grid">{rows.map(row => <li key={row.id ?? "sem-categoria"}>
+      {loading ? <CategorySkeleton detailed /> : !rows.length ? <p className="text-sm text-muted-foreground">{expense ? "Sem despesas por categoria neste período." : "Sem receitas por categoria neste período."}</p> : <>
+        <ul className={`-mx-2 grid ${loadedFade}`}>{rows.map(row => <li key={row.id ?? "sem-categoria"}>
           <button type="button" onClick={() => onSelect({ id: row.id, name: row.name, field })}
             className="group grid w-full cursor-pointer gap-1.5 rounded-lg px-2 py-2 text-left hover:bg-muted/60 focus-visible:-outline-offset-2">
             <span className="flex items-baseline justify-between gap-3 text-sm">
@@ -240,7 +240,7 @@ function CategoryTrend({ trends, currency }: { trends?: ReportTrend[]; currency:
       <CardTitle><h3>Categorias ao longo do tempo</h3></CardTitle>
       <CardDescription>Despesas de cada mês, com as maiores categorias do intervalo em destaque.</CardDescription>
     </CardHeader>
-    <CardContent>{trends ? <SeriesChart series={series} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Despesas por categoria e mês em ${currency}`} /> : <SeriesChartSkeleton />}</CardContent>
+    <CardContent>{trends ? <div className={loadedFade}><SeriesChart series={series} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`Despesas por categoria e mês em ${currency}`} /></div> : <SeriesChartSkeleton shape="stacked" legend={categoryColors.length} />}</CardContent>
   </Card>;
 }
 
@@ -251,7 +251,7 @@ function MonthlyDetail({ series, trends, currency, onSelect }: { series: Series;
       <CardTitle><h3>Detalhamento mensal</h3></CardTitle>
       <CardDescription>Receitas e despesas de cada mês por categoria.</CardDescription>
     </CardHeader>
-    <CardContent><Skeleton className="h-60 w-full" /></CardContent>
+    <CardContent><TableSkeleton /></CardContent>
   </Card>;
   const { months, average } = monthlyResults(series, currency);
   const windows = months.map(month => trends.find(row => row.from === month.from) ?? { ...month, categories: [] });
@@ -280,7 +280,7 @@ function MonthlyDetail({ series, trends, currency, onSelect }: { series: Series;
       <CardDescription>Valores em {currency === "BRL" ? "reais" : currency}. Quanto mais forte o fundo, maior o valor no grupo. A média considera {closed.length === 1 ? "1 mês encerrado" : `${closed.length} meses encerrados`}.</CardDescription>
     </CardHeader>
     <CardContent className="overflow-x-auto">
-      <table className="w-full border-collapse text-sm">
+      <table className={`w-full border-collapse text-sm ${loadedFade}`}>
         <thead><tr className="text-xs text-muted-foreground">
           <th scope="col" className={`${heading} font-normal`}>Categoria</th>
           {months.map(month => <th scope="col" key={month.from} className="px-2 py-1.5 text-right font-normal whitespace-nowrap">{formatReportMonth(month.from)}{!month.closed && <span className="sr-only"> (em andamento)</span>}</th>)}
@@ -359,7 +359,7 @@ function Wealth({ series, trends, investments, currency, loading }: {
   }, [series, trends, currency, invested]);
   const change = wealth.length > 1 ? wealth.at(-1)!.values.total! - wealth[0]!.values.total! : null;
   const activity = investments?.consolidated.activity;
-  const chart = (rows: ChartRow[], items: ChartSeries[], label: string) => loading ? <SeriesChartSkeleton /> : <SeriesChart series={items} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`${label} por mês em ${currency}`} />;
+  const chart = (rows: ChartRow[], items: ChartSeries[], label: string) => loading ? <SeriesChartSkeleton shape={items.some(item => item.type === "line") ? "total" : "stacked"} legend={items.length > 1 ? items.length : 0} /> : <div className={loadedFade}><SeriesChart series={items} rows={rows} currency={currency} rowHeader="Mês" ariaLabel={`${label} por mês em ${currency}`} /></div>;
   return <div className={invested ? "grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]" : "grid min-w-0"}>
     <Card className={invested ? "min-w-0 lg:col-span-2 xl:col-span-1" : "min-w-0"}>
       <CardHeader>

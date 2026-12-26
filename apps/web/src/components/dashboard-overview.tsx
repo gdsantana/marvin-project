@@ -11,7 +11,7 @@ import { ResultChart } from "./report-charts";
 import { resultRows, shownRange, type ResultInterval } from "./reports-data";
 import { investmentAccounts } from "./investment-accounts";
 import { InvestmentSummaryCards } from "./investment-overview";
-import { CategorySkeleton, ListSkeleton, SeriesChartSkeleton } from "./workspace-skeleton";
+import { CategorySkeleton, ListSkeleton, loadedFade, SeriesChartSkeleton } from "./workspace-skeleton";
 import { transactionAccounts, transactionAmount, transactionKindLabel, transactionTone, visibleTransactions } from "./transaction-list";
 import { CategorySpendingList, rankedSpending } from "./category-spending-list";
 import type { DateRange } from "./date-range-select";
@@ -69,15 +69,17 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
       balanceLabel={report?.investments?.accounts.length ? "Saldo líquido" : "Patrimônio"}
       balanceCaption={<>{balanceDate > today ? "Registrado até" : "Em"} <time dateTime={balanceDate}>{formatDate(balanceDate)}</time></>}
       description={future ? "Ciclo futuro. Valores já registrados." : undefined} />
+    <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
+      analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
     <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]">
       <div className="grid gap-3 sm:gap-4">
         <Card className="gap-1">
           <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
             <CardTitle><h2>Faturas a pagar</h2></CardTitle>
-            {hasCard && <DashboardLink href="/statements">Ver faturas</DashboardLink>}
+            {(hasCard || referencesLoading) && <DashboardLink href="/statements">Ver faturas</DashboardLink>}
           </CardHeader>
           <CardContent>
-            {referencesLoading ? <ListSkeleton rows={2} rowClassName="min-h-12" /> : statementsDue.length ? <ul className="divide-y divide-border">
+            {referencesLoading ? <><ListSkeleton rows={2} rowClassName="min-h-[53px]" /><div aria-hidden="true" className="flex h-[31px] items-end justify-between border-t"><Skeleton className="h-4 w-12" /><Skeleton className="h-4 w-20" /></div></> : statementsDue.length ? <ul className="divide-y divide-border">
               {statementsDue.map(statement => <li key={statement.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium">{statement.cardAccountName}</p>
@@ -100,7 +102,7 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
             <DashboardLink href="/accounts">Ver contas</DashboardLink>
           </CardHeader>
           <CardContent>
-            {referencesLoading ? <ListSkeleton /> : references.accounts.length ? <ul className="divide-y divide-border">{references.accounts.map(account => <li key={account.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
+            {referencesLoading ? <ListSkeleton rows={4} rowClassName="min-h-[53px]" /> : references.accounts.length ? <ul className="divide-y divide-border">{references.accounts.map(account => <li key={account.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
               <div className="min-w-0"><p className="truncate text-sm font-medium">{account.name}</p><p className="text-xs text-muted-foreground">{accountTypeLabel(account.type)}</p></div>
               <span className={`max-w-[55%] text-right text-sm tabular-nums [overflow-wrap:anywhere] ${account.type !== "credit_card" && BigInt(account.balanceMinor) < 0n ? "text-destructive" : ""}`}>{formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
             </li>)}</ul> : <EmptyPanel text="Adicione uma conta para acompanhar seus saldos." />}
@@ -113,13 +115,10 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
           <DashboardLink href="/entries">Ver todas</DashboardLink>
         </CardHeader>
         <CardContent>
-          {referencesLoading ? <ListSkeleton rows={8} rowClassName="min-h-12" /> : recent.length ? <ul className="divide-y divide-border">{recent.map(transaction => <TransactionRow key={transaction.id} isNew={newTransactionIds.includes(transaction.id)} transaction={transaction} />)}</ul> : <EmptyPanel text="Nenhum lançamento registrado." />}
+          {referencesLoading ? <ListSkeleton rows={8} rowClassName="min-h-[53px]" /> : recent.length ? <ul className="divide-y divide-border">{recent.map(transaction => <TransactionRow key={transaction.id} isNew={newTransactionIds.includes(transaction.id)} transaction={transaction} />)}</ul> : <EmptyPanel text="Nenhum lançamento registrado." />}
         </CardContent>
       </Card>
     </div>
-    <DashboardCharts series={series} categories={categories} financial={financial} seriesTitle={seriesTitle}
-      analyticsLoading={analyticsLoading} analyticsUnavailable={analyticsUnavailable} categoryLink="/reports#spending-by-category-BRL" />
-
     {report?.investments && <InvestmentSummaryCards investment={report.investments}
       accounts={investmentAccounts(report.investments, references)} categories={references.categories}
       csrf={csrf} refreshReport={refreshReport} />}
@@ -215,9 +214,9 @@ export function DashboardCharts({ series, categories, financial = false, daily =
     <Card>
       <CardHeader>
         <CardTitle><h2>{seriesTitle}</h2></CardTitle>
-        {range && <p className="text-sm text-muted-foreground">{formatDate(range.from)} a {formatDate(range.to)}</p>}
+        {analyticsLoading ? <Skeleton aria-hidden="true" className="my-0.5 h-4 w-44" /> : range && <p className="text-sm text-muted-foreground">{formatDate(range.from)} a {formatDate(range.to)}</p>}
       </CardHeader>
-      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <SeriesChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <MonthlyBalanceChart series={series} financial={financial} daily={daily} />}</CardContent>
+      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <SeriesChartSkeleton shape={daily ? "daily" : "result"} legend={daily ? 2 : 3} /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <div className={loadedFade}><MonthlyBalanceChart series={series} financial={financial} daily={daily} /></div>}</CardContent>
     </Card>
     <Card className="gap-1">
       <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">
@@ -225,7 +224,7 @@ export function DashboardCharts({ series, categories, financial = false, daily =
         {categoryLink && <DashboardLink href={categoryLink}>Ver relatório</DashboardLink>}
       </CardHeader>
       <CardContent className="@container">
-        {analyticsLoading ? <CategorySkeleton /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <CategoryDistribution categories={categories} />}
+        {analyticsLoading ? <CategorySkeleton /> : analyticsUnavailable ? <EmptyPanel text="Os gastos por categoria não estão disponíveis no momento." /> : <div className={loadedFade}><CategoryDistribution categories={categories} /></div>}
       </CardContent>
     </Card>
   </div>;

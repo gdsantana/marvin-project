@@ -17,7 +17,7 @@ import { SegmentedControl } from "./ui/segmented-control";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
+import { DonutSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
 import { cycleStartDayFor, reportPath, sessionPath, workspacePath } from "./workspace-queries";
@@ -42,7 +42,7 @@ import { financialReportPeriod, isCivilDate, formatCurrencyMinor, formatDate, pa
 // One block per screen, with everything it draws. A block per chart would make React hold each of them back for 300 ms.
 const DashboardOverview = dynamic(() => import("./dashboard-overview").then(module => module.DashboardOverview), { loading: () => <ListSkeleton rows={6} /> });
 const InvestmentOverview = dynamic(() => import("./investment-overview").then(module => module.InvestmentOverview), { loading: () => <ListSkeleton rows={6} /> });
-const ExpenseDonutChart = dynamic(() => import("./finance-charts").then(module => module.ExpenseDonutChart), { loading: () => <ChartSkeleton donut compact /> });
+const ExpenseDonutChart = dynamic(() => import("./finance-charts").then(module => module.ExpenseDonutChart), { loading: () => <DonutSkeleton /> });
 const ActionDialog = dynamic(() => import("./action-dialog").then(module => module.ActionDialog));
 const PluggyDashboard = dynamic(() => import("./pluggy-dashboard").then(module => module.PluggyDashboard), { loading: () => <ListSkeleton /> });
 const PluggyReview = dynamic(() => import("./pluggy-review").then(module => module.PluggyReview), { loading: () => <ListSkeleton /> });

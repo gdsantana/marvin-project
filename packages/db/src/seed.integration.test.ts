@@ -16,7 +16,9 @@ const scenarios = [
   { now: "2027-01-01T15:00:00Z", months: ["2026-11", "2026-12", "2027-01"], today: "2027-01-01" },
   { now: "2028-03-01T01:00:00Z", months: ["2027-12", "2028-01", "2028-02"], today: "2028-02-29" },
 ];
-for (const scenario of scenarios) test(`development seed: ${scenario.today}`, { skip: !url }, async () => {
+for (const scenario of scenarios) test(`development seed: ${scenario.today}`, { skip: !url }, async t => {
+  // Opening reserves cannot be dated after today, so the domain clock follows the scenario.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(scenario.now) });
   const admin = new Pool({ connectionString: url });
   const schema = `seed_test_${randomUUID().replaceAll("-", "")}`;
   await admin.query(`CREATE SCHEMA "${schema}"`);
@@ -36,7 +38,7 @@ for (const scenario of scenarios) test(`development seed: ${scenario.today}`, { 
     await seed();
     const assertSeed = async () => {
       const counts = await pool.query("SELECT (SELECT count(*) FROM institutions)::int AS institutions, (SELECT count(*) FROM accounts)::int AS accounts, (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM transactions)::int AS transactions, (SELECT count(*) FROM installment_plans)::int AS plans, (SELECT count(*) FROM statement_payments)::int AS payments");
-      assert.deepEqual(counts.rows[0], { institutions: 2, accounts: 4, categories: 14, transactions: 35, plans: 12, payments: 4 });
+      assert.deepEqual(counts.rows[0], { institutions: 3, accounts: 5, categories: 14, transactions: 38, plans: 12, payments: 4 });
       const accounts = await service.listAccounts();
       const nubank = accounts.find(account => account.name === "Cartão Nubank")!;
       const itau = accounts.find(account => account.name === "Cartão Itaú")!;
@@ -45,7 +47,15 @@ for (const scenario of scenarios) test(`development seed: ${scenario.today}`, { 
       assert.equal(itau.openingBalanceMinor, 0n);
       assert.equal(itau.hasUnallocatedOpeningDebt, false);
       const balances = await pool.query("SELECT a.type, a.opening_balance_minor + COALESCE(sum(e.amount_minor), 0) AS balance FROM accounts a LEFT JOIN account_entries e ON e.account_id = a.id GROUP BY a.id");
-      assert.ok(balances.rows.every(row => row.type === "checking" ? BigInt(row.balance) > 0n : BigInt(row.balance) < 0n));
+      assert.ok(balances.rows.every(row => row.type === "credit_card" ? BigInt(row.balance) < 0n : BigInt(row.balance) > 0n));
+      const broker = accounts.find(account => account.name === "Carteira XP")!;
+      assert.equal(broker.type, "investment");
+      assert.deepEqual(broker.openingInvestments, { fixed_income: "1450000", stocks: "480000", real_estate_funds: "325000" });
+      // Contributions stay as broker cash: opening R$ 420,00 plus three transfers of R$ 1.500,00.
+      assert.equal(broker.balanceMinor, 492000n);
+      const positions = await pool.query("SELECT count(*)::int AS count FROM investment_positions WHERE account_id = $1", [broker.id]);
+      assert.equal(positions.rows[0].count, 1);
+      assert.equal((await pool.query("SELECT count(*)::int AS count FROM reserve_settings")).rows[0].count, 1);
       const invalid = await pool.query("SELECT count(*)::int AS count FROM installment_plans p WHERE p.total_amount_minor <> (SELECT sum(i.amount_minor) FROM card_statement_items i WHERE i.installment_plan_id = p.id)");
       assert.equal(invalid.rows[0].count, 0);
       const dates = await pool.query("SELECT DISTINCT to_char(occurred_on, 'YYYY-MM') AS month FROM transactions ORDER BY month");

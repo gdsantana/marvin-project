@@ -9,6 +9,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrencyMinor, formatDate } from "./finance-format";
 import { DistributionDonut } from "./finance-charts";
+import { DonutSkeleton, ListSkeleton, loadedFade } from "./workspace-skeleton";
 import { EmergencyReserve } from "./emergency-reserve";
 import { investmentAccounts, type InvestmentReferences } from "./investment-accounts";
 import { InvestmentLots } from "./investment-lots";
@@ -145,6 +146,39 @@ function Indicator({ title, amount, caption, details }: {
   </Card>;
 }
 
+const indicatorGrid = "grid auto-rows-fr gap-4 @lg:grid-cols-2 @lg:[&>*:last-child]:col-span-2 @4xl:grid-cols-3 @4xl:[&>*:last-child]:col-span-1";
+const portfolioGrid = "grid min-w-0 gap-4 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]";
+
+function InvestmentSkeleton() {
+  return <div role="status" aria-label="Carregando investimentos" className="@container grid min-w-0 gap-4 pb-6">
+    <div className={indicatorGrid}>
+      {[0, 1, 2].map(item => <Card key={item} className="min-w-0 gap-0 py-0"><div className="grid content-start gap-1 p-4">
+        <Skeleton className="my-0.5 h-4 w-28" /><Skeleton className="my-0.5 h-[26px] w-40" /><Skeleton className="my-0.5 h-3 w-32" />
+      </div></Card>)}
+    </div>
+    <div className={portfolioGrid}>
+      <Card className="min-w-0 gap-2 [--card-spacing:1.25rem]">
+        <CardHeader><Skeleton className="h-[calc(var(--control-height)-0.75rem)] w-44" /></CardHeader>
+        <CardContent className="@container grid flex-1 content-center">
+          <div className="grid items-center gap-3 @min-[33rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <DonutSkeleton portfolio /><ListSkeleton compact rows={3} rowClassName="h-[29px] py-0" />
+          </div>
+        </CardContent>
+      </Card>
+      <Card className="min-w-0 gap-4 [--card-spacing:1.25rem]">
+        <CardHeader><Skeleton className="h-6 w-44" /></CardHeader>
+        <CardContent className="grid min-w-0 gap-4">
+          <Skeleton className="h-[30px] w-36" />
+          <div className="flex justify-between"><Skeleton className="h-5 w-28" /><Skeleton className="h-5 w-10" /></div>
+          <Skeleton className="h-2.5 w-full rounded-full" />
+          <div className="grid grid-cols-2 gap-4"><Skeleton className="h-10 w-24" /><Skeleton className="h-10 w-24" /><Skeleton className="col-span-2 h-5 w-full" /></div>
+        </CardContent>
+      </Card>
+    </div>
+    <Skeleton className="h-56" />
+  </div>;
+}
+
 export function InvestmentSummaryCards({ investment, accounts, selected, categories, csrf, refreshReport }: {
   investment: InvestmentSummary; accounts: InvestmentSummary["accounts"]; selected?: InvestmentSummary["accounts"][number];
   categories: InvestmentReferences["categories"]; csrf?: string; refreshReport?: () => void;
@@ -152,7 +186,7 @@ export function InvestmentSummaryCards({ investment, accounts, selected, categor
   const [purpose, setPurpose] = useState<"strategic" | "reserve">("strategic");
   const portfolio = (selected ?? investment).portfolio;
   return <div className="@container min-w-0">
-    <div className="grid min-w-0 gap-4 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+    <div className={portfolioGrid}>
       <InvestmentAllocationCard incomplete={portfolio.incomplete} allocation={portfolio[purpose].byCategory}
         gainMinor={portfolio[purpose].gainMinor}
         control={<NativeSelect aria-label="Finalidade da distribuição" value={purpose}
@@ -173,10 +207,7 @@ export function InvestmentOverview({ investment, references, from, to, loading, 
 }) {
   const [tab, setTab] = useState("positions");
   const [historyId, setHistoryId] = useState("");
-  if (loading && !investment) return <div role="status" aria-label="Carregando investimentos" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-    {[0, 1, 2].map(i => <Skeleton key={i} className="h-36" />)}
-    <Skeleton className="col-span-full h-72" /><Skeleton className="col-span-full h-56" />
-  </div>;
+  if (loading && !investment) return <InvestmentSkeleton />;
   if (!investment) return <p className="text-muted-foreground">Sem investimentos neste período. Para cadastrar uma conta, abra Outras operações.</p>;
   const accounts = investmentAccounts(investment, references);
   const selected = accounts.find(account => account.accountId === accountId);
@@ -184,8 +215,8 @@ export function InvestmentOverview({ investment, references, from, to, loading, 
   const portfolio = (selected ?? investment).portfolio;
   const invested = BigInt(portfolio.strategic.amountMinor) + BigInt(portfolio.reserve.amountMinor);
   const writeToken = createDisabled ? undefined : csrf;
-  return <div className="@container grid min-w-0 gap-4 pb-6">
-    <div className="grid auto-rows-fr gap-4 @lg:grid-cols-2 @lg:[&>*:last-child]:col-span-2 @4xl:grid-cols-3 @4xl:[&>*:last-child]:col-span-1">
+  return <div className={`@container grid min-w-0 gap-4 pb-6 ${loadedFade}`}>
+    <div className={indicatorGrid}>
       <Indicator title="Patrimônio líquido" amount={investment.knownFinancialWealthMinor}
         caption={`${investment.portfolio.incomplete ? "Parcial · " : ""}Em ${formatDate(to)}`}
         details={<WealthComposition investment={investment} to={to} />} />

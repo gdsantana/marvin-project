@@ -13,7 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { chartTextOpacity, useChartHighlight } from "./chart-highlight";
 import type { ExpenseDonutChart } from "./finance-charts";
 import { CategorySpendingList } from "./category-spending-list";
-import { CategorySkeleton, ChartSkeleton, ListSkeleton } from "./workspace-skeleton";
+import { CategorySkeleton, DonutSkeleton, ListSkeleton, loadedFade } from "./workspace-skeleton";
 import { formatCurrencyMinor } from "./finance-format";
 import { spendingPath } from "./workspace-queries";
 
@@ -75,14 +75,14 @@ export function SpendingBreakdown({ accountId, period: { from, to }, reloadToken
     {(!error || data) && <div className={accountId ? "grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]" : "grid min-w-0"}>
       {accountId && <Card className="min-w-0">
         <CardHeader><CardTitle><h2>Gastos por categoria</h2></CardTitle><CardDescription>Já desconta reembolsos.</CardDescription></CardHeader>
-        <CardContent aria-busy={loading}>{loading ? <CategorySkeleton /> : <CategorySpendingList rows={categories} currency="BRL" />}</CardContent>
+        <CardContent aria-busy={loading}>{loading ? <CategorySkeleton /> : <div className={loadedFade}><CategorySpendingList rows={categories} currency="BRL" /></div>}</CardContent>
       </Card>}
       <Card className="min-w-0">
         <CardHeader><CardTitle>{accountId ? <h2>Gastos por meio de pagamento</h2> : <h3>Gastos por meio de pagamento</h3>}</CardTitle><CardDescription>Valor bruto, antes de reembolsos.</CardDescription></CardHeader>
         <CardContent className="@container" aria-busy={loading}>
           {total > 0n || loading ? <div className="grid items-center gap-3 @min-[22rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            {loading ? <ChartSkeleton donut compact /> : <Donut highlight={highlight} rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact />}
-            {loading ? <ListSkeleton compact rows={4} className="gap-3" rowClassName="h-5 min-h-5 py-0" /> : <ul className="grid gap-3 text-sm">
+            {loading ? <DonutSkeleton /> : <div className={loadedFade}><Donut highlight={highlight} rows={methods} currency="BRL" groupLabel="meio de pagamento" totalLabel="Gastos brutos" compact /></div>}
+            {loading ? <ListSkeleton compact rows={4} className="gap-3" rowClassName="h-5 min-h-5 py-0" /> : <ul className={`grid gap-3 text-sm ${loadedFade}`}>
               {methods.map((row, index) => {
                 const textOpacity = chartTextOpacity(highlight.isDimmed(index));
                 const basisPoints = (BigInt(row.amountMinor) * 10000n + total / 2n) / total;
