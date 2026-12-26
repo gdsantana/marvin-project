@@ -292,7 +292,7 @@ export function DashboardCharts({ series, categories, financial = false, daily =
         <CardTitle><h2>{seriesTitle}</h2></CardTitle>
         {analyticsLoading ? <Skeleton aria-hidden="true" className="my-0.5 h-4 w-44" /> : range && <p className="text-sm text-muted-foreground">{formatDate(range.from)} a {formatDate(range.to)}</p>}
       </CardHeader>
-      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <SeriesChartSkeleton /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <div className={loadedFade}><MonthlyBalanceChart series={series} financial={financial} daily={daily} /></div>}</CardContent>
+      <CardContent className="min-h-64 lg:min-h-72">{analyticsLoading ? <SeriesChartSkeleton shape={daily ? "daily" : "result"} legend={daily ? 2 : 3} /> : analyticsUnavailable ? <EmptyPanel text="Não foi possível carregar a evolução do período." /> : <div className={loadedFade}><MonthlyBalanceChart series={series} financial={financial} daily={daily} /></div>}</CardContent>
     </Card>
     <Card className="gap-1">
       <CardHeader className="flex flex-wrap items-center justify-between gap-x-3">

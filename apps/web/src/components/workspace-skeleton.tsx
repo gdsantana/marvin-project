@@ -32,10 +32,11 @@ export function CategorySkeleton({ rows = 6, detailed = false }: { rows?: number
   </div>;
 }
 
-type SeriesShape = "result" | "lines" | "stacked" | "total";
+type SeriesShape = "result" | "daily" | "lines" | "stacked" | "total";
 /** Share of the plot height above and below zero, one pair per month. */
 const seriesBars: Record<Exclude<SeriesShape, "lines">, { zero: number; bars: [up: number, down: number][] }> = {
   result: { zero: 66.7, bars: [[45, 28], [53, 24], [45, 32], [48, 23], [53, 28], [48, 32]] },
+  daily: { zero: 66.7, bars: [[45, 28], [53, 24], [45, 32], [48, 23], [53, 28], [48, 32]] },
   stacked: { zero: 100, bars: [[70, 0], [60, 0], [79, 0], [58, 0], [70, 0], [79, 0]] },
   total: { zero: 100, bars: [[50, 0], [57, 0], [60, 0], [67, 0], [73, 0], [77, 0]] },
 };
