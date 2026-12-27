@@ -70,7 +70,7 @@ export function FinancialCycleSettings({ startDay, accounts, disabled, saving, o
           </div>
           <div className="grid gap-2">
             <Label htmlFor="cycle-start-day">Dia de início</Label>
-            <Input id="cycle-start-day" name="cycleStartDay" type="number" min={1} max={31} value={day}
+            <Input id="cycle-start-day" name="cycleStartDay" type="number" inputMode="numeric" min={1} max={31} value={day}
               onChange={event => { selectCard(""); setDay(event.target.value); }}
               required disabled={disabled || loading} className="w-24" />
           </div>

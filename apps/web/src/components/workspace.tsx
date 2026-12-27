@@ -4,6 +4,7 @@ import { WorkspaceLoadAlert, type LoadError } from "./workspace-load-alert";
 import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
+import { afterDialogCloses } from "@/hooks/use-back-closes";
 import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -304,7 +305,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     setInitialStatementId(statementId);
     setForm(action);
   };
-  const closeDialog = useCallback((returnToEntries = true) => { setForm(null); setMessage(""); setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined); if (openNew && returnToEntries) router.replace("/entries"); }, [openNew, router]);
+  const closeDialog = useCallback((returnToEntries = true) => { setForm(null); setMessage(""); setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined); if (openNew && returnToEntries) afterDialogCloses(() => router.replace("/entries")); }, [openNew, router]);
 
   async function createInlineCategory(input: CreateCategoryInput, key: string): Promise<CategoryOption> {
     const response = await request("/api/v1/categories", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": key }, body: JSON.stringify(input) });
@@ -466,7 +467,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       const result = await response.json().catch(() => null);
       if (!response.ok) { recordDuplicate(result?.error); setMessage(result?.error?.message ?? "Não foi possível salvar."); return; }
       setDuplicate(null);
-      setPendingRequest(null); setPendingPreview(null); setPendingReverseReview(null); setForm(null); setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(form === "close" ? "Fatura fechada." : form === "payment" ? "Pagamento registrado." : form === "statementAdjustment" ? "Ajuste registrado." : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(form) ? "Transação salva." : "Registro salvo."); setReloadToken(value => value + 1); if (openNew) router.replace("/entries"); else router.refresh();
+      setPendingRequest(null); setPendingPreview(null); setPendingReverseReview(null); setForm(null); setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(form === "close" ? "Fatura fechada." : form === "payment" ? "Pagamento registrado." : form === "statementAdjustment" ? "Ajuste registrado." : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(form) ? "Transação salva." : "Registro salvo."); setReloadToken(value => value + 1); if (openNew) afterDialogCloses(() => router.replace("/entries")); else router.refresh();
     } catch { setMessage("Falha de conexão. Tente novamente. O registro não será duplicado."); }
     finally { setBusy(false); }
   }

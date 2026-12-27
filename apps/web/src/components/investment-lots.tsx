@@ -3,7 +3,7 @@
 import { useWorkspaceClient, useWorkspaceMutation } from "./workspace-client";
 
 import { Tabs } from "@base-ui/react/tabs";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { InvestmentSummary, InvestmentAsset, InvestmentLot, LotBook, LotEffect } from "@finance/contracts";
 import { investmentCategories } from "@finance/contracts/panel";
@@ -123,6 +123,8 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
   const [purpose, setPurpose] = useState("");
   const [assetClass, setAssetClass] = useState("");
   const [assetFilter, setAssetFilter] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const filterCount = [purpose, assetClass, assetFilter, issuer, maturity].filter(Boolean).length;
   const institution = (id?: string | null) => references.institutions.find(row => row.id === id)?.name;
   const assets = data?.assets ?? [];
   const catalog = new Map(assets.map(asset => [asset.id, asset]));
@@ -159,7 +161,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
           <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
       </dl>
       {terms && <p>{terms.mode === "cdi_percent" ? terms.rate + "% do CDI" : modes[terms.mode] + " " + terms.rate + "% a.a."} · Vence em {formatDate(terms.maturityOn)}</p>}
-      <details><summary className="cursor-pointer py-2 font-medium">Condições e avaliações</summary>
+      <details><summary className="cursor-pointer py-3 font-medium">Condições e avaliações</summary>
         <p>{[asset.type, asset.code, asset.series, asset.coupon].filter(Boolean).join(" · ")}</p>
         {terms && <><p>Início {formatDate(terms.startsOn)} · {terms.convention} · {terms.payments}</p>
           {terms.lockUntil && <p>Carência até {formatDate(terms.lockUntil)}</p>}
@@ -225,7 +227,10 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
               {book.version > 0 && <p>Desde {formatDate(book.history[0].on)}, os novos extratos agregados servem para conferência. Atualize os valores diretamente nos lotes.</p>}
             </div>;
           })}
-          {hasLots && <div className="grid gap-2 mb-3 @lg:grid-cols-2 @4xl:grid-cols-5 [&>label]:min-w-0">
+          {hasLots && <Button variant={filterCount ? "secondary" : "outline"} className="mb-3 @lg:hidden" aria-expanded={showFilters} aria-controls="lot-filters" onClick={() => setShowFilters(!showFilters)}>
+            <SlidersHorizontalIcon aria-hidden="true" />Filtros{filterCount > 0 && <span className="text-[10px] tabular-nums">{filterCount}</span>}
+          </Button>}
+          {hasLots && <div id="lot-filters" className={`${showFilters ? "grid" : "hidden @lg:grid"} gap-2 mb-3 [&>label]:grid [&>label]:gap-1 @lg:grid-cols-2 @4xl:grid-cols-5 [&>label]:min-w-0`}>
             <p className="col-span-full text-muted-foreground">Os filtros selecionam lotes atuais. Os totais são da classe inteira na data do relatório.</p>
             <label>Finalidade<NativeSelect className="w-full" value={purpose} onChange={e => setPurpose(e.target.value)}>
               <option value="">Todas</option>{Object.entries(purposes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</NativeSelect></label>
@@ -434,7 +439,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
                 {field("convention", "Base e capitalização", "text", true, original?.convention)}{field("payments", "Cronograma de pagamentos", "text", true, original?.payments)}
                 {field("lockUntil", "Carência até", "date", false, original?.lockUntil)}{field("fixedReturn", "Rendimento fixo previsto em contrato (R$)", "decimal", false, majorInputFromMinor(original?.fixedReturnMinor ?? null))}
                 {field("contract", "Texto da contratação", "text", false, original?.contract)}
-                <details className="sm:col-span-2"><summary className="cursor-pointer py-2">Projeção da corretora (opcional)</summary>
+                <details className="sm:col-span-2"><summary className="cursor-pointer py-3">Projeção da corretora (opcional)</summary>
                   <div className="grid gap-2 sm:grid-cols-2">{field("estimate", "Valor projetado (R$)", "decimal", false, majorInputFromMinor(original?.projection?.amountMinor ?? null))}
                     {field("estimatedOn", "Data da projeção", "date", false, original?.projection?.on)}{field("provider", "Fonte da projeção", "text", false, original?.projection?.source)}{field("assumptions", "Premissas", "text", false, original?.projection?.assumptions)}</div>
                 </details>
