@@ -23,7 +23,7 @@ export function InvestmentAccountFilter({ investment, references, value, onChang
 }) {
   const accounts = investment ? investmentAccounts(investment, references) : [];
   return <NativeSelect aria-label="Conta de investimento" value={value} disabled={!accounts.length}
-    className="min-w-0 flex-1 lg:w-44 lg:flex-none max-[360px]:[&>select]:pl-1.5 max-[360px]:[&>select]:text-xs [&>select]:bg-transparent [&>select]:text-sm"
+    className="min-w-0 flex-1 lg:w-44 lg:flex-none max-[379px]:[&>select]:pr-6 max-[379px]:[&>select]:pl-1.5 max-[379px]:[&>svg]:right-1.5 [&>select]:bg-transparent"
     onChange={event => onChange(event.target.value)}>
     <option value="">Todas as contas</option>
     {accounts.map(account => <option key={account.accountId} value={account.accountId}>{account.name}</option>)}

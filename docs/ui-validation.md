@@ -229,3 +229,18 @@ Dados fictícios da demonstração e APIs sintéticas, em Chromium, sobre a vers
 - `scripts/validate-loading-layout.cjs`: não aprovado, com as mesmas falhas nas mesmas seis rotas da versão anterior.
 
 Não houve teste em dispositivo físico nem com leitor de tela.
+
+## Uso no celular — 2026-12-27
+
+Dados fictícios da demonstração e APIs interceptadas, em Chromium. Comparações antes e depois em [screenshots/mobile](screenshots/mobile). Decisão sobre diálogos no [ADR 0024](adr/0024-mobile-dialogs.md).
+
+- Telas e diálogos da demonstração em 360 e 390 px, sem rolagem horizontal. Login e painel do Pluggy com respostas simuladas nas mesmas larguras. Conferência das telas principais em 1440 px.
+- `scripts/validate-visual.ts`: 184 de 184 verificações, além de `--audit`, `--entries` e `--statements`. Inclui o novo cenário de Voltar e descarte. O contador de filtros passou a ser lido com o painel fechado, porque o painel é modal no celular.
+- `scripts/validate-inline-category.cjs`: passou em 320, 390 e 1440 px, atualizado para a criação de categoria dentro do formulário. Também verifica que a transação não é enviada enquanto a categoria está sendo criada.
+- `scripts/validate-demo.mjs` e `scripts/validate-route-transitions.cjs`: passaram em 390 e 1440 px.
+- 40 fechamentos seguidos de `/new`, com esperas aleatórias, terminaram no endereço correto. Antes da correção, a navegação às vezes era desfeita.
+- `scripts/validate-loading-layout.cjs`: não aprovado, com o mesmo resultado da versão anterior em cada rota, nas duas larguras. Uma execução a frio falhou também no Início e não se repetiu.
+- `scripts/validate-new-transaction.cjs`: não aprovado, com a mesma falha da versão anterior, ao esperar "Confirmar e salvar".
+- `pnpm perf:check`: a primeira execução falhou em `/reports`, com 73 consultas SQL para o limite de 60. As duas seguintes passaram com 52, igual à versão anterior. A mudança não altera consultas.
+
+Não houve teste em dispositivo físico. Falta conferir em iPhone e Android o teclado virtual, as áreas seguras, o gesto de voltar e a pergunta antes de descartar.

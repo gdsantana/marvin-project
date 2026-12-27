@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatDate, formatMinor, formatPercent, majorInputFromMinor, parseMajorToMinor, percentChangeBasisPoints } from "../components/finance-format";
+import { formatDate, formatDay, formatMinor, formatPercent, majorInputFromMinor, parseMajorToMinor, percentChangeBasisPoints } from "../components/finance-format";
 
 test("form money conversion accepts decimal comma or period without floating-point math", () => {
   assert.equal(parseMajorToMinor("1.234,50"), null);
@@ -24,6 +24,14 @@ test("civil date labels use Brazilian order without timezone conversion", () => 
   assert.equal(formatDate(""), "");
 });
 
+
+test("day labels name today and yesterday and otherwise the day of the week", () => {
+  assert.equal(formatDay("2026-03-01", "2026-03-01"), "Hoje, 01/03/2026");
+  assert.equal(formatDay("2026-02-28", "2026-03-01"), "Ontem, 28/02/2026");
+  assert.equal(formatDay("2026-02-27", "2026-03-01"), "Sexta, 27/02/2026");
+  assert.equal(formatDay("2026-03-02", "2026-03-01"), "Segunda, 02/03/2026");
+  assert.equal(formatDay("", "2026-03-01"), "");
+});
 
 test("period variation handles zero, negative baselines and large amounts exactly", () => {
   assert.equal(percentChangeBasisPoints(0n, 10n), null);

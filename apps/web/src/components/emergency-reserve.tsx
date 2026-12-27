@@ -147,7 +147,7 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
             <Input key="months" name="goal" type="number" min={1} step={1} inputMode="numeric" defaultValue={draft.goalMonths} />
             <span className="text-sm text-muted-foreground">A meta acompanha a média dos seis meses fechados. Sem despesas essenciais, o valor fica indisponível.</span>
           </label> : <label className="grid gap-1">Meta (R$)<Input key="fixed" name="goal" inputMode="decimal" defaultValue={majorInputFromMinor(draft.goalMinor)} /></label>}
-          <fieldset className="max-h-[40dvh] overflow-y-auto">
+          <fieldset>
             <legend>Despesas essenciais</legend>
             {categories?.filter(item => item.type === "expense" && !item.isArchived).map(item =>
               <label key={item.id} className="flex min-h-11 items-center gap-2 [overflow-wrap:anywhere]">

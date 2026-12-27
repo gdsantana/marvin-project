@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import type { InvestmentScope, InvestmentSummary } from "@finance/contracts";
 import { investmentCategories } from "@finance/contracts/panel";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -129,31 +129,34 @@ export function InvestmentCashSummary({ scope, bankCashMinor, to, embedded }: { 
 function Indicator({ title, amount, caption, details }: {
   title: string; amount: string; caption: string; details?: ReactNode;
 }) {
+  // In narrow containers the plain ones become a line, with the amount beside the label.
+  const line = !details;
+  const layout = `grid h-full content-start gap-1 p-4 ${line ? "@max-lg:grid-cols-[minmax(0,1fr)_auto] @max-lg:items-center @max-lg:gap-x-3 @max-lg:gap-y-0 @max-lg:py-3" : ""}`;
   const content = <>
     <span className="text-muted-foreground">{title}</span>
-    <strong className="text-2xl leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">{brl(amount)}</strong>
+    <strong className={`leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] ${line ? "text-xl @max-lg:col-start-2 @max-lg:row-span-2 @max-lg:row-start-1 @lg:text-2xl" : "text-2xl"}`}>{brl(amount)}</strong>
     <span className="text-xs text-muted-foreground">{caption}</span>
   </>;
   return <Card className="min-w-0 gap-0 py-0">
     {details ? <Dialog>
       <DialogTrigger aria-label={`Consultar composição do patrimônio líquido, ${brl(amount)}, ${caption}`}
-        className="grid h-full cursor-pointer content-start gap-1 p-4 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">{content}</DialogTrigger>
+        className={`${layout} cursor-pointer text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}>{content}</DialogTrigger>
       <DialogContent className="sm:max-w-2xl">
-        <DialogTitle>Composição do patrimônio</DialogTitle>
+        <DialogHeader><DialogTitle>Composição do patrimônio</DialogTitle></DialogHeader>
         {details}
       </DialogContent>
-    </Dialog> : <div className="grid h-full content-start gap-1 p-4">{content}</div>}
+    </Dialog> : <div className={layout}>{content}</div>}
   </Card>;
 }
 
-const indicatorGrid = "grid auto-rows-fr gap-4 @lg:grid-cols-2 @lg:[&>*:last-child]:col-span-2 @4xl:grid-cols-3 @4xl:[&>*:last-child]:col-span-1";
+const indicatorGrid = "grid gap-2 @lg:auto-rows-fr @lg:gap-4 @lg:grid-cols-2 @lg:[&>*:last-child]:col-span-2 @4xl:grid-cols-3 @4xl:[&>*:last-child]:col-span-1";
 const portfolioGrid = "grid min-w-0 gap-4 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]";
 
 function InvestmentSkeleton() {
   return <div role="status" aria-label="Carregando investimentos" className="@container grid min-w-0 gap-4 pb-6">
     <div className={indicatorGrid}>
-      {[0, 1, 2].map(item => <Card key={item} className="min-w-0 gap-0 py-0"><div className="grid content-start gap-1 p-4">
-        <Skeleton className="my-0.5 h-4 w-28" /><Skeleton className="my-0.5 h-[26px] w-40" /><Skeleton className="my-0.5 h-3 w-32" />
+      {[0, 1, 2].map(item => <Card key={item} className="min-w-0 gap-0 py-0"><div className={`grid content-start gap-1 p-4 ${item ? "@max-lg:gap-0 @max-lg:py-3" : ""}`}>
+        <Skeleton className="my-0.5 h-4 w-28" /><Skeleton className={`my-0.5 h-[26px] w-40 ${item ? "@max-lg:hidden" : ""}`} /><Skeleton className="my-0.5 h-3 w-32" />
       </div></Card>)}
     </div>
     <div className={portfolioGrid}>

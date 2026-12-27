@@ -45,6 +45,8 @@ Quando as opções alternam painéis, use `SegmentedControl tabs` dentro de `Tab
 
 Use `NativeSelect` para listas de opções. O menu compartilha a classe `menu-surface` com o painel de filtros. Preserve a distância de 8 px do campo, a altura mínima de cada opção e a marca de seleção junto ao destaque verde. Listas longas rolam dentro do menu. O navegador mantém o menu do sistema quando não oferece suporte a `appearance: base-select` e `::picker(select)`.
 
+No celular, os diálogos abrem como painel na base ou em tela inteira, e o Voltar do sistema os fecha. Ver [ADR 0024](../adr/0024-mobile-dialogs.md).
+
 ## Adaptação aos recursos existentes
 
 A navegação mobile oferece Início, Nova, Transações, Relatórios e Mais. Mais preserva o acesso às contas, cartões, faturas e saída. O Figma usa Perfil, mas não existe essa rota na aplicação.

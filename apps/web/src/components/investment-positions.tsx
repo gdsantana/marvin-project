@@ -88,7 +88,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
           {position.locked ? <p className="text-sm text-muted-foreground">Somente leitura desde a abertura dos lotes.</p> :
             <Button type="button" variant="outline" disabled={!canWrite || loading || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>{position.id ? "Corrigir posição" : "Classificar abertura"}</Button>}
         </div>
-        <dl className="grid gap-3 sm:grid-cols-2">
+        <dl className="grid grid-cols-2 gap-3">
           <div><dt className="text-sm text-muted-foreground">{position.usesOpeningCash ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="[overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
           <div><dt className="text-sm text-muted-foreground">{position.totalMinor === null ? "Patrimônio conhecido (parcial)" : "Patrimônio na data"}</dt><dd className="[overflow-wrap:anywhere]">{money(position.knownTotalMinor)}</dd></div>
         </dl>
@@ -202,7 +202,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent className="sm:max-w-lg" finalFocus={returnFocus} showCloseButton={!busy}>
+    <DialogContent mobile="full" className="sm:max-w-lg" finalFocus={returnFocus} showCloseButton={!busy}>
       <DialogHeader>
         <DialogTitle>{correction ? "Corrigir posição" : "Registrar posição"}</DialogTitle>
         <DialogDescription className="[overflow-wrap:anywhere]">{account.name}. Use o extrato da data escolhida. Informe zero para saldo zerado e deixe em branco valores desconhecidos.</DialogDescription>
@@ -238,7 +238,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
               <Input id={"terms-" + category} name={"terms-" + category} placeholder="Ex. diária, D+1" maxLength={80} defaultValue={purpose?.liquidity?.[category]} />
             </Field>
           </fieldset>)}
-          <label className="col-span-2">Rentabilidade acumulada
+          <label className="col-span-2 grid gap-2">Rentabilidade acumulada
             <NativeSelect className="w-full" value={principal ? "principal" : "gain"} onChange={event => setPrincipal(event.target.value === "principal")}>
               <option value="gain">Informar rendimento do extrato</option>
               <option value="principal">Calcular pelo principal líquido</option>
@@ -247,8 +247,8 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
           <p className="col-span-2 text-muted-foreground">{principal
             ? "Informe o principal líquido por finalidade em reais (aplicações menos retiradas, ajustado por reclassificações). Preencha todas as classes."
             : "Informe o rendimento em reais já incluído no saldo de cada finalidade."}</p>
-          <label key={"strategic" + principal}>Longo prazo<Input name="strategicGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.strategicNetPrincipalMinor : purpose?.strategicGainMinor) ?? null)} /></label>
-          <label key={"reserve" + principal}>Reserva<Input name="reserveGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.reserveNetPrincipalMinor : purpose?.reserveGainMinor) ?? null)} /></label>
+          <label key={"strategic" + principal} className="grid gap-2">Longo prazo<Input name="strategicGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.strategicNetPrincipalMinor : purpose?.strategicGainMinor) ?? null)} /></label>
+          <label key={"reserve" + principal} className="grid gap-2">Reserva<Input name="reserveGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.reserveNetPrincipalMinor : purpose?.reserveGainMinor) ?? null)} /></label>
         </fieldset>
         {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
         <DialogFooter>

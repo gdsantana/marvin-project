@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowRightIcon, ChevronRightIcon } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { CategoryReport, InvestmentSummary, MonthlySummary, ReportTrend } from "@finance/contracts";
@@ -36,6 +36,8 @@ type Series = ReportsDashboardProps["series"];
 type Select = (category: CategoryRow & { field: CategoryField }, period?: Period) => void;
 
 const twoColumns = "grid min-w-0 gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]";
+/** Where the section links land, clear of the fixed header. */
+const target = "min-w-0 scroll-mt-20";
 const categoryColors = [1, 2, 3, 4, 5].map(index => `var(--chart-${index})`);
 const money = (amount: bigint | string, currency: string) => formatCurrencyMinor(String(amount), currency);
 const signed = (amount: bigint, currency: string) => `${amount > 0n ? "+" : ""}${money(amount, currency)}`;
@@ -56,14 +58,24 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
     {failed && <Alert variant="destructive"><AlertDescription>{details ? "Não foi possível atualizar as comparações e tendências." : "Não foi possível carregar as comparações e tendências."} <Button variant="outline" onClick={retry}>Tentar novamente</Button></AlertDescription></Alert>}
     {currencies.map((currency, index) => {
       const select: Select = (category, window = period) => setSelection({ ...category, ...window, currency });
-      const showCategories = !analyticsUnavailable;
+      const showCategories = !analyticsUnavailable, showDetails = Boolean(details) || detailsLoading;
+      const showWealth = seriesLoading || showDetails || series.length > 0 || Boolean(report?.investments?.accounts.length);
+      const sections = [
+        ...(showCategories ? [["monthly-results", "Evolução"]] : []), ...(showDetails ? [["spending-pace", "Ritmo"]] : []),
+        ...(showCategories ? [["spending-by-category", "Categorias"]] : []), ...(showDetails ? [["category-trend", "Tendência"]] : []),
+        ...(index === 0 && showWealth ? [["wealth", "Patrimônio"]] : []), ...(index === 0 && commitments ? [["commitments", "Compromissos"]] : []),
+        ...(index === 0 && spending ? [["spending-method", "Pagamentos"]] : []),
+      ];
       return <section key={currency} aria-labelledby={`report-${currency}`} className="grid min-w-0 gap-3 sm:gap-4">
         <Summary title={`Resumo do período${currencies.length > 1 ? ` · ${currency}` : ""}`} report={report} period={period} range={range} currency={currency} previous={details?.previous ?? null} comparing={detailsLoading} failed={failed && !details}
           usedFrom={range === "year" ? monthlyResults(series, currency).months[0]?.from : undefined} />
+        <nav aria-label={`Seções do relatório${currencies.length > 1 ? ` em ${currency}` : ""}`} className="-mx-4 flex gap-2 overflow-x-auto overscroll-x-contain px-4 py-1 [scrollbar-width:none] md:hidden">
+          {sections.map(([id, label]) => <a key={id} href={`#${id}-${currency}`} className={buttonVariants({ variant: "secondary", className: "shrink-0" })}>{label}</a>)}
+        </nav>
 
         {(showCategories || details || detailsLoading) && <div className={twoColumns}>
-          {showCategories && <MonthlyResults loading={seriesLoading} currency={currency} series={series} />}
-          {(details || detailsLoading) && <SpendingPace details={details} period={period} range={range} currency={currency} />}
+          {showCategories && <MonthlyResults id={`monthly-results-${currency}`} loading={seriesLoading} currency={currency} series={series} />}
+          {(details || detailsLoading) && <SpendingPace id={`spending-pace-${currency}`} details={details} period={period} range={range} currency={currency} />}
         </div>}
 
         {showCategories && <div className={wide ? twoColumns : "grid min-w-0"}>
@@ -71,13 +83,13 @@ export function ReportsDashboard({ range, report, series, categories, analyticsL
           <CategoryBreakdown categories={categories} previous={details?.previous ?? null} comparing={detailsLoading} range={range} currency={currency} loading={analyticsLoading && !categories.length} onSelect={select} />
         </div>}
 
-        {(details || detailsLoading) && <CategoryTrend trends={details?.trends} currency={currency} />}
+        {(details || detailsLoading) && <CategoryTrend id={`category-trend-${currency}`} trends={details?.trends} currency={currency} />}
         {wide && (details || detailsLoading) && <MonthlyDetail series={series} trends={seriesLoading ? undefined : details?.trends} currency={currency} onSelect={select} />}
 
-        {index === 0 && <Wealth series={series} trends={details?.trends} investments={report?.investments} currency={currency}
+        {index === 0 && <Wealth id={`wealth-${currency}`} series={series} trends={details?.trends} investments={report?.investments} currency={currency}
           loading={seriesLoading || detailsLoading} unavailable={analyticsUnavailable || (failed && !details)} />}
 
-        {index === 0 && <div className={spending && commitments ? twoColumns : "grid min-w-0"}>{commitments}{spending}</div>}
+        {index === 0 && <div className={spending && commitments ? twoColumns : "grid min-w-0"}>{commitments && <div id={`commitments-${currency}`} className={`grid ${target}`}>{commitments}</div>}{spending && <div id={`spending-method-${currency}`} className={`grid ${target}`}>{spending}</div>}</div>}
       </section>;
     })}
     <CategoryTransactionsDialog selection={selection} currency={selection?.currency ?? "BRL"} reloadToken={reloadToken} onClose={() => setSelection(null)} />
@@ -125,10 +137,10 @@ export function Summary({ title, report, period, range, currency, previous, comp
   </Card>;
 }
 
-function MonthlyResults({ currency, series, loading }: { currency: string; series: Series; loading: boolean }) {
+function MonthlyResults({ id, currency, series, loading }: { id: string; currency: string; series: Series; loading: boolean }) {
   const average = useMemo(() => monthlyResults(series, currency).average, [series, currency]);
   const rows = useMemo(() => resultRows(series, currency), [series, currency]);
-  return <Card className="min-w-0">
+  return <Card id={id} className={target}>
     <CardHeader>
       <CardTitle><h3>Evolução mensal</h3></CardTitle>
       <CardDescription className={loading ? pendingText : undefined}>{average
@@ -139,7 +151,7 @@ function MonthlyResults({ currency, series, loading }: { currency: string; serie
   </Card>;
 }
 
-function SpendingPace({ details, period, range, currency }: { details: ReportDetails | null; period: Period; range: ReportRange; currency: string }) {
+function SpendingPace({ id, details, period, range, currency }: { id: string; details: ReportDetails | null; period: Period; range: ReportRange; currency: string }) {
   const previousPeriod = details?.previous?.period ?? null;
   const { points, reference } = useMemo(() => spendingPace(details?.days ?? [], details?.previous?.days ?? null, period, previousPeriod), [details, period, previousPeriod]);
   const currentLabel = periodLabel(period, range), previousLabel = previousPeriod && periodLabel(previousPeriod, range);
@@ -157,7 +169,7 @@ function SpendingPace({ details, period, range, currency }: { details: ReportDet
   }), [points, range]);
   const ticks = rows.filter((_, index) => range === "year" ? points[index]!.date?.endsWith("-01") : index === 0 || (index + 1) % 5 === 0).map(row => row.key);
   const delta = reference?.delta;
-  return <Card className="min-w-0">
+  return <Card id={id} className={target}>
     <CardHeader>
       <CardTitle><h3>Ritmo de gastos</h3></CardTitle>
       <CardDescription className={details ? undefined : pendingText}>{!details ? "Despesas acumuladas dia a dia."
@@ -222,7 +234,7 @@ function usedTrends(trends: ReportTrend[]) {
   return first < 0 ? [] : trends.slice(first).filter(row => row.from <= today || row.categories.length > 0);
 }
 
-function CategoryTrend({ trends, currency }: { trends?: ReportTrend[]; currency: string }) {
+function CategoryTrend({ id, trends, currency }: { id: string; trends?: ReportTrend[]; currency: string }) {
   const { series, rows } = useMemo(() => {
     const months = usedTrends(trends ?? []);
     const { rows: top, others } = foldCategories(categoryMonths(months, currency, "expenseMinor"), categoryColors.length);
@@ -235,7 +247,7 @@ function CategoryTrend({ trends, currency }: { trends?: ReportTrend[]; currency:
       rows: months.map((month, index) => ({ key: month.from, tick: monthTick(month.from), title: formatReportMonth(month.from), values: Object.fromEntries(items.map(item => [item.key, item.amounts[index] || null])) })),
     };
   }, [trends, currency]);
-  return <Card className="min-w-0">
+  return <Card id={id} className={target}>
     <CardHeader>
       <CardTitle><h3>Categorias ao longo do tempo</h3></CardTitle>
       <CardDescription>Despesas de cada mês, com as maiores categorias do intervalo em destaque.</CardDescription>
@@ -333,8 +345,8 @@ const returnSeries: ChartSeries[] = [
 ];
 
 /** Without the monthly data, only the totals of the period stay: empty charts would read as no movement. */
-export function Wealth({ series, trends, investments, currency, loading, unavailable }: {
-  series: Series; trends?: ReportTrend[]; investments?: InvestmentSummary; currency: string; loading: boolean; unavailable: boolean;
+export function Wealth({ id, series, trends, investments, currency, loading, unavailable }: {
+  id?: string; series: Series; trends?: ReportTrend[]; investments?: InvestmentSummary; currency: string; loading: boolean; unavailable: boolean;
 }) {
   const invested = Boolean(investments?.accounts.length);
   // Small screens keep the period totals and leave the monthly bars to larger ones.
@@ -364,7 +376,7 @@ export function Wealth({ series, trends, investments, currency, loading, unavail
   // Balances come with the monthly series, so accounts without investments do not depend on the trends.
   const charts = loading || !unavailable || (!invested && series.length > 0);
   if (!charts && !invested) return null;
-  return <div className={invested ? `grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2 ${charts ? "xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]" : ""}` : "grid min-w-0"}>
+  return <div id={id} className={invested ? `scroll-mt-20 grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2 ${charts ? "xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]" : ""}` : "scroll-mt-20 grid min-w-0"}>
     {charts && <Card className={invested ? "min-w-0 lg:col-span-2 xl:col-span-1" : "min-w-0"}>
       <CardHeader>
         <CardTitle><h3>Evolução do patrimônio</h3></CardTitle>
@@ -383,7 +395,7 @@ export function Wealth({ series, trends, investments, currency, loading, unavail
       <Card className="min-w-0">
         <CardHeader>
           <CardTitle><h3>Rendimentos</h3></CardTitle>
-          <CardAction><Link href="/investments" className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Investimentos <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link></CardAction>
+          <CardAction><Link href="/investments" className="-my-3 inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Investimentos <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link></CardAction>
           <CardDescription>{activity ? <>No período, <Money>{money(activity.incomeMinor, currency)}</Money> de rendimentos e <Money>{money(activity.realizedMinor, currency)}</Money> de resultado realizado.</> : "Sem operações de ativos no período."}</CardDescription>
         </CardHeader>
         {large && charts && <CardContent className="mt-auto">{chart(returns, returnSeries, "Rendimentos e resultado realizado")}</CardContent>}

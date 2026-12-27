@@ -31,6 +31,17 @@ export function formatDate(value: string) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : value;
 }
 
+const weekday = new Intl.DateTimeFormat("pt-BR", { weekday: "long", timeZone: "UTC" });
+
+/** Date with what helps to place it: "Hoje", "Ontem" or the day of the week. */
+export function formatDay(value: string, today = todayCivil()) {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  const days = (Date.parse(`${today}T00:00:00Z`) - date.getTime()) / 86400000;
+  const name = days === 0 ? "hoje" : days === 1 ? "ontem" : weekday.format(date).replace("-feira", "");
+  return `${name[0]!.toUpperCase()}${name.slice(1)}, ${formatDate(value)}`;
+}
+
 export function percentChangeBasisPoints(before: bigint, after: bigint): bigint | null {
   if (before === 0n) return null;
   return ((after - before) * 10000n) / (before < 0n ? -before : before);
