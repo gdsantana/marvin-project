@@ -1,15 +1,5 @@
 import { useEffect, type RefObject } from "react";
-
-// Each one says whether a history change belongs to a dialog, not to a navigation.
-const claims = new Set<() => boolean>();
-
-// Listeners on window run in the order they were added, capture or not. Added while the module loads, this one runs before
-// the router's, which would otherwise treat the change as a navigation and drop one still in progress.
-if (typeof window !== "undefined") {
-  window.addEventListener("popstate", event => {
-    if ([...claims].some(claim => claim())) event.stopImmediatePropagation();
-  });
-}
+import { backClaims } from "@/lib/back-claims";
 
 // Settles once the history entry left by a closed dialog is gone, so the next dialog adds its own after that.
 let returned: Promise<void> = Promise.resolve();
@@ -36,20 +26,20 @@ export function useBackCloses(popup: RefObject<HTMLElement | null>, close: () =>
       setTimeout(() => { if (popup.current?.hasAttribute("data-open")) mark(); });
       return true;
     };
-    claims.add(onBack);
+    backClaims.add(onBack);
     void returned.then(mark);
     return () => {
       mounted = false;
-      claims.delete(onBack);
+      backClaims.delete(onBack);
       // Closing may also have changed the address, as on /new. That entry is no longer the dialog's to remove.
       if (!isMarked() || window.location.href !== address) return;
       returned = new Promise(resolve => {
         const onReturn = () => {
-          claims.delete(onReturn);
+          backClaims.delete(onReturn);
           resolve();
           return true;
         };
-        claims.add(onReturn);
+        backClaims.add(onReturn);
       });
       window.history.back();
     };

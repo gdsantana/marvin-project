@@ -64,7 +64,7 @@ export function CategoryPicker({ categories, type, name = "categoryId", label = 
       </NativeSelect>
     </Field>
     {(createCategory || action) && <div className="flex flex-wrap items-center gap-x-2">
-    {createCategory && <Button type="button" variant="ghost" disabled={disabled} aria-expanded={open} className="self-start" onClick={() => { setError(""); setOpen(!open); }}>Criar categoria</Button>}
+    {createCategory && <Button type="button" variant="ghost" disabled={disabled || busy} aria-expanded={open} className="self-start" onClick={() => { setError(""); setOpen(!open); }}>Criar categoria</Button>}
     {action}
     </div>}
     {/* Inside the transaction form, not over it: the fields have no name, so they stay out of what the form sends. */}

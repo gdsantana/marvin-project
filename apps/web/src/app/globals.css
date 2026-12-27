@@ -123,6 +123,8 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-sans); }
 button, a, [role="button"] { touch-action: manipulation; }
 button { user-select: none; -webkit-user-select: none; }
+/* Touch has no hover, so the press itself has to show. */
+@media (hover: none) { :is(a, button, summary):active { opacity: .7; } }
 :focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
 /* Inputs render their focus ring on the control or its enclosing InputGroup. */
 :is([data-slot="input"], [data-slot="input-group-control"]):focus-visible { outline: none; }

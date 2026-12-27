@@ -1,7 +1,5 @@
 "use client";
 
-// The dashboard opens from here without a page load, and the dialogs' Back listener has to come before the router's.
-import "@/hooks/use-back-closes";
 import { type FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRightIcon, CircleAlertIcon, EyeIcon, EyeOffIcon } from "lucide-react";

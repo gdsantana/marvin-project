@@ -488,9 +488,9 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     headerControl={accountId ? <DashboardPeriodSelect range={spendingRange} setRange={setSpendingRange} label="Período da conta" />
       : section === "entries" ? <DashboardPeriodSelect allowCustom range={entryRange} setRange={setEntryRange} label="Período das transações" />
       : section === "statements" ? <DashboardPeriodSelect allowCustom range={statementRange} setRange={setStatementRange} label="Período das faturas" />
-      : section === "overview" ? <div className="grid shrink-0 justify-items-center gap-x-3 gap-y-1 py-2 sm:flex sm:items-center md:grid lg:flex">
+      : section === "overview" ? <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 py-2 md:grid md:justify-items-center md:gap-x-3 lg:flex lg:flex-nowrap">
         <DashboardPeriodSelect range={homeRange} setRange={setHomeRange} cycleStartDay={cycleStartDay} datesTooltip />
-        <SegmentedControl label="Modo de visualização" busy={savingPreferences} disabled={!authenticated}
+        <SegmentedControl className="[&>button]:min-w-11" label="Modo de visualização" busy={savingPreferences} disabled={!authenticated}
           value={preferences.periodMode} onChange={periodMode => void savePreferences({ periodMode })}
           items={[
             { value: "calendar", label: "Mês", accessibleLabel: "Mês calendário" },
