@@ -675,7 +675,7 @@ function CardSection({ references, loading }: { references: References; loading:
   const pending = references.statements.filter(statement => BigInt(statement.remainingMinor ?? "0") > 0n);
   const next = dueStatements(pending).sort((a, b) => a.dueOn.localeCompare(b.dueOn));
   return <Card className="gap-1">
-    <CardHeader className="flex flex-wrap items-center justify-between gap-x-3"><CardTitle><h2>Seus cartões</h2></CardTitle>{cards.length > 0 && <Link href="/statements" className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Ver faturas <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link>}</CardHeader>
+    <CardHeader className="flex flex-wrap items-center justify-between gap-x-3"><CardTitle><h2>Seus cartões</h2></CardTitle>{(loading || cards.length > 0) && <Link href="/statements" className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Ver faturas <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link>}</CardHeader>
     <CardContent aria-busy={loading}>{loading ? <ListSkeleton /> : !cards.length ? <EmptyRegistration text="Nenhum cartão cadastrado." action="Cadastrar cartão" /> : <ul className="divide-y divide-border">
       {cards.map(card => {
         const statement = next.find(item => item.cardAccountId === card.id);

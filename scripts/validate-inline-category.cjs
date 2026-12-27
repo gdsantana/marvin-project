@@ -47,8 +47,8 @@ const { tmpdir } = require("node:os");
       await page.getByLabel("Data", { exact: true }).fill("2026-11-01");
       const open = async (button = page.getByRole("button", { name: "Criar categoria", exact: true }).first()) => {
         await button.click();
-        await page.getByRole("dialog", { name: "Criar categoria", exact: true }).waitFor();
-        return page.getByRole("dialog", { name: "Criar categoria", exact: true });
+        await page.getByRole("group", { name: "Criar categoria", exact: true }).waitFor();
+        return page.getByRole("group", { name: "Criar categoria", exact: true });
       };
       let dialog = await open();
       assert.equal(await dialog.getByLabel("Categoria superior").locator("option").count(), 2);
@@ -113,7 +113,7 @@ const { tmpdir } = require("node:os");
       assert.equal(await page.getByLabel("Categoria", { exact: true }).locator("option:checked").textContent(), "Taxas do cartão");
       if (width === 1440) {
         await page.goto(new URL("/entries", base).href);
-        await page.getByLabel("Criar novo registro").selectOption("expense");
+        await page.getByRole("combobox", { name: "Outras operações" }).selectOption("expense");
         const outer = page.getByRole("dialog", { name: "Nova transação", exact: true });
         await outer.getByLabel("Descrição", { exact: true }).fill("Mantida no diálogo");
         dialog = await open(outer.getByRole("button", { name: "Criar categoria", exact: true }));

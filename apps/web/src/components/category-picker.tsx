@@ -78,7 +78,7 @@ export function CategoryPicker({ categories, type, name = "categoryId", label = 
         <Field><FieldLabel htmlFor={`${id}-parent`}>Categoria superior</FieldLabel><NativeSelect ref={parentRef} id={`${id}-parent`} disabled={busy} className="w-full"><option value="">Sem categoria superior</option>{available.map(category => <option key={category.id} value={category.id}>{categoryPath(category, categories)}</option>)}</NativeSelect></Field>
         <FieldDescription>{type === "income" ? "Receita" : "Despesa"}. A categoria fica salva mesmo se você cancelar a transação.</FieldDescription>
         {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
-        <div className="flex gap-2"><Button type="button" variant="outline" disabled={busy} onClick={close}>Cancelar</Button><Button type="button" className="flex-1 sm:flex-none" disabled={busy} onClick={() => void save()}>{busy ? "Criando…" : "Criar e selecionar"}</Button></div>
+        <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy} onClick={close}>Cancelar</Button><Button type="button" className="flex-1 sm:flex-none" disabled={busy} onClick={() => void save()}>{busy ? "Criando…" : "Criar e selecionar"}</Button></div>
       </FieldGroup>
     </div>}
   </FieldGroup>;
