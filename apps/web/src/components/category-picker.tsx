@@ -1,11 +1,10 @@
 "use client";
 
-import { createContext, useContext, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { CreateCategoryInput } from "@finance/contracts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { categoryPath } from "./category-path";
@@ -20,6 +19,8 @@ export function CategoryPicker({ categories, type, name = "categoryId", label = 
   const id = useId();
   const selectRef = useRef<HTMLSelectElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const parentRef = useRef<HTMLSelectElement>(null);
   const inFlight = useRef(false);
   const request = useRef<{ signature: string; key: string } | null>(null);
   const [value, setValue] = useState(defaultValue);
@@ -28,21 +29,28 @@ export function CategoryPicker({ categories, type, name = "categoryId", label = 
   const [error, setError] = useState("");
   const available = categories.filter(category => !category.isArchived && category.type === type);
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    event.stopPropagation();
+  useEffect(() => {
+    if (!open) return;
+    nameRef.current?.focus();
+    panelRef.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+  function close() {
+    setOpen(false);
+    selectRef.current?.focus();
+  }
+
+  async function save() {
     if (!createCategory || inFlight.current) return;
-    const data = new FormData(event.currentTarget);
-    const input = { name: String(data.get("newCategoryName") ?? "").trim(), type, parentId: String(data.get("newCategoryParent") ?? "") || null };
+    const input = { name: nameRef.current?.value.trim() ?? "", type, parentId: parentRef.current?.value || null };
     if (!input.name) { setError("Informe o nome da categoria."); nameRef.current?.focus(); return; }
     const existing = available.find(category => category.name.trim().toLocaleLowerCase("pt-BR") === input.name.toLocaleLowerCase("pt-BR") && (category.parentId ?? null) === input.parentId);
-    if (existing) { setValue(existing.id); setOpen(false); return; }
+    if (existing) { setValue(existing.id); close(); return; }
     const signature = JSON.stringify(input);
     if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() };
     inFlight.current = true; setBusy(true); setError("");
     try {
       const category = await createCategory(input, request.current.key);
-      setValue(category.id); request.current = null; setOpen(false);
+      setValue(category.id); request.current = null; close();
     } catch { setError("Não foi possível criar a categoria. Tente novamente."); }
     finally { inFlight.current = false; setBusy(false); }
   }
@@ -56,22 +64,22 @@ export function CategoryPicker({ categories, type, name = "categoryId", label = 
       </NativeSelect>
     </Field>
     {(createCategory || action) && <div className="flex flex-wrap items-center gap-x-2">
-    {createCategory && <Dialog open={open} onOpenChange={next => { if (!inFlight.current) { setOpen(next); if (next) setError(""); } }}>
-      <Button type="button" variant="ghost" disabled={disabled} className="self-start" onClick={() => { setError(""); setOpen(true); }}>Criar categoria</Button>
-      <DialogContent showCloseButton={false} initialFocus={nameRef} finalFocus={selectRef}>
-        <DialogHeader><DialogTitle>Criar categoria</DialogTitle><DialogDescription>A categoria será salva mesmo se você cancelar a transação. Selecione uma categoria superior para criar uma subcategoria.</DialogDescription></DialogHeader>
-        <form onSubmit={save} onChange={event => event.stopPropagation()} aria-busy={busy}>
-          <FieldGroup>
-            <Field><FieldLabel htmlFor={`${id}-name`}>Nome da categoria</FieldLabel><Input ref={nameRef} id={`${id}-name`} name="newCategoryName" required disabled={busy} /></Field>
-            <Field><FieldLabel htmlFor={`${id}-parent`}>Categoria superior</FieldLabel><NativeSelect id={`${id}-parent`} name="newCategoryParent" disabled={busy} className="w-full"><option value="">Sem categoria superior</option>{available.map(category => <option key={category.id} value={category.id}>{categoryPath(category, categories)}</option>)}</NativeSelect></Field>
-            <p className="text-xs text-muted-foreground">Tipo: {type === "income" ? "Receita" : "Despesa"}</p>
-            {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
-            <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>Cancelar</Button><Button type="submit" disabled={busy}>{busy ? "Criando…" : "Criar e selecionar"}</Button></div>
-          </FieldGroup>
-        </form>
-      </DialogContent>
-    </Dialog>}
+    {createCategory && <Button type="button" variant="ghost" disabled={disabled} aria-expanded={open} className="self-start" onClick={() => { setError(""); setOpen(!open); }}>Criar categoria</Button>}
     {action}
+    </div>}
+    {/* Inside the transaction form, not over it: the fields have no name, so they stay out of what the form sends. */}
+    {open && <div ref={panelRef} role="group" aria-label="Criar categoria" aria-busy={busy} className="scroll-my-4 rounded-lg border p-3" onChange={event => event.stopPropagation()}>
+      <FieldGroup className="gap-3">
+        <Field><FieldLabel htmlFor={`${id}-name`}>Nome da categoria</FieldLabel><Input ref={nameRef} id={`${id}-name`} enterKeyHint="done" autoComplete="off" disabled={busy} onKeyDown={event => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          void save();
+        }} /></Field>
+        <Field><FieldLabel htmlFor={`${id}-parent`}>Categoria superior</FieldLabel><NativeSelect ref={parentRef} id={`${id}-parent`} disabled={busy} className="w-full"><option value="">Sem categoria superior</option>{available.map(category => <option key={category.id} value={category.id}>{categoryPath(category, categories)}</option>)}</NativeSelect></Field>
+        <FieldDescription>{type === "income" ? "Receita" : "Despesa"}. A categoria fica salva mesmo se você cancelar a transação.</FieldDescription>
+        {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
+        <div className="flex gap-2"><Button type="button" variant="outline" disabled={busy} onClick={close}>Cancelar</Button><Button type="button" className="flex-1 sm:flex-none" disabled={busy} onClick={() => void save()}>{busy ? "Criando…" : "Criar e selecionar"}</Button></div>
+      </FieldGroup>
     </div>}
   </FieldGroup>;
 }

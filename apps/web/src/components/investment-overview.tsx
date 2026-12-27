@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import type { InvestmentScope, InvestmentSummary } from "@finance/contracts";
 import { investmentCategories } from "@finance/contracts/panel";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -139,7 +139,7 @@ function Indicator({ title, amount, caption, details }: {
       <DialogTrigger aria-label={`Consultar composição do patrimônio líquido, ${brl(amount)}, ${caption}`}
         className="grid h-full cursor-pointer content-start gap-1 p-4 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">{content}</DialogTrigger>
       <DialogContent className="sm:max-w-2xl">
-        <DialogTitle>Composição do patrimônio</DialogTitle>
+        <DialogHeader><DialogTitle>Composição do patrimônio</DialogTitle></DialogHeader>
         {details}
       </DialogContent>
     </Dialog> : <div className="grid h-full content-start gap-1 p-4">{content}</div>}

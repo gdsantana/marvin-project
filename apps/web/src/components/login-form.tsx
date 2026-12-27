@@ -1,5 +1,7 @@
 "use client";
 
+// The dashboard opens from here without a page load, and the dialogs' Back listener has to come before the router's.
+import "@/hooks/use-back-closes";
 import { type FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRightIcon, CircleAlertIcon, EyeIcon, EyeOffIcon } from "lucide-react";
@@ -54,7 +56,7 @@ export function LoginForm() {
         <FieldGroup>
           <Field data-disabled={busy}>
             <FieldLabel htmlFor="username">Usuário</FieldLabel>
-            <Input id="username" name="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={64} disabled={busy} value={username} onChange={event => setUsername(event.target.value)} />
+            <Input id="username" name="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} enterKeyHint="next" required maxLength={64} disabled={busy} value={username} onChange={event => setUsername(event.target.value)} />
           </Field>
           <Field data-disabled={busy}>
             <FieldLabel htmlFor="password">Senha</FieldLabel>
@@ -63,6 +65,7 @@ export function LoginForm() {
                 id="password"
                 name="password"
                 autoComplete="current-password"
+                enterKeyHint="go"
                 type={showPassword ? "text" : "password"}
                 required
                 maxLength={1024}

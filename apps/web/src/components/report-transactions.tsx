@@ -28,7 +28,7 @@ export function CategoryTransactionsDialog({ selection, currency, reloadToken, o
   const [shown, setShown] = useState(selection);
   if (selection && selection !== shown) setShown(selection);
   return <Dialog open={selection !== null} onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl">
+    <DialogContent className="sm:max-w-xl" bodyClassName="grid-rows-[auto_minmax(0,1fr)_auto] content-stretch overflow-hidden">
       {shown && <CategoryTransactions key={JSON.stringify(shown)} selection={shown} currency={currency} reloadToken={reloadToken} />}
     </DialogContent>
   </Dialog>;
@@ -68,7 +68,7 @@ function CategoryTransactions({ selection, currency, reloadToken }: { selection:
         <span className="text-xs text-muted-foreground">{items.length} {items.length === 1 ? "transação" : "transações"}</span>
       </p>}
     </div>
-    <div className="min-h-24 overflow-y-auto" aria-busy={!items && !failed}>
+    <div className="min-h-24 overflow-y-auto overscroll-contain" aria-busy={!items && !failed}>
       {failed ? <Alert variant="destructive"><AlertDescription>Não foi possível carregar as transações. <Button variant="outline" onClick={() => setAttempt(value => value + 1)}>Tentar novamente</Button></AlertDescription></Alert>
         : !items ? <ListSkeleton compact />
         : !items.length ? <p className="text-muted-foreground">Nenhuma transação nesta categoria e período.</p>

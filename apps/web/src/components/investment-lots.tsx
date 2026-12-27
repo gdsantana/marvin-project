@@ -376,7 +376,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
         required={required} defaultValue={value} maxLength={160} /></label>;
   const check = (name: string, label: string) => <label className="flex min-h-11 items-center gap-2"><input type="checkbox" name={name} defaultChecked={name === "immediate" && !!lot?.immediate} />{label}</label>;
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent className="sm:max-w-2xl" showCloseButton={!busy}>
+    <DialogContent mobile={mode === "reclassify" || mode === "valuation" ? "sheet" : "full"} className="sm:max-w-2xl" showCloseButton={!busy}>
       <DialogHeader><DialogTitle>{names[mode]}</DialogTitle>
         <DialogDescription>{lot ? selected?.name + " · " + formatDate(lot.contractedOn) + " · " + lot.quantity + " unidades" :
           mode === "asset" ? "Confira a emissão antes de criar um novo ativo." : "Valores em reais. Use vírgula para decimais, sem separador de milhar."}</DialogDescription>
@@ -385,10 +385,10 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
         <fieldset disabled={busy} className="grid min-w-0 items-end gap-3 sm:grid-cols-2">
           {mode === "asset" ? <>
             {field("name", "Nome do ativo")}
-            <label>Classe<NativeSelect className="w-full" value={category} onChange={e => setCategory(e.target.value)}>
+            <label className="grid gap-1">Classe<NativeSelect className="w-full" value={category} onChange={e => setCategory(e.target.value)}>
               {investmentCategories.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
             {field("type", "Tipo (CDB, LCI, LCA, ação…)")}
-            <label>Emissor<NativeSelect name="issuerId" className="w-full" required={category === "fixed_income"}>
+            <label className="grid gap-1">Emissor<NativeSelect name="issuerId" className="w-full" required={category === "fixed_income"}>
               <option value="">Selecione a instituição</option>
               {references.institutions.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</NativeSelect></label>
             {field("code", "Código ou ISIN", "text", false)}{field("series", "Série", "text", false)}
@@ -398,11 +398,11 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
             {field("on", mode === "terms" || mode === "valuation" || mode === "opening" || mode === "reclassify" ? "Data de referência" : "Liquidação", "date", true, today)}
             {field("reference", "Fonte ou documento")}
             {acquisition && <>
-              <label className="sm:col-span-2">Ativo<NativeSelect required value={assetId} className="w-full" onChange={e => setAssetId(e.target.value)}>
+              <label className="grid gap-1 sm:col-span-2">Ativo<NativeSelect required value={assetId} className="w-full" onChange={e => setAssetId(e.target.value)}>
                 <option value="">Selecione o ativo</option>
                 {assets.map(row => <option key={row.id} value={row.id}>{[row.name, row.type, references.institutions.find(i => i.id === row.issuerId)?.name, row.series, row.code ?? row.id.slice(0, 8)].filter(Boolean).join(" · ")}</option>)}
               </NativeSelect></label>
-              {mode === "buy" ? <label className="sm:col-span-2">Origem do dinheiro<NativeSelect name="funding" className="w-full">
+              {mode === "buy" ? <label className="grid gap-1 sm:col-span-2">Origem do dinheiro<NativeSelect name="funding" className="w-full">
                 <option value="">Caixa disponível · {money(book.cashMinor)}</option>
                 {book.transfers.map(row => <option key={row.id} value={"link:" + row.id}>Vincular transferência · {formatDate(row.on)} · {money(row.availableMinor)} · {row.id.slice(0, 8)}</option>)}
                 {references.accounts.filter(row => !row.isArchived && ["checking","savings"].includes(row.type)).map(row =>
@@ -427,7 +427,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
               {check("immediate", "Disponibilidade imediata confirmada")}
               {fixed && <>
                 <h3 className="border-t pt-3 font-medium sm:col-span-2">Condições desta compra</h3>
-                <label>Remuneração<NativeSelect required name="rateMode" className="w-full" defaultValue={original?.mode}><option value="">Selecione</option>
+                <label className="grid gap-1">Remuneração<NativeSelect required name="rateMode" className="w-full" defaultValue={original?.mode}><option value="">Selecione</option>
                   {Object.entries(modes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</NativeSelect></label>
                 {field("rate", "Taxa contratada (%)", "decimal", true, original?.rate)}
                 {field("startsOn", "Início da remuneração", "date", true, original?.startsOn)}{field("maturityOn", "Vencimento", "date", true, original?.maturityOn)}
@@ -443,12 +443,12 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
             {(acquisition || mode === "reclassify") && <>
               {acquisition && <p className="text-muted-foreground sm:col-span-2">Para uma aplicação inteira sem cotas, informe 1 e use frações nas saídas parciais.</p>}
               {field("quantity", "Quantidade", "decimal", true, lot?.quantity.replace(".", ","))}
-              <label>Finalidade<NativeSelect name="purpose" required className="w-full">
+              <label className="grid gap-1">Finalidade<NativeSelect name="purpose" required className="w-full">
                 <option value="">Selecione</option>{Object.entries(purposes).filter(([id]) => id !== lot?.purpose).map(([id,name]) => <option key={id} value={id}>{name}</option>)}
               </NativeSelect></label>
             </>}
             {mode === "valuation" && <>
-              <label>Referência<NativeSelect name="basis" className="w-full" value={basis} onChange={e => setBasis(e.target.value)}><option value="manual">Reajuste manual</option><option value="market">Mercado</option><option value="curve">Curva</option></NativeSelect></label>
+              <label className="grid gap-1">Referência<NativeSelect name="basis" className="w-full" value={basis} onChange={e => setBasis(e.target.value)}><option value="manual">Reajuste manual</option><option value="market">Mercado</option><option value="curve">Curva</option></NativeSelect></label>
               {field("rate", "Taxa observada (%)", "decimal", false)}
               {field("value", "Valor total (R$)", "decimal", false)}{field("price", "Ou preço unitário (R$)", "decimal", false)}
               {basis === "manual" ? <p>O reajuste atualiza o patrimônio.</p> : check("useForWealth", "Usar este valor no patrimônio")}{check("net", "Valor líquido")}{check("executable", "Oferta executável")}
@@ -462,7 +462,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
                 {field("principal", "Principal amortizado (R$)", "decimal", true, "0")}
                 {field("balanceAfter", "Saldo do lote após pagamento (R$)", "decimal")}
               </> : <>
-                <label>Tipo de saída<NativeSelect className="w-full" name="reason"><option value="sale">Venda a mercado</option><option value="redemption">Resgate</option><option value="maturity">Vencimento</option></NativeSelect></label>
+                <label className="grid gap-1">Tipo de saída<NativeSelect className="w-full" name="reason"><option value="sale">Venda a mercado</option><option value="redemption">Resgate</option><option value="maturity">Vencimento</option></NativeSelect></label>
                 <p>Preencha somente os lotes escolhidos. A soma dos valores deve corresponder ao total bruto.</p>
                 {exitLots.map(row => <fieldset className="grid min-w-0 grid-cols-2 gap-2 sm:col-span-2" key={row.id}>
                   <legend>{formatDate(row.contractedOn)} · {purposes[row.purpose]} · {row.quantity} unidades · {row.id.slice(0, 8)}</legend>

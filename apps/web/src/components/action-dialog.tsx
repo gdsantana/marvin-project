@@ -10,7 +10,7 @@ import { type FormEvent, createContext, useContext, useEffect, useId, useMemo, u
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "./ui/segmented-control";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -22,6 +22,11 @@ import { categoryPath } from "./category-path";
 
 const PendingContext = createContext(false);
 
+/** An opening balance can be negative, and phones show no minus sign on the decimal keyboard. */
+function fieldKeyboard(name: string, type: string) {
+  if (type === "number") return "numeric" as const;
+  return name !== "openingBalanceMinor" && /Minor$|^allocationAmount$|^reserved-/.test(name) ? "decimal" as const : undefined;
+}
 
 function FormField({ label, name, type = "text", required = true, options, placeholder, min, step, value, defaultValue, onChange, className, inputClassName, labelClassName, prefix, help }: { label: string; name: string; type?: string; required?: boolean; options?: [string, string][]; placeholder?: string; min?: string; step?: string; value?: string; defaultValue?: string; onChange?: React.ChangeEventHandler<HTMLInputElement | HTMLSelectElement>; className?: string; inputClassName?: string; labelClassName?: string; prefix?: string; help?: string }) {
   const disabled = useContext(PendingContext);
@@ -48,7 +53,7 @@ function FormField({ label, name, type = "text", required = true, options, place
   };
   return <Field data-invalid={Boolean(error)} data-disabled={disabled} className={[amount ? "sm:col-span-2" : "", className ?? ""].filter(Boolean).join(" ")}>
     <FieldLabel className={labelClassName} htmlFor={id}>{label}</FieldLabel>
-    {options ? <NativeSelect className={`w-full ${inputClassName ?? ""}`} {...props}>{options.map(([optionValue, text]) => <option key={optionValue} value={optionValue}>{text}</option>)}</NativeSelect> : prefix ? <div className="relative w-full"><span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-muted-foreground">{prefix}</span><Input className={`pl-10 ${inputClassName ?? ""}`} {...props} variant={amount ? "amount" : "default"} type={type} inputMode={name.endsWith("Minor") || name === "amountMinor" || name === "totalAmountMinor" ? "decimal" : undefined} placeholder={placeholder} min={min} step={step} /></div> : <Input className={inputClassName} {...props} variant={amount ? "amount" : "default"} type={type} inputMode={name.endsWith("Minor") || name === "amountMinor" || name === "totalAmountMinor" ? "decimal" : undefined} placeholder={placeholder} min={min} step={step} />}
+    {options ? <NativeSelect className={`w-full ${inputClassName ?? ""}`} {...props}>{options.map(([optionValue, text]) => <option key={optionValue} value={optionValue}>{text}</option>)}</NativeSelect> : prefix ? <div className="relative w-full"><span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-muted-foreground">{prefix}</span><Input className={`pl-10 ${inputClassName ?? ""}`} {...props} variant={amount ? "amount" : "default"} type={type} inputMode={fieldKeyboard(name, type)} placeholder={placeholder} min={min} step={step} /></div> : <Input className={inputClassName} {...props} variant={amount ? "amount" : "default"} type={type} inputMode={fieldKeyboard(name, type)} placeholder={placeholder} min={min} step={step} />}
     {help && <FieldDescription id={`${id}-help`}>{help}</FieldDescription>}
     {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
   </Field>;
@@ -122,6 +127,8 @@ function SimpleTransactionFields({ action, references, setAction }: { action: "i
   </>;
 }
 
+/** Few fields or none, so they open as a sheet on phones instead of taking the whole screen. */
+const shortActions: Action[] = ["close", "cancelForecast", "institution", "category"];
 const transactionActions: Action[] = ["income", "expense", "transfer", "purchase", "cashback", "refund", "payment", "forecast"];
 
 function TransactionKindPicker({ action, setAction, clearPreview, busy }: { action: "income" | "expense" | "purchase"; setAction: (action: Action) => void; clearPreview: () => void; busy: boolean }) {
@@ -445,7 +452,7 @@ export function ActionDialog({ action, busy, message, close, submit, references,
     : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(action) ? "Revisar transação"
     : action === "cancelForecast" ? "Confirmar cancelamento" : action === "reverse" ? "Revisar reversão"
     : action === "allocateOpeningDebt" ? "Salvar vínculo" : actionLabels[action];
-  const actions = !openingDebtUnavailable && <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 border-t bg-card px-4 py-3 sm:flex sm:justify-end sm:px-5 [&>button]:h-auto [&>button]:whitespace-normal">
+  const actions = !openingDebtUnavailable && <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 border-t bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex sm:justify-end sm:px-5 [&>button]:h-auto [&>button]:whitespace-normal">
     {pendingPreview && <Button type="button" variant="outline" disabled={busy} onClick={() => { clearPreview(); requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>("input:not([type=hidden]),select")?.focus()); }}>Editar dados</Button>}
     {!pendingPreview && <Button type="button" onClick={() => close()} disabled={busy} variant="outline">Cancelar</Button>}
     {!statementUnavailable && !missingTransactionAccount && <Button type="submit" form={formId} disabled={busy || loading || (requiresStatement && !selectedStatement) || (action === "configureCard" && !cardSettingsReady)}>{submitting || submitLabel}</Button>}
@@ -476,12 +483,13 @@ export function ActionDialog({ action, busy, message, close, submit, references,
   const description = openingDebtUnavailable ? "Nenhum cartão disponível para vínculo ou correção no período consultado." : settingsDescriptions[action] ?? (action === "close" ? "Fechar encerra este ciclo. O pagamento é registrado separadamente." : action === "payment" ? "Registre um pagamento total ou parcial da fatura." : action === "statementAdjustment" ? "A diferença aumenta a dívida do cartão e entra como despesa do mês." : action === "cancelForecast" ? "Confira a despesa antes de cancelar." : action === "realizeForecast" ? "Confira a data e a forma de pagamento." : action === "correct" ? "Atualize os dados ou a categoria do lançamento." : action === "reverse" ? "Confira o lançamento antes de cancelar." : "Confira os dados da operação.");
 
   return <PendingContext value={busy || loading}><Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent showCloseButton={false} className={`grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 ${action === "close" || simpleTransaction ? "sm:max-w-lg" : "sm:max-w-xl"}`} finalFocus={returnFocus ? { current: returnFocus } : true} initialFocus={() => formRef.current?.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea:not(:disabled)") ?? dialogTitleRef.current ?? true}>
-      <DialogHeader className="relative gap-1 border-b border-border px-4 py-3 pr-14 sm:px-5 sm:pr-14">
+    <DialogContent showCloseButton={false} mobile={shortActions.includes(action) ? "sheet" : "full"} bodyClassName="grid-rows-[auto_minmax(0,1fr)_auto] content-stretch gap-0 overflow-hidden p-0"
+      className={action === "close" || simpleTransaction ? "sm:max-w-lg" : "sm:max-w-xl"} finalFocus={returnFocus ? { current: returnFocus } : true} initialFocus={() => formRef.current?.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea:not(:disabled)") ?? dialogTitleRef.current ?? true}>
+      <div className="relative grid min-h-14 content-center gap-1 border-b border-border px-4 py-3 pr-14 sm:px-5 sm:pr-14">
         <DialogTitle ref={dialogTitleRef} tabIndex={-1} className="outline-none">{title}</DialogTitle>
         <DialogDescription className={simpleTransaction ? "sr-only" : undefined}>{simpleTransaction ? "Preencha os dados e revise a transação antes de salvar." : description}</DialogDescription>
         <Button type="button" variant="ghost" size="icon" disabled={busy} onClick={() => close()} aria-label="Fechar" className="absolute top-1.5 right-2"><XIcon aria-hidden="true" /></Button>
-      </DialogHeader>
+      </div>
       <div data-slot="action-dialog-body" className="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto overscroll-contain px-4 py-4 [scroll-padding-block:1rem] sm:px-5">
         {!pendingPreview && typePicker}
         {loading ? <p role="status" className="text-sm text-muted-foreground">Carregando formulário…</p>
