@@ -166,7 +166,8 @@ export const expenseForecastSchema = createExpenseForecastSchema.extend({
 });
 export const correctTransactionSchema = z.object({
   transactionId: idSchema, reason: z.string().trim().min(1).max(1000),
-  metadata: transactionMetadataSchema.partial().omit({ occurredOn: true, postedOn: true, source: true }),
+  // partial() keeps the default, which would confirm a pending transaction when only its description changes.
+  metadata: transactionMetadataSchema.partial().omit({ occurredOn: true, postedOn: true, source: true }).extend({ reviewStatus: reviewStatusSchema.optional() }),
   allocations: z.array(allocationInputSchema).min(1).optional(),
 });
 export const reversalReplacementSchema = z.discriminatedUnion("kind", [

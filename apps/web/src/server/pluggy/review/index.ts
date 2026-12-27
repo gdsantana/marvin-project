@@ -169,7 +169,9 @@ export async function confirmPluggyDecision(userId: string, previewId: string, r
       const key = `pluggy-review:${previewId}`;
       if (decision.action === "link") return { value: false, transactionId: decision.transactionId };
       if (decision.action === "correct") {
-        await service.correctTransaction(decision.operation, key, { actor: "local-user", source: "import" });
+        // Accepting the bank evidence is the review, so the entry leaves the "needs review" state.
+        const { metadata } = decision.operation;
+        await service.correctTransaction({ ...decision.operation, metadata: { ...metadata, reviewStatus: "confirmed" } }, key, { actor: "local-user", source: "import" });
         return { value: true, transactionId: decision.operation.transactionId };
       }
       if (decision.action !== "create") return { value: false };

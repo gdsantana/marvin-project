@@ -13,15 +13,15 @@ test("combines account, split category, kind and text filters", () => {
   assert.deepEqual(filterTransactions(rows, { accountId: "bank", categoryId: "home", filter: "expense", query: " MERCADO " }).map(row => row.id), ["split"]);
   assert.deepEqual(filterTransactions(rows, { accountId: "other" }).map(row => row.id), ["transfer"]);
   assert.deepEqual(filterTransactions(rows, { accountId: "other", categoryId: "food" }), []);
+  const loose = { ...rows[0]!, id: "loose", allocations: [{ categoryId: null, categoryName: null, categoryType: null, amountMinor: "-100" }] };
+  assert.deepEqual(filterTransactions([...rows, loose], { categoryId: "none" }).map(row => row.id), ["loose"]);
 });
 
 test("cleared filters preserve rows and optional fields are supported", () => {
   assert.deepEqual(filterTransactions(rows, {}), rows);
   assert.deepEqual(filterTransactions(rows, { filter: "income", query: "salário" }).map(row => row.id), ["income"]);
   assert.deepEqual(filterTransactions(rows, { query: "alimentação" }).map(row => row.id), ["split"]);
-  assert.equal(rows.length, 3);
 });
-
 
 test("cancelled original and compensation are hidden by default and recoverable", () => {
   const cancelled = { ...rows[0]!, reversedByTransactionIds: ["compensation"] };
@@ -31,19 +31,8 @@ test("cancelled original and compensation are hidden by default and recoverable"
   assert.deepEqual(visibleTransactions(history, true), history);
 });
 
-test("transactions are displayed newest first without changing the input", () => {
-  const unsorted = [rows[2]!, rows[0]!, rows[1]!];
-  assert.deepEqual(filterTransactions(unsorted, {}).map(row => row.id), ["split", "transfer", "income"]);
-  assert.deepEqual(unsorted.map(row => row.id), ["income", "split", "transfer"]);
-});
-
-
-test("transactions on the same date retain the API creation-time order", () => {
-  const sameDay = ["newest", "middle", "oldest"].map(id => ({ ...rows[0]!, id }));
-  assert.deepEqual(filterTransactions(sameDay, {}).map(row => row.id), ["newest", "middle", "oldest"]);
-});
-
-test("transactions without a category can be filtered", () => {
-  const loose = { ...rows[0]!, id: "loose", allocations: [{ categoryId: null, categoryName: null, categoryType: null, amountMinor: "-100" }] };
-  assert.deepEqual(filterTransactions([...rows, loose], { categoryId: "none" }).map(row => row.id), ["loose"]);
+test("transactions are displayed newest first, keeping the API order within a day and the input untouched", () => {
+  const unsorted = [rows[2]!, rows[0]!, { ...rows[0]!, id: "same day" }, rows[1]!];
+  assert.deepEqual(filterTransactions(unsorted, {}).map(row => row.id), ["split", "same day", "transfer", "income"]);
+  assert.deepEqual(unsorted.map(row => row.id), ["income", "split", "same day", "transfer"]);
 });

@@ -37,7 +37,8 @@ test("the page carries financial data only for a valid session and a known scree
   assert.equal(repository.transactionCount, 0);
 }));
 
-test("each screen receives every answer it will ask for", () => withRuntime(async () => {
+test("each screen receives every answer it will ask for", () => withRuntime(async repository => {
+  const service = new FinanceService(repository);
   const accountId = "fc67c6e4-714a-4cc6-9a44-577b50a98456";
   for (const [target, section] of [["/", "overview"], ["/entries", "entries"], ["/new", "entries"], ["/accounts", "accounts"], ["/statements", "statements"], ["/investments", "investments"], ["/reports", "reports"]] as const) {
     const initial = await readInitialLoad(target, token);
@@ -47,6 +48,12 @@ test("each screen receives every answer it will ask for", () => withRuntime(asyn
     assert.equal(state?.csrf, "csrf");
     assert.ok(state?.data, target);
   }
+  const lots = (initial: Record<string, unknown> | null) => Object.keys(initial!).filter(path => path.includes("investments/lots"));
+  assert.deepEqual(lots(await readInitialLoad("/investments", token)), []);
+  const broker = await service.createAccount({ name: "Corretora", type: "investment", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: await service.createInstitution({ name: "Corretora" }, "institution") }, "broker");
+  const investments = await readInitialLoad("/investments", token);
+  assert.deepEqual([lots(investments).length, lots(investments)[0]!.includes(broker)], [1, true]);
+  assert.ok(Object.keys(investments!).some(path => path.includes("investments/assets")));
   // An account that does not exist loses only its own report, which the screen then asks for by itself.
   const account = await readInitialLoad(`/accounts/${accountId}`, token);
   assert.ok(Object.keys(account!).some(path => path.startsWith("/api/v1/workspace?")));

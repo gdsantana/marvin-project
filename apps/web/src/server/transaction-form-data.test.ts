@@ -18,6 +18,8 @@ test("single expense category uses the full amount exactly, including uncategori
     form.set("amountMinor", value);
     assert.equal(readCategoryAllocations(form, true), null);
   }
+  const purchase = data([["allocationMode", "single"], ["totalAmountMinor", "100,01"], ["categoryId", "food"]]);
+  assert.deepEqual(readCategoryAllocations(purchase, true), [{ categoryId: "food", amountMinor: "10001" }], "compra no crédito usa o valor total");
 });
 
 test("split expenses preserve each allocation without duplicating the full amount", () => {
@@ -26,9 +28,4 @@ test("split expenses preserve each allocation without duplicating the full amoun
   assert.deepEqual(readCategoryAllocations(form), readCategoryAllocations(form, true));
   form.delete("allocationAmount");
   assert.equal(readCategoryAllocations(form, true), null);
-});
-
-test("single credit purchase allocation uses the total purchase amount", () => {
-  const form = data([["allocationMode", "single"], ["totalAmountMinor", "100,01"], ["categoryId", "food"]]);
-  assert.deepEqual(readCategoryAllocations(form, true), [{ categoryId: "food", amountMinor: "10001" }]);
 });

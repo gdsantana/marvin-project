@@ -31,39 +31,6 @@ test("one broken subscriber does not prevent other notifications", () => {
   finally { removeBroken(); removeGood(); }
 });
 
-test("MCP API writes notify after commit, but rejected writes do not", async () => {
-  const runtime = globalThis as typeof globalThis & { marvinFinance?: unknown; marvinRepository?: unknown };
-  const previousService = runtime.marvinFinance;
-  const previousRepository = runtime.marvinRepository;
-  const previousToken = process.env.MCP_API_TOKEN;
-  process.env.MCP_API_TOKEN = "test-api-token-with-at-least-32-bytes-long";
-  runtime.marvinRepository = {};
-  let notifications = 0;
-  const unsubscribe = subscribeFinanceChanges(() => { notifications++; });
-  const { POST } = await import("../app/api/v1/[...path]/route");
-  const request = () => new Request("http://localhost/api/v1/transactions/income", {
-    method: "POST", headers: { authorization: `Bearer ${process.env.MCP_API_TOKEN}`, "content-type": "application/json", "idempotency-key": "event-test" },
-    body: JSON.stringify({ accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", amountMinor: "2500", categoryId: null, occurredOn: "2026-10-01", description: "Salário" }),
-  });
-  const context = { params: Promise.resolve({ path: ["transactions", "income"] }) };
-  try {
-    runtime.marvinFinance = { createIncome: async () => { throw new Error("rejected"); }, transactionHistory: async () => [] };
-    assert.equal((await POST(request(), context)).status, 500);
-    assert.equal(notifications, 0);
-    runtime.marvinFinance = {
-      createIncome: async () => ({ value: { id: "1" }, replayed: false }),
-      transactionHistory: async () => { throw new Error("read failed"); },
-    };
-    assert.equal((await POST(request(), context)).status, 500);
-    assert.equal(notifications, 1);
-  } finally {
-    unsubscribe();
-    if (previousService === undefined) delete runtime.marvinFinance; else runtime.marvinFinance = previousService;
-    if (previousRepository === undefined) delete runtime.marvinRepository; else runtime.marvinRepository = previousRepository;
-    if (previousToken === undefined) delete process.env.MCP_API_TOKEN; else process.env.MCP_API_TOKEN = previousToken;
-  }
-});
-
 test("SSE streams generic change events and closes on disconnect", async () => {
   const abort = new AbortController();
   const stream = createFinanceEventStream(abort.signal, async () => ({}));

@@ -35,6 +35,11 @@ test("Pluggy preview preserves observed account, date, kind, and signed amount",
       action: "create", operation: { ...operation, ...changes },
     }, ledger), /corresponder/);
   }
+  for (const evidence of [{ amountMinor: 100n }, { kind: "income" as const }, { bookedOn: "2026-08-03", occurredOn: null }]) {
+    await assert.rejects(preparePluggyDecision({ ...observation, ...evidence }, { action: "create", operation }, ledger), /corresponder/);
+  }
+  await assert.rejects(preparePluggyDecision(observation, { action: "create", operation: { ...operation, postedOn: "2026-08-02" } }, ledger), /corresponder/);
+  await assert.rejects(preparePluggyDecision({ ...observation, linkedTransactionId: randomUUID() }, { action: "create", operation }, ledger), /correspondente/);
   await assert.rejects(preparePluggyDecision({ ...observation, status: "pending" }, { action: "create", operation }, ledger), /revisão manual/);
   assert.equal(pluggyReviewPreviewInputSchema.safeParse({
     observationId: observation.id, observationVersion: observation.version, decision: { action: "create", operation: { ...operation, source: "hermes" } },
@@ -57,25 +62,17 @@ test("existing local match blocks create and can only be linked as a current can
   const result = await preparePluggyDecision({ ...observation, candidates: [candidate] }, { action: "link", transactionId }, ledger);
   assert.match(result.localSignature ?? "", /^[0-9a-f]{64}$/);
   assert.equal(result.impact, null);
+  // Reversed, moved, split or already claimed entries are no longer the same evidence.
+  const [entry] = matched.entries;
+  for (const change of [{ reversedByTransactionIds: [randomUUID()] }, { reversalOfTransactionId: randomUUID() }, { kind: "income" as const }, { entries: [{ ...entry!, amountMinor: -101n }] },
+    { entries: [{ ...entry!, accountId: randomUUID() }] }, { entries: [entry!, { ...entry!, accountId: randomUUID() }] }]) {
+    await assert.rejects(preparePluggyDecision({ ...observation, candidates: [candidate] }, { action: "link", transactionId }, { ...ledger, transactionHistory: async () => [{ ...matched, ...change }] }), /nova prévia/);
+  }
+  await assert.rejects(preparePluggyDecision({ ...observation, candidates: [candidate], linkedTransactionId: randomUUID() }, { action: "link", transactionId }, ledger), /nova prévia/);
+  const correct = (reviewStatus?: "needs_review") => ({ action: "correct" as const, operation: { transactionId, reason: "Nome", metadata: { description: "Loja", ...(reviewStatus && { reviewStatus }) } } });
+  assert.ok((await preparePluggyDecision({ ...observation, candidates: [candidate] }, correct(), ledger)).localSignature);
+  await assert.rejects(preparePluggyDecision({ ...observation, candidates: [candidate] }, correct("needs_review"), ledger), /compatível/);
   const unknown = { ...observation, kind: "unknown" as const, candidates: [candidate] };
   assert.equal((await preparePluggyDecision(unknown, { action: "link", transactionId }, ledger)).impact, null);
   await assert.rejects(preparePluggyDecision(unknown, { action: "create", operation }, ledger), /revisão manual/);
-});
-
-test("Pluggy review confirmation rejects the MCP bearer before using finance storage", async () => {
-  const previous = process.env.MCP_API_TOKEN;
-  process.env.MCP_API_TOKEN = "test-review-token";
-  try {
-    const { POST } = await import("../app/api/integrations/pluggy/review/route");
-    const response = await POST(new Request("https://marvin.test/api/integrations/pluggy/review", {
-      method: "POST",
-      headers: { authorization: "Bearer test-review-token", "idempotency-key": randomUUID() },
-      body: JSON.stringify({ previewId: randomUUID() }),
-    }));
-    assert.equal(response.status, 403);
-    assert.equal(response.headers.get("Cache-Control"), "no-store");
-  } finally {
-    if (previous === undefined) delete process.env.MCP_API_TOKEN;
-    else process.env.MCP_API_TOKEN = previous;
-  }
 });

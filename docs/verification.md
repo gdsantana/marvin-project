@@ -1,5 +1,21 @@
 # Auditoria dos requisitos do MVP
 
+## Revisão da suíte de testes — 27/12/2026
+
+A suíte passou de 219 para 265 testes, todos aprovados e sem skips em PostgreSQL 17.11 descartável. A cobertura mede as linhas executadas; a eficácia mede quantos de 2.345 defeitos injetados no código (condições invertidas, chamadas removidas, limites trocados) fazem algum teste falhar. A lista de defeitos foi a mesma antes e depois. As duas medições usaram ferramentas temporárias, fora do repositório.
+
+| Área | Testes | Cobertura de linhas | Defeitos detectados |
+|---|---|---|---|
+| Domínio | 50 → 65 | 98,2% → 99,4% | 534 → 729 de 900 |
+| MCP | 5 → 9 | 92,5% → 93,4% | 128 → 146 de 172 |
+| Servidor e API web | 136 → 132 (com a interface) | 72,1% → 95,7% | 253 → 345 de 460 |
+| Interface web | na linha acima | 40,6% → 40,7% | 188 → 199 de 440 |
+| Contratos | testados pelos demais | 99,6% → 99,6% | 66 → 75 de 200 |
+| Banco | 28 → 59 | 92,4% → 93,0% | 68 → 74 de 173, só nos testes sem PostgreSQL |
+| **Total** | **219 → 265** | **64,3% → 68,0%** | **1.237 → 1.568 (52,8% → 66,9%)** |
+
+Nos repositórios PostgreSQL, uma amostra de 55 defeitos ficou praticamente igual (30 → 31): ali os cenários grandes foram divididos e nomeados, sem ganho de detecção. `pnpm typecheck`, `pnpm lint`, `pnpm build`, `bash scripts/test-postgres.sh` e os nove testes do MCP compilado passaram. `pnpm perf:check`, o E2E em navegador e o build das imagens Docker não foram executados.
+
 ## Inicialização do MCP compilado — 15/12/2026
 
 Com Node 24.22.0, os quatro testes compilados da `v0.8.0` passaram. Na `v0.9.0`, o Node não encontrou `financial-cycle.js` e, na `v0.10.0`, não encontrou `primitives.js`. O pacote `@finance/contracts` exporta diretamente `src/index.ts`, então suas referências internas precisam apontar para os arquivos `.ts` presentes na imagem. O carregador `tsx` dos testes de desenvolvimento resolvia as referências `.js` e ocultava o erro.

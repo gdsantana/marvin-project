@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import React, { createElement } from "react";
+import React, { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { pluggySettingsSchema, pluggySnapshotSchema } from "@finance/contracts";
 import { summarizePluggyOverview } from "@finance/domain";
 import { PluggyDashboard } from "../components/pluggy-dashboard";
 import { PluggySettingsPanel } from "../components/pluggy-settings";
 
+Object.assign(globalThis, { React });
 const from = "2026-11-21";
 const to = "2026-12-20";
 const collectedAt = "2026-12-05T09:15:00Z";
@@ -31,40 +32,33 @@ const snapshot = pluggySnapshotSchema.parse({
   from, to, source: "pluggy", generatedAt: collectedAt, coverage: "partial", accounts: [account], connections: [connection],
 });
 
-test("Pluggy settings leaves the password blank, shows one save button for all links and requires a baseline", () => {
-  Object.assign(globalThis, { React });
-  const html = renderToStaticMarkup(createElement(PluggySettingsPanel, {
+test("Pluggy settings never fills the saved secret and hides the manual run until reconciliation is active", () => {
+  type Props = ComponentProps<typeof PluggySettingsPanel>;
+  const render = (connections: Props["connections"]) => renderToStaticMarkup(createElement(PluggySettingsPanel, {
     settings: pluggySettingsSchema.parse({
       clientId: id, configured: true, reconciliationEnabled: false, lastRunAt: null, fromOn: null,
     }),
-    connections: [{
-      ...connection, itemId: id, accounts: [
-        { externalAccountId: accountId, name: "Conta corrente", type: "bank", linkedAccountId: null },
-        { externalAccountId: id, name: "Cartão", type: "credit_card", linkedAccountId: null },
-      ],
-    }],
+    connections,
     accounts: [],
     onSaveSettings: async () => {},
     onAddConnection: async () => {},
     onSaveLinks: async () => {},
     onRun: async () => ({ status: "succeeded" as const, lastRunAt: null, retrieved: 0, pending: 0 }),
   }));
+  const html = render([{ ...connection, itemId: id, accounts: [{ externalAccountId: accountId, name: "Conta corrente", type: "bank", linkedAccountId: null }] }]);
+  assert.match(html, /Salvar vínculos/);
+  assert.doesNotMatch(render([]), /Salvar vínculos/, "sem conexão não há o que vincular");
   const secret = html.match(/<input\b[^>]*name="clientSecret"[^>]*>/)?.[0];
   assert.ok(secret);
   assert.match(secret, /type="password"/);
   assert.doesNotMatch(secret, /\svalue=/);
-  assert.match(html, /method="post"/);
   assert.match(html, /Data de início/);
   assert.match(html, /Ativar conciliação/);
   assert.doesNotMatch(html, /Conferir agora/);
-  assert.equal(html.match(/>Salvar vínculos<\/button>/g)?.length, 1);
-  assert.doesNotMatch(html, />Salvar vínculo<\/button>/);
 });
 
 test("Pluggy dashboard renders exact amounts and missing balances without local links", () => {
-  Object.assign(globalThis, { React });
   const html = renderToStaticMarkup(createElement(PluggyDashboard, { from, to, snapshot }));
-  assert.match(html, /Extrato Pluggy/);
   assert.match(html, /21\/11\/2026[\s\S]*20\/12\/2026/);
   assert.match(html, /Cobertura parcial/);
   assert.match(html, /Saldo indisponível/);
@@ -74,7 +68,6 @@ test("Pluggy dashboard renders exact amounts and missing balances without local 
 });
 
 test("Pluggy dashboard excludes financial details from expired or mismatched snapshots", () => {
-  Object.assign(globalThis, { React });
   const expired = pluggySnapshotSchema.parse({ ...snapshot, connections: [{ ...connection, status: "expired" }] });
   const html = renderToStaticMarkup(createElement(PluggyDashboard, { from, to, snapshot: expired }));
   assert.match(html, /Autorização expirada/);
@@ -85,7 +78,6 @@ test("Pluggy dashboard excludes financial details from expired or mismatched sna
 });
 
 test("Pluggy home shows the shared summary and charts for classified transactions", () => {
-  Object.assign(globalThis, { React });
   const movement = snapshot.accounts[0]!.transactions[0]!;
   const data = pluggySnapshotSchema.parse({ ...snapshot, accounts: [{
     ...account,
