@@ -34,6 +34,8 @@ export function CategoryPicker({ categories, type, name = "categoryId", label = 
     nameRef.current?.focus();
     panelRef.current?.scrollIntoView({ block: "nearest" });
   }, [open]);
+  // The form around this could otherwise be sent with the previous category while the new one is being created.
+  useEffect(() => { selectRef.current?.setCustomValidity(busy ? "Aguarde a criação da categoria." : ""); }, [busy]);
   function close() {
     setOpen(false);
     selectRef.current?.focus();
