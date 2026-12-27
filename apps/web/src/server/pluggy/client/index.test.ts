@@ -6,6 +6,7 @@ import firstPage from "../../../../../../fixtures/pluggy/transactions-page-1.jso
 import lastPage from "../../../../../../fixtures/pluggy/transactions-page-2.json";
 import cardPage from "../../../../../../fixtures/pluggy/card-transactions.json";
 import { PluggyClient, PluggyClientError, type PluggyAccount } from "./index";
+import { normalizeItem, normalizeTransaction, transactionsPageSchema } from "./normalize";
 
 const credentials = { clientId: items[0].id, clientSecret: "synthetic-test-credentials" };
 const now = () => Date.parse("2026-12-05T08:00:00Z");
@@ -166,4 +167,42 @@ test("keeps authentication material and upstream response bodies out of errors",
     return true;
   });
   assert.equal(calls.length, 2);
+});
+
+test("only movements whose meaning is certain become income or expense, and a bill payment never does", () => {
+  const kind = (account: PluggyAccount, type: "DEBIT" | "CREDIT", change: object = {}) => {
+    const amount = (type === "DEBIT") === (account.type === "credit_card") ? "10" : "-10";
+    const [tx] = transactionsPageSchema.parse({ next: null, results: [{ ...cardPage.results[1], accountId: account.externalAccountId, type, amount, ...change }] }).results;
+    return normalizeTransaction(tx!, account).kind;
+  };
+  const operation = (operationType: string, change: object = {}) => ({ operationType, ...change });
+  const cases: Array<[PluggyAccount, "DEBIT" | "CREDIT", object, string]> = [
+    [bank, "DEBIT", operation("PAGAMENTO_FATURA"), "statement_payment"], [bank, "CREDIT", operation("PAGAMENTO_FATURA"), "unknown"], [bank, "DEBIT", operation("PAGAMENTO"), "unknown"],
+    [bank, "CREDIT", operation("ESTORNO"), "refund"], [bank, "DEBIT", operation("ESTORNO"), "unknown"],
+    [bank, "DEBIT", operation("TRANSFERENCIA_MESMA_INSTITUICAO"), "transfer"], [bank, "CREDIT", operation("FOLHA_PAGAMENTO"), "income"], [bank, "CREDIT", operation("PORTABILIDADE_SALARIO"), "income"],
+    [bank, "DEBIT", operation("FOLHA_PAGAMENTO"), "unknown"], [bank, "DEBIT", operation("CARTAO"), "expense"], [bank, "DEBIT", operation("PACOTE_TARIFA_SERVIÇOS"), "expense"],
+    [bank, "DEBIT", operation("TARIFA_SERVIÇOS_AVULSOS"), "expense"], [bank, "CREDIT", operation("CARTAO"), "unknown"], [bank, "DEBIT", operation("CARTAO", { status: "PENDING" }), "unknown"],
+    [bank, "CREDIT", operation("PIX"), "unknown"], [bank, "DEBIT", {}, "unknown"],
+    [card, "CREDIT", operation("PAGAMENTO_FATURA"), "statement_payment"], [card, "CREDIT", operation("PAGAMENTO"), "statement_payment"], [card, "DEBIT", operation("PAGAMENTO"), "unknown"],
+    [card, "CREDIT", operation("ESTORNO"), "refund"], [card, "CREDIT", {}, "unknown"], [card, "DEBIT", {}, "credit_purchase"], [card, "DEBIT", operation("OUTROS"), "credit_purchase"],
+    [card, "DEBIT", operation("SAQUE"), "unknown"], [card, "DEBIT", operation("SAQUE", { creditCardMetadata: { paymentType: "SINGLE" } }), "credit_purchase"],
+    [card, "DEBIT", { creditCardMetadata: { paymentType: "INSTALLMENT" } }, "installment"], [card, "DEBIT", { creditCardMetadata: { totalInstallments: 2 } }, "installment"],
+    [card, "DEBIT", { creditCardMetadata: { installmentNumber: 2 } }, "installment"], [card, "DEBIT", { creditCardMetadata: { totalInstallments: 1, installmentNumber: 1 } }, "credit_purchase"],
+  ];
+  for (const [account, type, change, expected] of cases) assert.equal(kind(account, type, change), expected, `${account.type} ${type} ${JSON.stringify(change)}`);
+});
+
+test("a connection is only active when complete and updated, and expires with its consent", () => {
+  const updated = { ...items[0], status: "UPDATED", executionStatus: "SUCCESS", hasResourcesPendingAuthorization: false, consentExpiresAt: null, lastUpdatedAt: "2026-12-04T09:00:00Z" };
+  const read = (change: object) => { const { status, partial } = normalizeItem({ ...updated, ...change } as Parameters<typeof normalizeItem>[0], now()); return [status, partial]; };
+  assert.deepEqual(read({}), ["active", false]);
+  assert.deepEqual(read({ hasResourcesPendingAuthorization: true }), ["attention", true]);
+  assert.deepEqual(read({ executionStatus: "PARTIAL_SUCCESS" }), ["attention", true]);
+  assert.deepEqual(read({ status: "UPDATING" }), ["attention", false]);
+  assert.deepEqual(read({ status: "OUTDATED" }), ["attention", false], "ainda há dados da última coleta");
+  assert.deepEqual(read({ status: "OUTDATED", lastUpdatedAt: null }), ["unavailable", false]);
+  assert.deepEqual(read({ status: "LOGIN_ERROR" }), ["unavailable", false]);
+  assert.deepEqual(read({ executionStatus: "USER_AUTHORIZATION_EXPIRED" }), ["expired", false]);
+  assert.deepEqual(read({ consentExpiresAt: "2026-12-05T08:00:00Z" }), ["expired", false], "vence no próprio instante");
+  assert.deepEqual(read({ consentExpiresAt: "2026-12-05T08:00:01Z" }), ["active", false]);
 });

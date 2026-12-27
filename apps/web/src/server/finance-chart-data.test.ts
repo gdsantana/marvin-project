@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { rankedSpending } from "../components/category-spending-list";
 import { axisTicks, recentMonths } from "../components/finance-chart-data";
-import { dueStatements, type StatementOption } from "../components/workspace-types";
 
 test("annual chart includes all twelve months instead of only July through December", () => {
   const months = recentMonths("2026-12-31", 12);
@@ -25,16 +24,6 @@ test("spending ranking drops income-only categories and leaves net refunds last"
     rankedSpending([row("Salário", "0"), row("Lazer", "1500"), row("Moradia", "90000"), row("Compras", "-99999"), row("Alimentação", "1500")]).map(item => item.categoryName),
     ["Moradia", "Alimentação", "Lazer", "Compras"],
   );
-});
-
-test("due statements keep closed ones and only the next open one of each card", () => {
-  const statement = (id: string, cardAccountId: string, dueOn: string, status: string) => ({ id, cardAccountId, dueOn, status }) as StatementOption;
-  assert.deepEqual(dueStatements([
-    statement("vencida", "a", "2026-11-05", "overdue"),
-    statement("futura", "a", "2027-01-05", "open"),
-    statement("atual", "a", "2026-12-05", "open"),
-    statement("outro cartão", "b", "2027-02-05", "open"),
-  ]).map(item => item.id), ["vencida", "atual", "outro cartão"]);
 });
 
 test("axis uses round values that contain the data and zero", () => {

@@ -8,7 +8,7 @@
     "lint": "eslint src demo next.config.ts",
     "build": "next build",
     "build:demo": "cd demo && next build && node assemble.mjs",
-    "test": "node --import tsx --test --test-isolation=none \"src/server/**/*.test.ts\" demo/*.test.ts ../../scripts/*.test.mts"
+    "test": "node --import tsx --import next/dist/server/node-environment-baseline.js --test --test-isolation=none \"src/server/**/*.test.ts\" demo/*.test.ts ../../scripts/*.test.mts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

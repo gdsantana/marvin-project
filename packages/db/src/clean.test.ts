@@ -17,19 +17,12 @@ test("development database commands require opt-in, reject production and remote
     const DATABASE_URL = `postgresql://${host}/marvin_dev`;
     assert.equal(developmentDatabaseUrl({ ...env, DATABASE_URL }), DATABASE_URL);
   }
-});
-
-test("development commands explain Compose URLs without leaking credentials", () => {
-  for (const DATABASE_URL of ["postgresql://user:secret@db/marvin", "not-a-url-secret", "postgresql://user:secret@remote.example/marvin"]) {
-    let failure: unknown;
-    try { developmentDatabaseUrl({ DATABASE_URL, SEED_DEVELOPMENT: "true" }); }
-    catch (error) { failure = error; }
-    assert.ok(failure instanceof Error);
-    const message = developmentDatabaseErrorMessage(failure);
-    assert.ok(!message.includes("secret"));
-    if (DATABASE_URL.includes("@db/")) assert.match(message, /Docker Compose.*localhost.*porta/);
-    else assert.match(message, /PostgreSQL local/);
-  }
+  // The migration identity wins over the development URL, which wins over the Compose one.
+  const development = { ...env, DATABASE_URL: "postgresql://db/marvin", DEVELOPMENT_DATABASE_URL: "postgresql://localhost/marvin" };
+  const migration = { ...development, MIGRATION_DATABASE_URL: "postgresql://marvin_migrator@localhost/dev" };
+  assert.equal(developmentDatabaseUrl(development), development.DEVELOPMENT_DATABASE_URL);
+  assert.equal(developmentDatabaseUrl(migration), migration.MIGRATION_DATABASE_URL);
+  assert.throws(() => developmentDatabaseUrl({ ...migration, NODE_ENV: "production" }));
 });
 
 test("development commands report safe causes from wrapped driver errors", () => {
@@ -44,6 +37,13 @@ test("development commands report safe causes from wrapped driver errors", () =>
     assert.ok(!message.includes("private"));
   }
   assert.ok(!developmentDatabaseErrorMessage(new Error("private-connection-string")).includes("private"));
+  for (const DATABASE_URL of ["not-a-url-secret", "postgresql://user:secret@remote.example/marvin"]) {
+    assert.throws(() => developmentDatabaseUrl({ DATABASE_URL, SEED_DEVELOPMENT: "true" }), error => {
+      const message = developmentDatabaseErrorMessage(error);
+      assert.match(message, /PostgreSQL local/);
+      return !message.includes("secret");
+    });
+  }
 });
 
 test("clean and seed CLIs show the Compose configuration error before connecting", () => {
@@ -58,16 +58,4 @@ test("clean and seed CLIs show the Compose configuration error before connecting
     assert.match(result.stderr, /Docker Compose.*localhost.*porta/);
     assert.ok(!result.stderr.includes("secret"));
   }
-});
-
-test("explicit development URL takes priority over the Compose URL", () => {
-  const env = { DATABASE_URL: "postgresql://db/marvin", DEVELOPMENT_DATABASE_URL: "postgresql://localhost/marvin", SEED_DEVELOPMENT: "true" };
-  assert.equal(developmentDatabaseUrl(env), env.DEVELOPMENT_DATABASE_URL);
-  assert.throws(() => developmentDatabaseUrl({ ...env, NODE_ENV: "production" }));
-});
-
-test("development maintenance prefers the explicit operational identity and still rejects production", () => {
-  const env = { DATABASE_URL: "postgresql://marvin_app@localhost/dev", MIGRATION_DATABASE_URL: "postgresql://marvin_migrator@localhost/dev", SEED_DEVELOPMENT: "true" };
-  assert.equal(developmentDatabaseUrl(env), env.MIGRATION_DATABASE_URL);
-  assert.throws(() => developmentDatabaseUrl({ ...env, NODE_ENV: "production" }));
 });

@@ -3,14 +3,17 @@ import { test } from "node:test";
 import { requestPassword } from "./password-prompt.js";
 
 test("password prompt retries invalid lengths and mismatched confirmation", async () => {
-  const answers = ["short", "x".repeat(1025), "valid password", "different password", "final password", "final password"];
+  const shortest = "x".repeat(12);
+  const answers = ["x".repeat(11), "x".repeat(1025), "valid password", "different password", shortest, shortest];
   const errors: string[] = [];
   assert.equal(await requestPassword(async () => {
     assert.ok(answers.length);
     return answers.shift()!;
-  }, message => errors.push(message)), "final password");
+  }, message => errors.push(message)), shortest);
   assert.equal(errors.length, 3);
   assert.equal(answers.length, 0);
+  const longest = "x".repeat(1024);
+  assert.equal(await requestPassword(async () => longest, () => assert.fail("unexpected retry")), longest);
 });
 
 test("password prompt propagates cancellation without retrying", async () => {
