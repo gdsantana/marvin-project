@@ -2,16 +2,18 @@
 
 import { ListSkeleton } from "./workspace-skeleton";
 import { useListArrival } from "@/hooks/use-list-arrival";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDownIcon, ArrowDownIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "./ui/segmented-control";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { formatCurrencyMinor, formatDate } from "@/components/finance-format";
+import { formatCurrencyMinor, formatDate, formatDay } from "@/components/finance-format";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import type { TransactionOption } from "@/components/workspace-types";
 
 type Filter = "all" | "income" | "expense";
@@ -95,7 +97,10 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
     const reveal = () => {
       const id = /^#transaction-([\w-]+)$/.exec(window.location.hash)?.[1];
       const copies = id ? document.querySelectorAll<HTMLElement>(`[data-transaction-id="${id}"]`) : [];
-      [...copies].find(row => row.offsetParent !== null)?.scrollIntoView({ block: "center" });
+      const row = [...copies].find(copy => copy.offsetParent !== null);
+      const details = row?.querySelector("details");
+      if (details) details.open = true;
+      row?.scrollIntoView({ block: "center" });
     };
     reveal();
     window.addEventListener("hashchange", reveal);
@@ -104,6 +109,8 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
   const [showCancelled, setShowCancelled] = useState(false);
   const visibleRows = useMemo(() => visibleTransactions(rows, showCancelled), [rows, showCancelled]);
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const anchored = useMediaQuery("(min-width: 40rem)");
   const [filter, setFilter] = useState<Filter>("all");
   const [accountId, setAccountId] = useState("");
   const [categoryId, setCategoryId] = useState(initialCategoryId);
@@ -119,6 +126,7 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
   const accounts = [...new Map(rows.flatMap(row => (row.entries ?? []).map(entry => [entry.accountId, entry.accountName] as const))).entries()];
   const categories = [...new Map(rows.flatMap(row => (row.allocations ?? []).filter(item => item.categoryId).map(item => [item.categoryId!, item.categoryName ?? "Sem categoria"] as const))).entries()];
   if (categoryId === "none" || rows.some(row => row.allocations?.some(item => !item.categoryId))) categories.push(["none", "Sem categoria"]);
+  const accountName = accountId && accounts.find(([id]) => id === accountId)?.[1];
   const categoryName = categoryId && categories.find(([id]) => id === categoryId)?.[1];
   const filteredRows = useMemo(() => filterTransactions(visibleRows, { query, filter, accountId, categoryId }), [filter, query, visibleRows, accountId, categoryId]);
   const grouped = useMemo(() => {
@@ -132,13 +140,29 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
     expense: visibleRows.filter(row => expenseKinds.has(row.kind)).length,
   };
 
+  const filterButton = <Button type="button" variant={extraFilterCount ? "secondary" : "outline"}>
+    <SlidersHorizontalIcon aria-hidden="true" className="size-3.5" /><span className="max-[409px]:sr-only">Filtros</span>{extraFilterCount > 0 && <span className="text-[10px] tabular-nums">{extraFilterCount}</span>}
+  </Button>;
+  const filterFields = <>
+    <label className="grid gap-1 text-sm">Conta
+      <NativeSelect aria-label="Filtrar por conta" value={accountId} onChange={event => setAccountId(event.target.value)} className="w-full"><NativeSelectOption value="">Todas as contas</NativeSelectOption>{accounts.map(([id, name]) => <NativeSelectOption key={id} value={id}>{name}</NativeSelectOption>)}</NativeSelect>
+    </label>
+    <label className="grid gap-1 text-sm">Categoria
+      <NativeSelect aria-label="Filtrar por categoria" value={categoryId} onChange={event => setCategoryId(event.target.value)} className="w-full"><NativeSelectOption value="">Todas as categorias</NativeSelectOption>{categories.map(([id, name]) => <NativeSelectOption key={id} value={id}>{name}</NativeSelectOption>)}</NativeSelect>
+    </label>
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input type="checkbox" checked={showCancelled} onChange={event => setShowCancelled(event.target.checked)} />Mostrar cancelados
+    </label>
+  </>;
+
   return <div ref={listRoot}><section aria-busy={loading} aria-label="Extrato de transações" className="flex flex-col gap-3">
     <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-      <label className="relative block min-w-0 flex-1">
+      <div className="relative min-w-0 flex-1">
         <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <span className="sr-only">Buscar transação, categoria ou valor</span>
-        <Input value={query} onChange={event => setQuery(event.target.value)} placeholder="Descrição, categoria ou valor" className="pl-8" />
-      </label>
+                <Input ref={search} aria-label="Buscar transação, categoria ou valor" value={query} enterKeyHint="search" autoComplete="off" onChange={event => setQuery(event.target.value)} placeholder="Descrição, categoria ou valor" className={query ? "pr-11 pl-8" : "pl-8"}
+          onKeyDown={event => { if (event.key === "Enter" && window.matchMedia("(pointer: coarse)").matches) event.currentTarget.blur(); }} />
+        {query && <Button type="button" variant="ghost" size="icon" className="absolute top-0 right-0" onClick={() => { setQuery(""); search.current?.focus(); }}><XIcon aria-hidden="true" /><span className="sr-only">Limpar busca</span></Button>}
+      </div>
       <div className="flex items-center gap-2">
         <SegmentedControl className="flex-1" label="Filtrar transações por tipo" value={filter} onChange={setFilter}
           items={[
@@ -146,28 +170,28 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
             { value: "income", label: "Receitas", count: unavailable ? undefined : counts.income },
             { value: "expense", label: "Despesas", count: unavailable ? undefined : counts.expense },
           ]} />
-        <Popover.Root>
-          <Popover.Trigger render={<Button type="button" variant={extraFilterCount ? "secondary" : "outline"} />}>
-            <SlidersHorizontalIcon aria-hidden="true" className="size-3.5" /><span className="max-[409px]:sr-only">Filtros</span>{extraFilterCount > 0 && <span className="text-[10px] tabular-nums">{extraFilterCount}</span>}
-          </Popover.Trigger>
+        {anchored ? <Popover.Root>
+          <Popover.Trigger render={filterButton} />
           <Popover.Portal>
             <Popover.Positioner align="end" sideOffset={8} collisionPadding={12} className="z-30">
               <Popover.Popup className="menu-surface grid w-72 max-w-[calc(100vw-1.5rem)] gap-3 p-3">
                 <Popover.Title className="text-sm font-medium">Filtros de transações</Popover.Title>
-                <label className="grid gap-1 text-sm">Conta
-                  <NativeSelect aria-label="Filtrar por conta" value={accountId} onChange={event => setAccountId(event.target.value)} className="w-full"><NativeSelectOption value="">Todas as contas</NativeSelectOption>{accounts.map(([id, name]) => <NativeSelectOption key={id} value={id}>{name}</NativeSelectOption>)}</NativeSelect>
-                </label>
-                <label className="grid gap-1 text-sm">Categoria
-                  <NativeSelect aria-label="Filtrar por categoria" value={categoryId} onChange={event => setCategoryId(event.target.value)} className="w-full"><NativeSelectOption value="">Todas as categorias</NativeSelectOption>{categories.map(([id, name]) => <NativeSelectOption key={id} value={id}>{name}</NativeSelectOption>)}</NativeSelect>
-                </label>
-                <label className="flex min-h-11 items-center gap-2 text-sm">
-                  <input type="checkbox" checked={showCancelled} onChange={event => setShowCancelled(event.target.checked)} />Mostrar cancelados
-                </label>
+                {filterFields}
                 {hasFilters && <Popover.Close render={<Button type="button" variant="ghost" onClick={clearFilters} />}>Limpar filtros</Popover.Close>}
               </Popover.Popup>
             </Popover.Positioner>
           </Popover.Portal>
-        </Popover.Root>
+        </Popover.Root> : <Dialog>
+          <DialogTrigger render={filterButton} />
+          <DialogContent confirmDiscard={false}>
+            <DialogHeader><DialogTitle>Filtros de transações</DialogTitle></DialogHeader>
+            {filterFields}
+            <div className="flex gap-2">
+              {hasFilters && <DialogClose render={<Button type="button" variant="outline" onClick={clearFilters} />}>Limpar filtros</DialogClose>}
+              <DialogClose render={<Button type="button" className="flex-1" />}>Ver {filteredRows.length === 1 ? "1 transação" : `${filteredRows.length} transações`}</DialogClose>
+            </div>
+          </DialogContent>
+        </Dialog>}
       </div>
     </div>
 
@@ -175,15 +199,19 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
         <div className="flex flex-col min-[380px]:flex-row min-[380px]:items-center min-[380px]:gap-x-2">
           <h2 className="font-medium">Lançamentos</h2>
           <p className="text-xs tabular-nums text-muted-foreground" role="status">{loading ? "Carregando…" : unavailable ? "Lançamentos indisponíveis" : `${filteredRows.length} ${filteredRows.length === 1 ? "transação" : "transações"}`}</p>
-          {!loading && !unavailable && categoryId && <Button type="button" variant="secondary" className="w-fit" onClick={() => setCategoryId("")}>{categoryName ?? "Categoria sem lançamentos"}<XIcon aria-hidden="true" /><span className="sr-only">Remover filtro de categoria</span></Button>}
         </div>
         <a href="#previsoes" className="ml-auto inline-flex min-h-11 items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:text-sm">Ver despesas previstas<ArrowDownIcon aria-hidden="true" className="size-3.5" /></a>
       </div>
+      {!loading && !unavailable && extraFilterCount > 0 && <div role="group" aria-label="Filtros ativos" className="-mt-2 flex flex-wrap gap-2">
+        {accountId && <ActiveFilter label={accountName ?? "Conta sem lançamentos"} filter="conta" onRemove={() => setAccountId("")} />}
+        {categoryId && <ActiveFilter label={categoryName ?? "Categoria sem lançamentos"} filter="categoria" onRemove={() => setCategoryId("")} />}
+        {showCancelled && <ActiveFilter label="Com cancelados" filter="cancelados" onRemove={() => setShowCancelled(false)} />}
+      </div>}
 
     <div>{loading ? <ListSkeleton rows={3} rowClassName="min-h-28 xl:min-h-16" /> : !filteredRows.length ? <Empty><EmptyDescription>{unavailable ? transactionsUnavailableText : rows.length ? "Nenhuma transação corresponde aos filtros." : empty}</EmptyDescription>{hasFilters && !unavailable && <Button type="button" variant="outline" onClick={clearFilters}>Limpar filtros</Button>}</Empty> : <>
       <div className="flex flex-col gap-4 xl:hidden">
         {grouped.map(([date, items]) => <section key={date} aria-label={formatDate(date)}>
-          <h3 className="mb-1 px-1 text-xs tabular-nums text-muted-foreground">{formatDate(date)}</h3>
+          <h3 className="mb-1 px-1 text-xs tabular-nums text-muted-foreground">{formatDay(date)}</h3>
           <ul className="divide-y divide-border rounded-xl bg-card">{items.map(row => <TransactionCard key={row.id} isNew={newTransactionIds.includes(row.id)} row={row} rows={rows} transactionActions={transactionActions} />)}</ul>
         </section>)}
       </div>
@@ -196,6 +224,10 @@ export function TransactionList({ loading = false, initialCategoryId = "", rows,
       </div>
     </>}</div>
   </section></div>;
+}
+
+function ActiveFilter({ label, filter, onRemove }: { label: string; filter: string; onRemove: () => void }) {
+  return <Button type="button" variant="secondary" className="max-w-full" onClick={onRemove}><span className="truncate">{label}</span><XIcon aria-hidden="true" /><span className="sr-only">Remover filtro de {filter}</span></Button>;
 }
 
 function TransactionCard({ row, rows, transactionActions, isNew }: { isNew: boolean; row: TransactionOption; rows: TransactionOption[]; transactionActions?: Props["transactionActions"] }) {

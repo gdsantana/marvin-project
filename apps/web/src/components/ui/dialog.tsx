@@ -77,11 +77,14 @@ function DialogContent({
   bodyClassName,
   children,
   mobile = "sheet",
+  confirmDiscard = true,
   showCloseButton = true,
   ...props
 }: DialogPrimitive.Popup.Props & {
   bodyClassName?: string
   mobile?: "sheet" | "full"
+  /** Turn off when each change applies at once, so closing loses nothing. */
+  confirmDiscard?: boolean
   showCloseButton?: boolean
 }) {
   const safety = React.useContext(SafetyContext)!
@@ -92,7 +95,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         ref={popup}
         data-slot="dialog-content"
-        onInput={() => { safety.edited.current = true }}
+        onInput={() => { safety.edited.current = confirmDiscard }}
         className={cn(
           "fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-t-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 duration-200 outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 max-sm:data-open:slide-in-from-bottom-10 max-sm:data-closed:slide-out-to-bottom-10",
           "sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:w-full sm:max-w-sm sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:duration-100 sm:data-open:zoom-in-95 sm:data-closed:zoom-out-95",

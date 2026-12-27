@@ -4,7 +4,7 @@ import { WorkspaceLoadAlert, type LoadError } from "./workspace-load-alert";
 import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
-import { ArrowLeftIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CreateCategoryInput, CategoryReport, DashboardPreferences } from "@finance/contracts";
@@ -656,12 +656,14 @@ function AccountSection({ references, loading }: { references: References; loadi
   return <Card className="gap-1">
     <CardHeader><CardTitle><h2>Suas contas</h2></CardTitle></CardHeader>
     <CardContent aria-busy={loading}>{loading ? <ListSkeleton /> : !accounts.length ? <EmptyRegistration text="Nenhuma conta cadastrada." action="Cadastrar conta" /> : <ul className="divide-y divide-border">
-      {accounts.map(account => <li key={account.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
-        <div className="min-w-0">
-          <Link href={accountHref(account.id)} className="inline-flex min-h-11 max-w-full items-center text-sm font-medium underline-offset-4 [overflow-wrap:anywhere] hover:underline lg:min-h-0">{account.name}</Link>
+      {accounts.map(account => <li key={account.id} className="relative flex min-w-0 items-center gap-x-3 py-3">
+        <div className="min-w-0 flex-1">
+          {/* The link covers the row, so the whole line opens the account. */}
+          <Link href={accountHref(account.id)} className="text-sm font-medium underline-offset-4 [overflow-wrap:anywhere] after:absolute after:inset-0 hover:underline">{account.name}</Link>
           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{[institutions.get(account.institutionId ?? ""), accountTypeLabel(account.type)].filter(Boolean).join(" · ")}</p>
         </div>
-        <span className={`ml-auto text-right font-medium tabular-nums [overflow-wrap:anywhere] ${BigInt(account.balanceMinor) < 0n ? "text-destructive" : ""}`}>{formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
+        <span className={`max-w-[55%] text-right font-medium tabular-nums [overflow-wrap:anywhere] ${BigInt(account.balanceMinor) < 0n ? "text-destructive" : ""}`}>{formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
+        <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       </li>)}
     </ul>}</CardContent>
   </Card>;
@@ -672,7 +674,7 @@ function CardSection({ references, loading }: { references: References; loading:
   const pending = references.statements.filter(statement => BigInt(statement.remainingMinor ?? "0") > 0n);
   const next = dueStatements(pending).sort((a, b) => a.dueOn.localeCompare(b.dueOn));
   return <Card className="gap-1">
-    <CardHeader><CardTitle><h2>Seus cartões</h2></CardTitle></CardHeader>
+    <CardHeader className="flex flex-wrap items-center justify-between gap-x-3"><CardTitle><h2>Seus cartões</h2></CardTitle>{cards.length > 0 && <Link href="/statements" className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Ver faturas <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link>}</CardHeader>
     <CardContent aria-busy={loading}>{loading ? <ListSkeleton /> : !cards.length ? <EmptyRegistration text="Nenhum cartão cadastrado." action="Cadastrar cartão" /> : <ul className="divide-y divide-border">
       {cards.map(card => {
         const statement = next.find(item => item.cardAccountId === card.id);

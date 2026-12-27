@@ -239,10 +239,11 @@ async function main() {
             await page.getByText("Lançamento cancelado sintético", { exact: true }).filter({ visible: true }).first().waitFor();
             await filtersPanel.getByRole("combobox", { name: "Filtrar por conta" }).selectOption(ids[0]);
             await filtersPanel.getByRole("combobox", { name: "Filtrar por categoria" }).selectOption(ids[7]);
-            assert.match(await filters.textContent() ?? "", /3$/);
             await page.screenshot({ path: join(output, `${viewport.width}-entries-filters.png`) });
             await page.keyboard.press("Escape");
             await filtersPanel.waitFor({ state: "hidden" });
+            assert.match(await filters.textContent() ?? "", /3$/);
+            assert.equal(await page.getByRole("group", { name: "Filtros ativos" }).getByRole("button").count(), 3);
             await filters.click();
             await filtersPanel.getByRole("button", { name: "Limpar filtros" }).click();
             await filtersPanel.waitFor({ state: "hidden" });
@@ -475,6 +476,34 @@ async function main() {
           await page.waitForURL(`${base.origin}/entries`);
           await dialog.waitFor({ state: "hidden" });
           await noOverflow(page);
+        });
+        await scenario("dialog-back-and-discard", async page => {
+          await page.goto(`${base.origin}/reports`);
+          await visibleText(page, "R$ 123,45");
+          const depth = () => page.evaluate(() => history.state?.dialog !== undefined);
+          const dialog = page.getByRole("dialog", { name: "Nova transação" });
+          const discard = page.getByRole("alertdialog", { name: "Descartar o que você preencheu?" });
+          const amount = dialog.getByRole("textbox", { name: "Valor", exact: true });
+          const open = async () => {
+            await newTransaction(page).click();
+            await amount.waitFor();
+            await page.waitForFunction(() => history.state?.dialog !== undefined);
+          };
+          await open();
+          await page.goBack();
+          await dialog.waitFor({ state: "hidden" });
+          assert.equal(new URL(page.url()).pathname, "/reports", "Voltar deve fechar o diálogo, não sair da tela");
+          await open();
+          await amount.fill("18,42");
+          await page.goBack();
+          await discard.getByRole("button", { name: "Continuar editando" }).click();
+          assert.equal(await amount.inputValue(), "18,42", "Voltar não pode apagar o que foi preenchido");
+          await page.waitForFunction(() => history.state?.dialog !== undefined);
+          await page.goBack();
+          await discard.getByRole("button", { name: "Descartar", exact: true }).click();
+          await dialog.waitFor({ state: "hidden" });
+          assert.equal(new URL(page.url()).pathname, "/reports");
+          assert.equal(await depth(), false, "O diálogo não pode deixar uma entrada no histórico");
         });
         await scenario("statement-period-layout", async page => {
           const [open, payable] = fixtures["/api/v1/statements"] as { id: string; status: string; remainingMinor: string }[];

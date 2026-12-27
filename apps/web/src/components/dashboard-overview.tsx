@@ -15,6 +15,7 @@ import { CategorySkeleton, ListSkeleton, loadedFade, SeriesChartSkeleton } from 
 import { transactionAccounts, transactionAmount, transactionKindLabel, transactionsUnavailableText, transactionTone, visibleTransactions } from "./transaction-list";
 import { CategorySpendingList, rankedSpending } from "./category-spending-list";
 import type { DateRange } from "./date-range-select";
+import { useWorkspaceClient } from "./workspace-client";
 import { formatDate, formatCurrencyMinor, todayCivil } from "@/components/finance-format";
 import type { CategoryReport } from "@finance/contracts";
 import { recentTransactionCount } from "@finance/contracts/panel";
@@ -44,6 +45,7 @@ export type DashboardOverviewProps = {
 
 export function DashboardOverview({ csrf, refreshReport, referencesLoading = false, transactionsLoading = false, transactionsUnavailable = false, newTransactionIds = [], references, report, reportError, series, categories, analyticsLoading, analyticsUnavailable, period, periodStatus, financial = false }: DashboardOverviewProps) {
   const listRoot = useListArrival(newTransactionIds);
+  const { accountHref } = useWorkspaceClient();
   const balances = Object.entries(report?.balancesByCurrency ?? {});
   const incomes = Object.entries(report?.incomeMinorByCurrency ?? {});
   const expenses = Object.entries(report?.expenseMinorByCurrency ?? {});
@@ -104,8 +106,8 @@ export function DashboardOverview({ csrf, refreshReport, referencesLoading = fal
             <DashboardLink href="/accounts">Ver contas</DashboardLink>
           </CardHeader>
           <CardContent>
-            {referencesLoading ? <ListSkeleton rows={4} rowClassName="min-h-[53px]" /> : references.accounts.length ? <ul className="divide-y divide-border">{references.accounts.map(account => <li key={account.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
-              <div className="min-w-0"><p className="truncate text-sm font-medium">{account.name}</p><p className="text-xs text-muted-foreground">{accountTypeLabel(account.type)}</p></div>
+            {referencesLoading ? <ListSkeleton rows={4} rowClassName="min-h-[53px]" /> : references.accounts.length ? <ul className="divide-y divide-border">{references.accounts.map(account => <li key={account.id} className="relative flex min-w-0 items-center justify-between gap-3 py-2">
+              <div className="min-w-0"><p className="text-sm font-medium">{account.type === "credit_card" ? <span className="block truncate">{account.name}</span> : <Link href={accountHref(account.id)} className="block truncate underline-offset-4 after:absolute after:inset-0 hover:underline">{account.name}</Link>}</p><p className="text-xs text-muted-foreground">{accountTypeLabel(account.type)}</p></div>
               <span className={`max-w-[55%] text-right text-sm tabular-nums [overflow-wrap:anywhere] ${account.type !== "credit_card" && BigInt(account.balanceMinor) < 0n ? "text-destructive" : ""}`}>{formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
             </li>)}</ul> : <EmptyPanel text="Adicione uma conta para acompanhar seus saldos." />}
           </CardContent>
