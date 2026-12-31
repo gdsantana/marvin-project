@@ -464,6 +464,8 @@ O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` tra
 
 As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.
 
+`POST /api/webhooks/pluggy` recebe avisos da Pluggy e é a única rota que pode ficar pública. Exige a chave em `?token=` e corpo de até 64 KB. As respostas não têm conteúdo: `200` para aviso aceito ou ignorado, `400` ou `413` para corpo inválido, `401` para chave recusada, `404` sem `PLUGGY_WEBHOOK_TOKEN` válido e `503` em falha temporária. Só `item/updated` de uma conexão cadastrada, com a conciliação ativa, inicia a conferência, com no mínimo cinco minutos entre duas. Consulte [Webhook da Pluggy](pluggy-webhook.md).
+
 ### Reserva de emergência
 
 - `POST /api/v1/accounts` aceita `openingReserveByCategory` como parcela dos totais em `openingInvestments`. Ambos são mapas de centavos positivos por classe. O caixa fica separado. A reserva gera uma posição na data de abertura, na mesma transação.

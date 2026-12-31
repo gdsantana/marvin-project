@@ -50,4 +50,4 @@ O Marvin nunca estorna nem altera um lançamento sem confirmação. O Hermes sug
 - Parcelas não são vinculadas à compra parcelada. A Pluggy não informa o que une as parcelas nem o valor total.
 - Se o banco não informar `providerId` e mudar data, valor ou descrição, a movimentação volta como nova. O lançamento existente só aparece como candidato se o valor for o mesmo ou se data e descrição forem próximas.
 - Adiar tira a pendência da fila por sete dias. Ela volta antes se o valor mudar ou se o banco retirar uma movimentação já lançada.
-- Webhooks continuam dispensáveis com a leitura diária.
+- A leitura diária funciona sem webhook. O aviso opcional da Pluggy está no [ADR 0026](0026-public-pluggy-webhook.md).

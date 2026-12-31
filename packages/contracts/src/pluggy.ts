@@ -141,6 +141,13 @@ export const pluggyReconciliationObservationSchema = pluggySnapshotTransactionSc
 
 export const pluggyCronTriggerSchema = z.object({ requestId: idSchema }).strict();
 
+/** Only a hint that something changed. The data itself is always read from the Pluggy API. */
+export const pluggyWebhookNoticeSchema = z.object({
+  event: z.string().max(100),
+  itemId: idSchema.optional(),
+  clientId: idSchema.optional(),
+});
+
 export const pluggySyncSummarySchema = z.object({
   status: z.enum(["succeeded", "partial", "failed", "paused", "in_progress"]),
   lastRunAt: timestampSchema.nullable(),

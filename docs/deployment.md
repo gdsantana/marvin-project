@@ -11,7 +11,7 @@ Deploy via Docker Compose em uma VM. Esta infraestrutura implementa os serviços
 
 O Compose cria uma rede `application` para web/MCP e outra rede interna `database` para web/DB. Web e MCP publicam portas no loopback do host por padrão; um reverse proxy privado instalado no host pode encaminhá-las. Para outro proxy dentro de container, configure os endereços de bind e a rede privada do proxy de modo explícito. Não exponha as portas à internet.
 
-O acesso à Web ocorre somente pela LAN ou, fora de casa, após entrar na VPN. Hermes roda no mesmo homelab e acessa MCP pela LAN; Discord é a única entrada externa indireta de comandos ao agente. Web, MCP e PostgreSQL não são publicados diretamente na internet. A seção [HTTPS privado com Nginx Proxy Manager](#https-privado-com-nginx-proxy-manager) descreve como usar um proxy privado no Proxmox nessa topologia.
+O acesso à Web ocorre somente pela LAN ou, fora de casa, após entrar na VPN. Hermes roda no mesmo homelab e acessa MCP pela LAN; Discord é a única entrada externa indireta de comandos ao agente. Web, MCP e PostgreSQL não são publicados diretamente na internet. A única exceção é opcional: a rota `/api/webhooks/pluggy`, por Cloudflare Tunnel, descrita em [Webhook da Pluggy](pluggy-webhook.md). A seção [HTTPS privado com Nginx Proxy Manager](#https-privado-com-nginx-proxy-manager) descreve como usar um proxy privado no Proxmox nessa topologia.
 
 ## Pré-requisitos e preparação para build local
 
@@ -519,6 +519,7 @@ O Sandbox exige uma aplicação do Dashboard Pluggy, separada do Passport. Nela,
 | `PLUGGY_ENCRYPTION_KEY_VERSION` | Web | Versão positiva da chave. O padrão é 1. |
 | `PLUGGY_SYNC_TOKEN` | Web e arquivo restrito no host Hermes | Bearer de pelo menos 32 bytes para disparar a coleta. |
 | `PLUGGY_AGENT_API_TOKEN` | Web e MCP | Bearer distinto de pelo menos 32 bytes para as rotas privadas de revisão. |
+| `PLUGGY_WEBHOOK_TOKEN` | Web | Chave de 64 caracteres hexadecimais usada na URL do webhook. Em branco, a rota responde 404. Consulte [Webhook da Pluggy](pluggy-webhook.md). |
 | `PLUGGY_HERMES_BEARER_TOKEN` | MCP e perfil de conferência Hermes | Bearer distinto de pelo menos 32 bytes para `/mcp/pluggy`. |
 
 Deixe as variáveis opcionais em branco enquanto a integração estiver desativada. Para gerar a chave, use `node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))'` num terminal privado e guarde a saída em armazenamento restrito. Preserve uma cópia protegida da chave e da versão fora do dump do PostgreSQL para restauração. Para trocar a chave mestra, pause o job e a conferência, faça backup, atualize a chave e a versão no Web e cadastre novamente um Client Secret válido na interface. Confira a leitura dos itens antes de retomar. Se a rotação for revertida, restaure a chave e o envelope correspondente. A troca do Client Secret com a mesma chave mestra valida o novo par antes de salvá-lo.
