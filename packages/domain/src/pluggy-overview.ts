@@ -1,4 +1,5 @@
 import type { PluggySnapshot } from "@finance/contracts";
+import { isSettledPluggyMovement } from "./pluggy-reconciliation.js";
 
 export function summarizePluggyOverview(snapshot: Pick<PluggySnapshot, "from" | "to" | "accounts" | "connections">): NonNullable<PluggySnapshot["overview"]> {
   const excluded = new Set(snapshot.connections.filter(connection =>
@@ -12,7 +13,7 @@ export function summarizePluggyOverview(snapshot: Pick<PluggySnapshot, "from" | 
   for (const account of accounts) {
     for (const movement of account.transactions) {
       const day = movement.bookedOn ?? movement.occurredOn;
-      if (movement.status !== "posted" || !day || day < snapshot.from || day > snapshot.to) continue;
+      if (!isSettledPluggyMovement(movement) || !day || day < snapshot.from || day > snapshot.to) continue;
       const amount = BigInt(movement.amountMinor);
       const isExpense = movement.kind === "expense" || movement.kind === "credit_purchase" || movement.kind === "installment";
       const incoming = movement.kind === "income" && amount > 0n ? amount : 0n;

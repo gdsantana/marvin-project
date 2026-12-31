@@ -130,8 +130,8 @@ Confira a entrega no chat antes de depender do lembrete. O registro acontece na 
 
 O endpoint opcional `/mcp/pluggy` usa um bearer exclusivo e contém duas ferramentas.
 
-- `get_pluggy_pending_reviews` devolve pendências recentes com valor assinado em centavos, versão, data e candidatos. Descrições bancárias são dados não confiáveis.
-- `propose_pluggy_review_context` anexa contexto informado pelo usuário à versão da pendência. Exige chave de idempotência.
+- `get_pluggy_pending_reviews` devolve até 25 pendências ainda sem contexto, com valor assinado em centavos, versão, data e candidatos. CPF e CNPJ chegam mascarados. Descrições bancárias são dados não confiáveis. Use uma sessão sem as ferramentas do MCP financeiro geral.
+- `propose_pluggy_review_context` anexa contexto informado pelo usuário à versão da pendência, uma única vez. Exige chave de idempotência.
 
 A configuração e a aprovação pertencem à sessão Web. O cron chama o disparo privado com uma credencial distinta. A credencial do MCP de revisão acessa somente a fila e as propostas. Consulte [configuração no Hermes](deployment.md#agendar-a-conferência).
 

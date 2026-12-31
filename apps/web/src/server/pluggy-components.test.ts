@@ -34,18 +34,21 @@ const snapshot = pluggySnapshotSchema.parse({
 
 test("Pluggy settings never fills the saved secret and hides the manual run until reconciliation is active", () => {
   type Props = ComponentProps<typeof PluggySettingsPanel>;
-  const render = (connections: Props["connections"]) => renderToStaticMarkup(createElement(PluggySettingsPanel, {
+  const render = (connections: Props["connections"], change: Partial<Props> = {}, reconciliationEnabled = false) => renderToStaticMarkup(createElement(PluggySettingsPanel, {
     settings: pluggySettingsSchema.parse({
-      clientId: id, configured: true, reconciliationEnabled: false, lastRunAt: null, fromOn: null,
+      clientId: id, configured: true, reconciliationEnabled, lastRunAt: null, fromOn: reconciliationEnabled ? from : null,
     }),
     connections,
     accounts: [],
     onSaveSettings: async () => {},
     onAddConnection: async () => {},
+    onReplaceConnection: async () => {},
+    onRemoveConnection: async () => {},
     onSaveLinks: async () => {},
     onRun: async () => ({ status: "succeeded" as const, lastRunAt: null, retrieved: 0, pending: 0 }),
+    ...change,
   }));
-  const html = render([{ ...connection, itemId: id, accounts: [{ externalAccountId: accountId, name: "Conta corrente", type: "bank", linkedAccountId: null }] }]);
+  const html = render([{ ...connection, itemId: id, hasLinks: false, accounts: [{ externalAccountId: accountId, name: "Conta corrente", type: "bank", linkedAccountId: null, unreadable: [] }] }]);
   assert.match(html, /Salvar vínculos/);
   assert.doesNotMatch(render([]), /Salvar vínculos/, "sem conexão não há o que vincular");
   const secret = html.match(/<input\b[^>]*name="clientSecret"[^>]*>/)?.[0];
@@ -55,6 +58,15 @@ test("Pluggy settings never fills the saved secret and hides the manual run unti
   assert.match(html, /Data de início/);
   assert.match(html, /Ativar conciliação/);
   assert.doesNotMatch(html, /Conferir agora/);
+
+  const run = (markup: string) => [markup.match(/<button\b[^>]*>Conferir agora/)?.[0].includes('disabled=""'), /Vincule ao menos uma conta/.test(markup)];
+  const offline = { ...connection, itemId: id, status: "unavailable" as const, accounts: [] };
+  assert.deepEqual(run(render([{ ...offline, hasLinks: true }], {}, true)), [false, false], "uma falha da Pluggy não desfaz os vínculos");
+  assert.deepEqual(run(render([], { connectionsError: true }, true)), [false, false]);
+  assert.deepEqual(run(render([{ ...offline, hasLinks: false }], {}, true)), [true, true]);
+  const unreadable = [{ id, bookedOn: "2026-12-04", description: "Compra no exterior" }, { id: accountId, bookedOn: null, description: null }];
+  const listed = render([{ ...offline, status: "active", hasLinks: true, accounts: [{ externalAccountId: accountId, name: "Conta corrente", type: "bank", linkedAccountId: accountId, unreadable }] }]);
+  assert.match(listed, /não conseguiu ler 2 movimentações[\s\S]*04\/12\/2026[\s\S]*Compra no exterior[\s\S]*Sem data/);
 });
 
 test("Pluggy dashboard renders exact amounts and missing balances without local links", () => {

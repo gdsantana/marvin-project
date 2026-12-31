@@ -1,9 +1,9 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { idSchema, pluggyRangeSchema, pluggySettingsInputSchema } from "@finance/contracts";
+import { idSchema, pluggyRangeSchema, pluggySettingsInputSchema, type PluggyUnreadableMovement } from "@finance/contracts";
 import { z } from "zod";
 import {
-  accountsPageSchema, civilDate, itemSchema, normalizeAccount, normalizeItem, normalizeTransaction, transactionsPageSchema,
+  accountsPageSchema, civilDate, itemSchema, normalizeAccount, normalizeItem, normalizeTransaction, transactionSchema, transactionsPageSchema, unreadableMovement,
   type PluggyAccount, type PluggyItem, type PluggyTransaction,
 } from "./normalize";
 
@@ -30,16 +30,19 @@ const filterSchema = z.union([
 
 export type PluggyCredentials = z.infer<typeof credentialsSchema>;
 export type PluggyTransactionFilter = z.infer<typeof filterSchema>;
+/** `rejected` are movements the provider returned and Marvin could not interpret. They still exist at the bank. */
+export type PluggyTransactionList = { transactions: PluggyTransaction[]; rejected: PluggyUnreadableMovement[] };
 type ErrorCode = "invalid_request" | "invalid_response" | "unauthorized" | "forbidden" | "not_found"
-  | "unsupported_connector" | "rate_limited" | "unavailable" | "cancelled" | "limit_exceeded";
+  | "unsupported_connector" | "unverified_connector" | "rate_limited" | "unavailable" | "cancelled" | "limit_exceeded";
 
 const messages: Record<ErrorCode, string> = {
   invalid_request: "Parâmetros de consulta Pluggy inválidos.",
   invalid_response: "Resposta da Pluggy fora do formato esperado.",
-  unauthorized: "Credenciais Pluggy inválidas ou expiradas.",
-  forbidden: "A Pluggy não autorizou esta consulta.",
-  not_found: "A conexão ou os dados não foram encontrados na Pluggy.",
-  unsupported_connector: "A conexão não pertence ao Meu Pluggy.",
+  unauthorized: "Client ID ou Client Secret inválido ou expirado. Gere outro segredo no Pluggy Passport.",
+  forbidden: "A Pluggy não autorizou esta consulta. Confira se a conexão está disponível na API no Pluggy Passport.",
+  not_found: "A conexão não foi encontrada nesta aplicação. Confira o Item ID no Pluggy Passport.",
+  unsupported_connector: "Conexões Sandbox só funcionam no ambiente de desenvolvimento.",
+  unverified_connector: "A Pluggy não confirmou que esta conexão é de um banco real.",
   rate_limited: "A Pluggy limitou as consultas. Aguarde e tente novamente.",
   unavailable: "A Pluggy está indisponível. Tente novamente.",
   cancelled: "A consulta à Pluggy foi interrompida.",
@@ -51,6 +54,13 @@ export class PluggyClientError extends Error {
     super(messages[code]);
     this.name = "PluggyClientError";
   }
+}
+
+/** Connection status shown when its data could not be read. */
+export function pluggyErrorStatus(error: unknown) {
+  if (!(error instanceof PluggyClientError)) return "unavailable";
+  if (error.code === "unauthorized") return "unauthorized";
+  return error.code === "unverified_connector" || error.code === "unsupported_connector" ? "unverified" : "unavailable";
 }
 
 function validate<T>(schema: z.ZodType<T>, value: unknown, code: ErrorCode = "invalid_response"): T {
@@ -121,12 +131,8 @@ function cursorFrom(next: string, query: URLSearchParams): string {
   if (!next.startsWith("?") || next.includes("#")) throw failure;
   const received = new URLSearchParams(next);
   const cursor = received.get("after");
+  // The other filters may come back in another format. They are ignored: every page is requested with ours.
   if (!cursor || received.get("accountId") !== query.get("accountId")) throw failure;
-  const keys = new Set<string>();
-  for (const [key, value] of received) {
-    if (keys.has(key) || key !== "after" && query.get(key) !== value) throw failure;
-    keys.add(key);
-  }
   return cursor;
 }
 
@@ -156,15 +162,16 @@ export class PluggyClient {
     const result = validate(itemSchema, await this.get(credentials, `/items/${id}`, signal));
     if (result.id !== id) throw new PluggyClientError("invalid_response");
     const sandboxAllowed = this.env.NODE_ENV === "development" && this.env.PLUGGY_ALLOW_SANDBOX === "true";
-    if (result.connector.id !== 200 && !(sandboxAllowed && result.connector.isSandbox === true)) {
-      throw new PluggyClientError("unsupported_connector");
+    // Passport shares the bank connection itself. The credential already limits which items can be read.
+    if (!sandboxAllowed && result.connector?.isSandbox !== false) {
+      throw new PluggyClientError(result.connector?.isSandbox ? "unsupported_connector" : "unverified_connector");
     }
     return normalizeItem(result, this.now());
   }
 
   async listAccounts(credentials: PluggyCredentials, itemId: string, signal?: AbortSignal): Promise<PluggyAccount[]> {
     const id = validate(idSchema, itemId, "invalid_request");
-    const result = new Map<string, PluggyAccount>();
+    const result = new Map<string, PluggyAccount | null>();
     const boundedSignal = operationSignal(signal);
     for (let page = 1; page <= maxPages; page++) {
       const query = new URLSearchParams({ itemId: id, page: String(page) });
@@ -177,12 +184,12 @@ export class PluggyClient {
         if (account.itemId !== id || result.has(account.id)) throw new PluggyClientError("invalid_response");
         result.set(account.id, normalize(() => normalizeAccount(account)));
       }
-      if (page >= body.totalPages) return [...result.values()];
+      if (page >= body.totalPages) return [...result.values()].filter(account => account !== null);
     }
     throw new PluggyClientError("limit_exceeded");
   }
 
-  async listTransactions(credentials: PluggyCredentials, account: PluggyAccount, filter: PluggyTransactionFilter, signal?: AbortSignal): Promise<PluggyTransaction[]> {
+  async listTransactions(credentials: PluggyCredentials, account: PluggyAccount, filter: PluggyTransactionFilter, signal?: AbortSignal): Promise<PluggyTransactionList> {
     const id = validate(idSchema, account.externalAccountId, "invalid_request");
     const scope = validate(filterSchema, filter, "invalid_request");
     if (account.currency !== "BRL" || !["bank", "credit_card"].includes(account.type)) throw new PluggyClientError("invalid_request");
@@ -190,7 +197,8 @@ export class PluggyClient {
     const query = new URLSearchParams({ accountId: id });
     if ("from" in scope) {
       query.set("dateFrom", scope.from);
-      query.set("dateTo", scope.to);
+      // The API compares UTC instants. One extra day keeps movements made at night in São Paulo.
+      query.set("dateTo", new Date(Date.parse(scope.to) + 86_400_000).toISOString().slice(0, 10));
     } else if ("createdAtFrom" in scope) {
       query.set("createdAtFrom", scope.createdAtFrom);
     } else {
@@ -199,22 +207,25 @@ export class PluggyClient {
     const requestedIds = "ids" in scope ? new Set(scope.ids) : null;
     const seenCursors = new Set<string>();
     const result = new Map<string, PluggyTransaction>();
+    const rejected = new Map<string, PluggyUnreadableMovement>();
     const pageQuery = new URLSearchParams(query);
     for (let page = 0; page < maxPages; page++) {
       const body = validate(transactionsPageSchema, await this.get(credentials, `${transactionsPath}?${pageQuery}`, boundedSignal));
-      for (const tx of body.results) {
-        if (tx.accountId !== id || requestedIds && !requestedIds.has(tx.id) || result.has(tx.id)) {
-          throw new PluggyClientError("invalid_response");
+      for (const row of body.results) {
+        if (row.accountId !== id || requestedIds && !requestedIds.has(row.id)) throw new PluggyClientError("invalid_response");
+        const parsed = transactionSchema.safeParse(row);
+        try {
+          if (!parsed.success) throw new Error();
+          const date = civilDate(parsed.data.date);
+          if ("from" in scope && (date < scope.from || date > scope.to)) continue;
+          result.set(row.id, normalizeTransaction(parsed.data, account, this.now()));
+        } catch {
+          const unreadable = unreadableMovement(row);
+          if ("from" in scope && unreadable.bookedOn && (unreadable.bookedOn < scope.from || unreadable.bookedOn > scope.to)) continue;
+          rejected.set(row.id, unreadable);
         }
-        if ("from" in scope) {
-          const date = civilDate(tx.date);
-          if (date < scope.from || date > scope.to) continue;
-        } else if ("createdAtFrom" in scope && Date.parse(tx.createdAt) < Date.parse(scope.createdAtFrom)) {
-          throw new PluggyClientError("invalid_response");
-        }
-        result.set(tx.id, normalize(() => normalizeTransaction(tx, account)));
       }
-      if (body.next === null) return [...result.values()];
+      if (body.next === null) return { transactions: [...result.values()], rejected: [...rejected.values()].filter(row => !result.has(row.id)) };
       const cursor = cursorFrom(body.next, query);
       if (seenCursors.has(cursor)) throw new PluggyClientError("invalid_response");
       seenCursors.add(cursor);

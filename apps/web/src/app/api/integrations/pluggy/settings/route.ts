@@ -27,7 +27,9 @@ export async function PATCH(request: Request) {
     const { repository } = pluggyApplication();
     const previous = await repository.getSettings(userId);
     const clientId = update.clientId ?? previous?.clientId;
-    const reconciliationEnabled = update.reconciliationEnabled ?? previous?.reconciliationEnabled ?? false;
+    // Movements of the old application cannot be reviewed until its connections are replaced, so a new one starts paused.
+    const replaced = previous !== null && previous.clientId !== clientId;
+    const reconciliationEnabled = !replaced && (update.reconciliationEnabled ?? previous?.reconciliationEnabled ?? false);
     const fromOn = update.fromOn ?? previous?.fromOn ?? null;
     if (!clientId || ((!previous || clientId !== previous.clientId) && !update.clientSecret)) {
       throw new PluggyHttpError("VALIDATION_ERROR", "Informe o Client ID e uma nova chave.", 400);
@@ -40,12 +42,8 @@ export async function PATCH(request: Request) {
 
     let encryptedSecret = previous?.encryptedSecret;
     if (update.clientSecret) {
-      const credentials = { clientId, clientSecret: update.clientSecret };
-      await pluggyClient.validateCredentials(credentials, request.signal);
-      if (previous && clientId !== previous.clientId) {
-        const connections = await repository.listConnections(userId);
-        for (const connection of connections) await pluggyClient.getItem(credentials, connection.itemId, request.signal);
-      }
+      // Item IDs belong to one application, so the saved ones are not checked here. Each connection reports its own state.
+      await pluggyClient.validateCredentials({ clientId, clientSecret: update.clientSecret }, request.signal);
       encryptedSecret = encryptPluggySecret(update.clientSecret, { userId, clientId });
     }
     if (!encryptedSecret) throw new PluggyHttpError("VALIDATION_ERROR", "Informe uma chave da Pluggy.", 400);

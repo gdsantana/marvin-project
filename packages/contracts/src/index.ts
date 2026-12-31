@@ -464,6 +464,8 @@ export const pluggyReviewActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("defer") }).strict(),
   z.object({
     action: z.literal("create"),
+    /** Similar entries the user saw and states are other movements. Any other match still blocks the creation. */
+    separateFrom: z.array(idSchema).min(1).max(300).optional(),
     operation: z.discriminatedUnion("operation", [
       previewIncomeSchema.omit({ source: true, reviewStatus: true }).strict(),
       previewExpenseSchema.omit({ source: true, reviewStatus: true }).strict(),
@@ -471,6 +473,8 @@ export const pluggyReviewActionSchema = z.discriminatedUnion("action", [
     ]),
   }).strict(),
   z.object({ action: z.literal("correct"), operation: correctTransactionSchema.strict() }).strict(),
+  /** Refunds what is left of a card entry that does not match the bank. A card purchase cannot be corrected or cancelled. */
+  z.object({ action: z.literal("refund"), transactionId: idSchema }).strict(),
   z.object({ action: z.literal("replace"), operation: reverseTransactionSchema.strict() }).strict(),
 ]);
 

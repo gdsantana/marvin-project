@@ -528,13 +528,14 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
         {section === "settings" && authenticated && !localDemo && <PluggySettingsPanel
           settings={pluggy.settings} connections={pluggy.connections} accounts={references.accounts}
-          loading={pluggy.settingsLoading} error={pluggy.settingsError} onRetry={pluggy.refreshSettings}
+          loading={pluggy.settingsLoading} error={pluggy.settingsError} connectionsError={pluggy.connectionsError} onRetry={pluggy.refreshSettings}
           onSaveSettings={pluggy.saveSettings} onAddConnection={pluggy.addConnection}
+          onReplaceConnection={pluggy.replaceConnection} onRemoveConnection={pluggy.removeConnection}
           onSaveLinks={pluggy.saveLinks} onRun={pluggy.run}
         />}
         {section === "settings" && authenticated && pluggy.settings?.reconciliationEnabled && <PluggyReview
           csrf={csrf} authenticated={authenticated} accounts={references.accounts} categories={references.categories}
-          observationId={pluggyReviewId} onApplied={() => setReloadToken(value => value + 1)}
+          observationId={pluggyReviewId} revision={pluggy.configurationRevision} onApplied={() => setReloadToken(value => value + 1)}
         />}
         {showingPluggy && <PluggyDashboard from={reportFrom} to={reportTo} snapshot={pluggy.snapshot}
           loading={pluggy.snapshotLoading} error={pluggy.snapshotError} onRetry={pluggy.refreshSnapshot} />}

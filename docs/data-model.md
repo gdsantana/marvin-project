@@ -762,7 +762,17 @@ quando a compra e a dívida de abertura pertencem ao mesmo ciclo.
 
 A Visão geral consulta o extrato externo em memória, com origem e cobertura próprias. A configuração por usuário persiste o client ID, o segredo cifrado, a revisão, a data inicial e a habilitação da conferência. A chave de cifragem pertence ao runtime Web.
 
-A conferência tem tabelas próprias para conexões, vínculos, checkpoints, rodadas, observações e previews. As observações guardam o mínimo para explicar uma diferença e manter a idempotência. O vínculo com um lançamento exige uma decisão Web e um preview versionado. A decisão e a gravação financeira usam a mesma transação PostgreSQL. Reset financeiro remove a conferência e seus vínculos com o ledger, preservando as credenciais e conexões cadastradas.
+A conferência tem tabelas próprias para conexões, vínculos, checkpoints, rodadas, observações e previews. As observações guardam o mínimo para explicar uma diferença e manter a idempotência. O vínculo com um lançamento exige uma decisão Web e um preview versionado. A decisão e a gravação financeira usam a mesma transação PostgreSQL.
+
+- `provider_id` guarda o ID da instituição e reconhece a movimentação quando a Pluggy troca o ID dela.
+- `removed_at` na observação marca o que o banco deixou de informar. Na conexão, marca a remoção pela pessoa. Nenhum dos dois apaga linhas.
+- `linked_transaction_id` pode apontar para um lançamento de outra conta quando a conta bancária foi vinculada a outra conta do Marvin depois da revisão. Ele registra onde a movimentação foi lançada e impede um segundo lançamento até a pessoa decidir.
+- `pluggy_account_links.unreadable` guarda ID, data e descrição mascarada das movimentações que o Marvin não conseguiu interpretar.
+- `deferred_until` tira a pendência da fila até a data. Mudança de valor ou retirada pelo banco cancela o adiamento.
+- `(connection_id, external_account_id, linked_transaction_id)` é único. Em cada conta, um lançamento responde por uma só movimentação. Uma transferência pode ter uma em cada conta.
+- Mudança de valor, estorno do lançamento ou retirada pelo banco reabrem a pergunta. Outros detalhes são atualizados sem reabrir. A tabela completa está no [ADR 0025](adr/0025-pluggy-passport.md).
+
+Reset financeiro remove a conferência e seus vínculos com o ledger, preservando as credenciais e conexões cadastradas.
 
 ## 23. Reserva de emergência
 

@@ -31,6 +31,19 @@ export type PluggyReconciliationSuggestion = {
 };
 
 const simpleKinds = new Set<MovementKind>(["expense", "income", "credit_purchase"]);
+const linkableKinds: MovementKind[] = ["expense", "income", "credit_purchase", "transfer", "refund"];
+
+/** Entry kinds that can stand for a bank movement. A bill payment is a transfer in the ledger, and an installment never equals one entry. */
+export function localKindsForPluggy(kind: MovementKind): MovementKind[] {
+  if (kind === "unknown") return linkableKinds;
+  if (kind === "statement_payment") return ["transfer"];
+  return linkableKinds.includes(kind) ? [kind] : [];
+}
+
+/** The movement already happened, so it can be reconciled. */
+export function isSettledPluggyMovement({ status }: Pick<PluggySnapshotTransaction, "status">) {
+  return status === "posted" || status === "open_bill";
+}
 const millisPerDay = 86_400_000;
 
 function sameText(left?: string | null, right?: string | null) {
@@ -41,14 +54,14 @@ function compare(external: PluggyReconciliationInput, local: LocalPluggyTransact
   const transaction = external.transaction;
   const referenceDay = transaction.occurredOn ?? transaction.bookedOn;
   if (!local.active || local.accountId !== external.accountId
-    || (transaction.kind !== "unknown" && local.kind !== transaction.kind) || !referenceDay) return null;
+    || !localKindsForPluggy(transaction.kind).includes(local.kind) || !referenceDay) return null;
   const externalAmount = BigInt(transaction.amountMinor);
   const localAmount = BigInt(local.amountMinor);
   if (externalAmount === 0n || localAmount === 0n || (externalAmount > 0n) !== (localAmount > 0n)) return null;
   const days = Math.abs(Date.parse(referenceDay) - Date.parse(local.occurredOn)) / millisPerDay;
   if (!Number.isFinite(days) || days > 3) return null;
   const exactAmount = externalAmount === localAmount;
-  if (transaction.kind === "unknown" && !exactAmount) return null;
+  if (!simpleKinds.has(transaction.kind) && !exactAmount) return null;
   const sameMerchant = sameText(transaction.merchant, local.merchant);
   const sameDescription = sameText(transaction.description, local.description);
   if (!exactAmount && !sameMerchant && !sameDescription) return null;
@@ -91,7 +104,7 @@ export function suggestPluggyReconciliations(
 ): PluggyReconciliationSuggestion[] {
   const localByDate = new Map<string, LocalPluggyTransaction[]>();
   for (const local of localTransactions) {
-    if (!local.active || !simpleKinds.has(local.kind)) continue;
+    if (!local.active) continue;
     const key = `${local.accountId}:${local.kind}:${local.occurredOn}`;
     const rows = localByDate.get(key) ?? [];
     rows.push(local);
@@ -101,12 +114,12 @@ export function suggestPluggyReconciliations(
   const candidatesByObservation = observations.map((observation, index) => {
     const { accountId, transaction } = observation;
     const date = transaction.occurredOn ?? transaction.bookedOn;
-    if ((!simpleKinds.has(transaction.kind) && transaction.kind !== "unknown") || transaction.status !== "posted" || !date) return [];
+    const kinds = localKindsForPluggy(transaction.kind);
+    if (!kinds.length || !isSettledPluggyMovement(transaction) || !date) return [];
     const referenceTime = Date.parse(date);
     if (!Number.isFinite(referenceTime)) return [];
     const candidates = Array.from({ length: 7 }, (_, offset) => {
       const day = new Date(referenceTime + (offset - 3) * millisPerDay).toISOString().split("T")[0];
-      const kinds = transaction.kind === "unknown" ? [...simpleKinds] : [transaction.kind];
       return kinds.flatMap(kind => localByDate.get(`${accountId}:${kind}:${day}`) ?? []);
     }).flat().flatMap(transaction => {
       const candidate = compare(observation, transaction);
@@ -121,10 +134,10 @@ export function suggestPluggyReconciliations(
 
   return observations.map(({ transaction }, index) => {
     const candidates = candidatesByObservation[index] ?? [];
-    if (transaction.kind === "unknown" && candidates.length) {
+    if (!simpleKinds.has(transaction.kind) && candidates.length) {
       return { state: "possible_duplicate", candidates, recommendation: "review" };
     }
-    if (!simpleKinds.has(transaction.kind) || transaction.status !== "posted" || !(transaction.occurredOn ?? transaction.bookedOn)) {
+    if (!simpleKinds.has(transaction.kind) || !isSettledPluggyMovement(transaction) || !(transaction.occurredOn ?? transaction.bookedOn)) {
       return { state: "unmatched", candidates, recommendation: "review" };
     }
     const best = candidates[0];

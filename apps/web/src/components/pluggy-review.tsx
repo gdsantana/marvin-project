@@ -24,6 +24,8 @@ export type PluggyReviewProps = {
   accounts: readonly Pick<AccountOption, "id" | "name" | "type" | "isArchived">[];
   categories: readonly CategoryOption[];
   observationId?: string | null;
+  /** Changes when a run, a link or a connection may have changed the queue. */
+  revision?: number;
   onApplied?: () => void | Promise<void>;
 };
 
@@ -54,13 +56,14 @@ const observationLabels: Record<Observation["state"], string> = {
 const decisionLabels: Record<ReviewPreview["decision"]["action"], string> = {
   link: "Vincular a lançamento existente",
   reject: "Descartar pendência",
-  defer: "Adiar revisão",
+  defer: "Adiar por 7 dias",
   create: "Criar lançamento",
   correct: "Corrigir lançamento",
+  refund: "Estornar lançamento no Marvin",
   replace: "Substituir lançamento",
 };
 
-export function PluggyReview({ csrf, authenticated, accounts, categories, observationId, onApplied }: PluggyReviewProps) {
+export function PluggyReview({ csrf, authenticated, accounts, categories, observationId, revision, onApplied }: PluggyReviewProps) {
   const id = useId();
   const confirmation = useRef<HTMLHeadingElement>(null);
   const selector = useRef<HTMLSelectElement>(null);
@@ -86,7 +89,7 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
       if (!controller.signal.aborted) setLastFetchError(true);
     });
     return () => controller.abort();
-  }, [authenticated, refresh]);
+  }, [authenticated, refresh, revision]);
 
   useEffect(() => {
     if (!preview || !confirmation.current) return;
@@ -96,6 +99,7 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
 
   const pending = queue?.observations.filter(observation => observation.state !== "resolved") ?? [];
   const observation = pending.find(item => item.id === (selectedId ?? observationId)) ?? pending[0];
+  const creditCard = accounts.find(account => account.id === observation?.accountId)?.type === "credit_card";
   const activePreview = preview?.observationId === observation?.id && preview?.observationVersion === observation?.version ? preview : null;
   const canReview = Boolean(queue?.enabled && csrf) && !lastFetchError;
 
@@ -119,9 +123,10 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
         body: JSON.stringify(input.data),
       });
       if (response.status === 409) {
+        const message = z.object({ error: z.object({ message: z.string() }) }).safeParse(await response.json().catch(() => null));
         setQueue(null);
         setRefresh(value => value + 1);
-        setNotice({ text: "A pendência mudou. Confira os dados atualizados.", error: true });
+        setNotice({ text: message.data?.error.message ?? "A pendência mudou. Confira os dados atualizados.", error: true });
         return;
       }
       if (!response.ok) throw new Error();
@@ -177,7 +182,7 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
     setPreview(null);
     setQueue(null);
     setRefresh(value => value + 1);
-    setNotice({ text: activePreview.decision.action === "create" ? "Lançamento registrado." : "Decisão registrada.", error: false });
+    setNotice({ text: appliedNotice(activePreview.decision.action, observation?.removedAt ?? null), error: false });
     try {
       await onApplied?.();
     } catch {
@@ -214,7 +219,7 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
             </NativeSelectOption>)}
           </NativeSelect>
         </div>
-        <ObservationDetails observation={observation} accountName={accounts.find(account => account.id === observation.accountId)?.name} />
+        <ObservationDetails observation={observation} creditCard={creditCard} accountName={accounts.find(account => account.id === observation.accountId)?.name} />
         {activePreview ? <PluggyReviewPreviewPanel preview={activePreview} candidates={observation.candidates} accounts={accounts}
           categories={categories} headingRef={confirmation} canConfirm={canReview} pending={busy === "commit"}
           onConfirm={() => void applyDecision()} onBack={() => {
@@ -234,19 +239,28 @@ export function PluggyReview({ csrf, authenticated, accounts, categories, observ
                     {candidate.reasons.map((reason, index) => <li key={index} className="break-words">{reason}</li>)}
                   </ul>}
                 </div>
-                <Button type="button" className="justify-self-start" variant="outline" disabled={!canReview || busy !== null}
+                {candidate.amountMinor !== observation.amountMinor ? creditCard ? <div className="grid justify-items-start gap-2">
+                  <p className="text-sm text-muted-foreground">O valor é diferente. Se for a mesma compra, estorne este lançamento e crie outro com o valor do banco.</p>
+                  <Button type="button" variant="outline" disabled={!canReview || busy !== null} aria-label={`Estornar ${candidate.description}`}
+                    onClick={() => void requestPreview({ action: "refund", transactionId: candidate.transactionId })}>Estornar lançamento</Button>
+                </div> : <p className="text-sm text-muted-foreground">
+                  O valor é diferente. Se for a mesma movimentação, cancele o lançamento em Transações e crie outro com o valor do banco.
+                </p> : <Button type="button" className="justify-self-start" variant="outline" disabled={!canReview || busy !== null}
                   aria-label={`Revisar vínculo com ${candidate.description}`}
                   onClick={() => void requestPreview({ action: "link", transactionId: candidate.transactionId })}>
                   Revisar vínculo
-                </Button>
+                </Button>}
               </li>)}
             </ul>
           </section>}
           <CreateReviewForm key={`${observation.id}-${observation.version}`} observation={observation} categories={categories}
+            creditCard={creditCard}
             disabled={!canReview || busy !== null} onPreview={decision => void requestPreview(decision)} />
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={!canReview || busy !== null} onClick={() => void requestPreview({ action: "defer" })}>Adiar revisão</Button>
-            <Button type="button" variant="outline" disabled={!canReview || busy !== null} onClick={() => void requestPreview({ action: "reject" })}>Descartar pendência</Button>
+            {creditCard && observation.linkedTransactionId && <Button type="button" variant="outline" disabled={!canReview || busy !== null}
+              onClick={() => void requestPreview({ action: "refund", transactionId: observation.linkedTransactionId! })}>Estornar lançamento</Button>}
+            <Button type="button" variant="outline" disabled={!canReview || busy !== null} onClick={() => void requestPreview({ action: "defer" })}>Adiar por 7 dias</Button>
+            <Button type="button" variant="outline" disabled={!canReview || busy !== null} onClick={() => void requestPreview({ action: "reject" })}>{observation.linkedTransactionId ? "Encerrar sem alterar" : "Descartar pendência"}</Button>
             {busy === "preview" && <span role="status" className="self-center text-sm text-muted-foreground">Preparando prévia…</span>}
           </div>
         </>}
@@ -282,6 +296,9 @@ export function PluggyReviewPreviewPanel({ preview, candidates, accounts, catego
       <p className="break-words">{decision.operation.description}</p>
       <p>Data do lançamento <time dateTime={decision.operation.occurredOn}>{formatDate(decision.operation.occurredOn)}</time></p>
     </div>}
+    {decision.action === "refund" && <p className="text-sm text-muted-foreground">{impact
+      ? "O estorno entra na fatura atual e não pode ser desfeito. A compra original continua no histórico."
+      : "O lançamento já corresponde a outra movimentação. Ele não será alterado, e esta movimentação volta para a revisão."}</p>}
     {impact && <>
       <dl className="grid gap-2 text-sm">
         {impact.entries.map((entry, index) => <div key={`${entry.accountId}-${index}`} className="flex min-w-0 flex-wrap justify-between gap-x-3">
@@ -306,7 +323,21 @@ export function PluggyReviewPreviewPanel({ preview, candidates, accounts, catego
   </section>;
 }
 
-function ObservationDetails({ observation, accountName }: { observation: Observation; accountName?: string }) {
+function appliedNotice(action: ReviewPreview["decision"]["action"], removedAt: string | null) {
+  if (action === "create") return "Lançamento registrado.";
+  if (action !== "refund") return "Decisão registrada.";
+  return removedAt ? "Decisão registrada." : "Decisão registrada. Crie um lançamento com o valor do banco.";
+}
+
+function linkedHint(removed: boolean, creditCard: boolean) {
+  if (removed) return `O banco retirou esta movimentação, mas o lançamento vinculado continua no Marvin. ${creditCard
+    ? "Se a compra não existiu, estorne o lançamento." : "Se ela não existiu, cancele o lançamento em Transações."}`;
+  return `O valor ou a conta não corresponde ao lançamento vinculado. ${creditCard
+    ? "Compras no crédito não têm o valor corrigido. Estorne o lançamento e crie outro com o valor do banco."
+    : "Cancele o lançamento em Transações, execute Conferir agora e crie outro com os dados do banco."}`;
+}
+
+function ObservationDetails({ observation, accountName, creditCard }: { observation: Observation; accountName?: string; creditCard: boolean }) {
   const date = observation.occurredOn ?? observation.bookedOn;
   return <div className="grid gap-2 border-t pt-3">
     <div className="flex min-w-0 flex-wrap justify-between gap-x-3 gap-y-1">
@@ -318,6 +349,10 @@ function ObservationDetails({ observation, accountName }: { observation: Observa
       {date && <><time dateTime={date}>{formatDate(date)}</time> · </>}
       {observationLabels[observation.state]}
     </p>
+    {observation.linkedTransactionId && <p className="text-sm">{linkedHint(observation.removedAt !== null, creditCard)}</p>}
+    {observation.status === "open_bill" && <p className="text-sm text-muted-foreground">Compra em fatura aberta.</p>}
+    {observation.status === "unknown" && <p className="text-sm text-muted-foreground">O banco não confirmou a situação desta movimentação. Ela será conferida na próxima coleta.</p>}
+    {observation.status === "pending" && <p className="text-sm text-muted-foreground">O banco ainda não confirmou esta movimentação.</p>}
     {observation.proposalContext && <div className="grid gap-0.5 rounded-lg bg-muted px-3 py-2 text-sm">
       <p className="font-medium">Contexto sugerido pelo Hermes</p>
       <p className="whitespace-pre-wrap break-words">{observation.proposalContext}</p>
@@ -325,21 +360,30 @@ function ObservationDetails({ observation, accountName }: { observation: Observa
   </div>;
 }
 
-function CreateReviewForm({ observation, categories, disabled, onPreview }: {
+function CreateReviewForm({ observation, categories, creditCard, disabled, onPreview }: {
   observation: Observation;
+  creditCard: boolean;
   categories: readonly CategoryOption[];
   disabled: boolean;
   onPreview: (decision: ReviewRequest["decision"]) => void;
 }) {
   const id = useId();
-  if (observation.status !== "posted" || (observation.kind !== "income" && observation.kind !== "expense" && observation.kind !== "credit_purchase")) return null;
-  const kind = observation.kind;
-  const occurredOn = observation.occurredOn ?? observation.bookedOn;
-  if (!occurredOn || observation.candidates.length > 0) return null;
   const amount = BigInt(observation.amountMinor);
+  const unknown = observation.kind === "unknown";
+  const kind = !unknown ? observation.kind : creditCard ? "credit_purchase" : amount > 0n ? "income" : "expense";
+  if (observation.linkedTransactionId || (observation.status !== "posted" && observation.status !== "open_bill")) return null;
+  if (kind !== "income" && kind !== "expense" && kind !== "credit_purchase") {
+    return observation.candidates.length > 0 ? null : <p className="text-sm text-muted-foreground">{kind === "installment"
+      ? "Parcelas não são vinculadas à compra parcelada. Confira se a compra está em Transações e descarte esta pendência."
+      : "Registre em Transações e execute Conferir agora para vincular."}</p>;
+  }
+  const occurredOn = observation.occurredOn ?? observation.bookedOn;
+  if (!occurredOn) return null;
   if ((kind === "income" && amount <= 0n) || (kind !== "income" && amount >= 0n)) return null;
   const amountMinor = (amount < 0n ? -amount : amount).toString();
   const fixedDate = occurredOn;
+  const separate = observation.candidates.length > 0 ? { separateFrom: observation.candidates.map(candidate => candidate.transactionId) } : {};
+  const postedOn = observation.bookedOn && observation.bookedOn >= occurredOn ? observation.bookedOn : null;
 
   function prepare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -348,11 +392,11 @@ function CreateReviewForm({ observation, categories, disabled, onPreview }: {
     const categoryId = String(fields.get("categoryId") ?? "") || null;
     const metadata = {
       occurredOn: fixedDate,
-      postedOn: observation.bookedOn,
+      postedOn,
       description: String(fields.get("description") ?? ""),
     };
     if (kind === "credit_purchase") {
-      onPreview({ action: "create", operation: {
+      onPreview({ action: "create", ...separate, operation: {
         ...metadata, operation: "credit_purchase", cardAccountId: observation.accountId,
         totalAmountMinor: amountMinor, installmentCount: 1, allocations: [{ categoryId, amountMinor }],
       } });
@@ -361,7 +405,7 @@ function CreateReviewForm({ observation, categories, disabled, onPreview }: {
     const payment = z.enum(["pix", "debit", "bank_transfer", "other"]).safeParse(fields.get("paymentMethod"));
     if (!payment.success) return;
     const paymentMethod = payment.data;
-    onPreview({ action: "create", operation: kind === "income"
+    onPreview({ action: "create", ...separate, operation: kind === "income"
       ? { ...metadata, operation: "income", accountId: observation.accountId, amountMinor, categoryId, paymentMethod }
       : { ...metadata, operation: "expense", accountId: observation.accountId, amountMinor, paymentMethod, allocations: [{ categoryId, amountMinor }] } });
   }
@@ -370,7 +414,11 @@ function CreateReviewForm({ observation, categories, disabled, onPreview }: {
   const allCategories = [...categories];
   const categoryOptions = allCategories.filter(category => category.type === categoryType && !category.isArchived);
   return <details className="border-t pt-2">
-    <summary className="min-h-11 cursor-pointer py-2.5 font-medium">Criar lançamento</summary>
+    <summary className="min-h-11 cursor-pointer py-2.5 font-medium">{observation.candidates.length > 0 ? "É outra movimentação? Criar lançamento separado" : "Criar lançamento"}</summary>
+    {unknown && <p className="pb-3 text-sm text-muted-foreground">
+      O banco não informou o tipo. Continue somente se for {kind === "income" ? "uma receita" : "uma despesa"}. Transferência entre suas contas,
+      pagamento de fatura e estorno devem ser registrados em Transações e vinculados na próxima conferência.
+    </p>}
     <form method="post" className="grid gap-3" onSubmit={prepare}>
       <div className="grid gap-2">
         <Label htmlFor={`${id}-description`}>Descrição</Label>
