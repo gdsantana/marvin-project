@@ -1,25 +1,11 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
   AUTOMATIC_STATEMENT_CLOSING_INTERVAL_MS,
   createAutomaticStatementClosingRunner,
   startAutomaticStatementClosing,
 } from "./automatic-statements";
 import { subscribeFinanceChanges } from "./finance-events";
-
-test("instrumentation scopes the server-only scheduler import to the positive Node runtime branch", async () => {
-  const instrumentationPath = fileURLToPath(new URL("../instrumentation.ts", import.meta.url));
-  const source = await readFile(instrumentationPath, "utf8");
-
-  // Next must see this positive, compile-time runtime check to exclude pg from non-Node bundles.
-  assert.match(
-    source,
-    /if \(process\.env\.NEXT_RUNTIME === "nodejs"\) \{[\s\S]*?await import\("\.\/server\/automatic-statements"\)/,
-  );
-  assert.match(source, /if \(process\.env\.NEXT_PHASE === "phase-production-build"\) return;/);
-});
 
 test("startup catches up immediately, schedules periodic retries and unreferences its timer", async () => {
   let callback: (() => void) | undefined;

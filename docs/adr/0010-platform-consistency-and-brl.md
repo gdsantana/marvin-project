@@ -30,4 +30,4 @@ O estado persistido da fatura controla fechamento, enquanto o detalhe apresenta 
 
 Evidências atuais e limites operacionais estão em [verification.md](../verification.md). Rever BRL-only somente mediante necessidade explícita de outra moeda e definição de escala; rever consulta integral do histórico quando medições justificarem paginação/limites adicionais no adapter de relatórios.
 
-Relacionado: ADRs 0004, 0005, 0006 e 0007; [auditoria inicial](../platform-audit-2026-10-31.md).
+Relacionado: ADRs 0004, 0005, 0006 e 0007; [auditoria inicial](../platform-audit-2026-10-31.md). A leitura integral do histórico foi revista no [ADR 0023](0023-bulk-reads-and-combined-endpoints.md).

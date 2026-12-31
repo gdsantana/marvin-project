@@ -13,6 +13,24 @@ export function canPayStatement(statement: StatementOption) {
   return statement.status !== "open" && statement.status !== "paid" && BigInt(statement.remainingMinor ?? "0") > 0n;
 }
 
+/** Statements that need attention now: every closed one and the current open one of each card. */
+export function dueStatements<T extends Pick<StatementOption, "cardAccountId" | "dueOn" | "status">>(statements: T[]) {
+  const current = new Map<string, T>();
+  for (const statement of statements) {
+    if (statement.status !== "open") continue;
+    const earliest = current.get(statement.cardAccountId);
+    if (!earliest || statement.dueOn < earliest.dueOn) current.set(statement.cardAccountId, statement);
+  }
+  return statements.filter(statement => statement.status !== "open" || current.get(statement.cardAccountId) === statement);
+}
+
+export function accountTypeLabel(type: string) {
+  const labels: Record<string, string> = {
+    checking: "Conta corrente", savings: "Poupança", cash: "Dinheiro", investment: "Conta de investimento", credit_card: "Cartão de crédito",
+  };
+  return labels[type] ?? "Conta";
+}
+
 export function openingDebtMoveTargets(statements: StatementOption[], source: StatementOption) {
   return statements.filter(statement => statement.cardAccountId === source.cardAccountId && statement.paidMinor === "0"
     && source.closingOn && statement.closingOn && statement.closingOn < source.closingOn);
@@ -26,12 +44,12 @@ export function openingDebtCards({ accounts, statements, openingDebtTargets = []
 
 export const actionLabels: Record<Action, string> = {
   allocateOpeningDebt: "Vínculo da dívida inicial",
-  correctOpeningBalance: "Corrigir saldo inicial", institution: "Nova instituição", account: "Nova conta ou cartão", configureCard: "Configurar cartão", category: "Nova categoria", income: "Registrar receita", expense: "Registrar despesa", transfer: "Transferir entre contas", purchase: "Compra no cartão de crédito", cashback: "Registrar cashback", refund: "Registrar reembolso", statementAdjustment: "Ajustar fatura", payment: "Pagar fatura", close: "Fechar fatura", forecast: "Nova previsão de despesa", realizeForecast: "Realizar previsão", cancelForecast: "Cancelar previsão", correct: "Corrigir lançamento", reverse: "Cancelar lançamento",
+  correctOpeningBalance: "Corrigir saldo inicial", institution: "Nova instituição", account: "Nova conta ou cartão", configureCard: "Configurar cartão", category: "Nova categoria", income: "Registrar receita", expense: "Registrar despesa", transfer: "Transferir entre contas", purchase: "Compra no cartão de crédito", cashback: "Registrar cashback", refund: "Registrar reembolso", statementAdjustment: "Ajustar fatura", payment: "Pagar fatura", close: "Fechar fatura", forecast: "Nova despesa prevista", realizeForecast: "Marcar como paga", cancelForecast: "Cancelar despesa prevista", correct: "Corrigir lançamento", reverse: "Cancelar lançamento",
 };
 export const primaryActionGroups: { label: string; actions: Action[] }[] = [
   { label: "Transações", actions: ["income", "expense", "transfer", "purchase", "cashback", "refund"] },
   { label: "Faturas", actions: ["payment", "statementAdjustment", "close"] },
-  { label: "Previsões", actions: ["forecast"] },
+  { label: "Despesas previstas", actions: ["forecast"] },
 ];
 export const primaryActions = primaryActionGroups.flatMap(group => group.actions);
 

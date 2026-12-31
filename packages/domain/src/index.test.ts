@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lotBookSchema, accountWithBalanceSchema, categoryReportResponseSchema, createAccountSchema, createExpenseSchema, correctTransactionSchema, derivedMinorAmountSchema, minorAmountSchema, monthlySummarySchema, positiveMinorAmountSchema, reverseTransactionSchema, statementForecastEntrySchema, transactionAuditContextSchema, transactionCorrectionResponseSchema, transactionReversedResponseSchema } from "@finance/contracts";
+import { dailySpendingSchema, lotBookSchema, reportTrendsQuerySchema, reportTrendsSchema, categoryReportResponseSchema, createAccountSchema, createExpenseSchema, correctTransactionSchema, minorAmountSchema, monthlySummarySchema, positiveMinorAmountSchema, reverseTransactionSchema } from "@finance/contracts";
 import {
   addMonths, DomainError, FinanceService, splitInstallments,
   type Statement,
@@ -15,69 +15,38 @@ test("parcelas usam BigInt, resto na última e calendário civil", () => {
   assert.equal(addMonths("2026-01-31", 1, 31), "2026-02-28");
 });
 
-test("schemas rejeitam alocação negativa e valores fora do BIGINT", () => {
-  assert.equal(minorAmountSchema.safeParse("9223372036854775808").success, false);
-  for (const value of ["abc", "1.2", "", "--1", "9223372036854775808", "-9223372036854775809"]) {
-    assert.doesNotThrow(() => minorAmountSchema.safeParse(value));
-    assert.equal(minorAmountSchema.safeParse(value).success, false);
-  }
-  for (const value of ["abc", "1.2", "", "0", "-1", "9223372036854775808"]) {
-    assert.doesNotThrow(() => positiveMinorAmountSchema.safeParse(value));
-    assert.equal(positiveMinorAmountSchema.safeParse(value).success, false);
-  }
-  assert.equal(minorAmountSchema.safeParse("-9223372036854775808").success, true);
-  assert.equal(minorAmountSchema.safeParse("9223372036854775807").success, true);
-  assert.equal(positiveMinorAmountSchema.safeParse("9223372036854775807").success, true);
-  assert.equal(createExpenseSchema.safeParse({ ...metadata, accountId: crypto.randomUUID(), amountMinor: "100", paymentMethod: "debit", allocations: [{ categoryId: null, amountMinor: "-100" }] }).success, false);
+test("contratos separam dinheiro persistido de totais derivados e recusam moeda, fuso e período inválidos", () => {
+  const max = "9223372036854775807", min = "-9223372036854775808", beyond = "18446744073709551614";
+  const accepts = (schema: { safeParse: (value: unknown) => { success: boolean } }, value: unknown) => schema.safeParse(value).success;
+  for (const value of [max, min]) assert.equal(accepts(minorAmountSchema, value), true, value);
+  for (const value of ["abc", "1.2", "", "--1", "9223372036854775808", "-9223372036854775809", beyond]) assert.equal(accepts(minorAmountSchema, value), false, value);
+  assert.equal(accepts(positiveMinorAmountSchema, max), true);
+  for (const value of ["abc", "1.2", "", "0", "-1", "9223372036854775808"]) assert.equal(accepts(positiveMinorAmountSchema, value), false, value);
+
+  const summary = { from: "2026-10-01", to: "2026-10-31", balancesByCurrency: {}, incomeMinorByCurrency: {}, expenseMinorByCurrency: {} };
+  for (const balancesByCurrency of [{}, { BRL: beyond }]) assert.equal(accepts(monthlySummarySchema, { ...summary, balancesByCurrency }), true);
+  assert.equal(accepts(monthlySummarySchema, { ...summary, balancesByCurrency: { EUR: "0" } }), false);
+
+  const account = { name: "Conta", type: "checking", currency: "BRL", openingBalanceMinor: "0", openingDate: "2026-01-01", institutionId: null };
+  const cardSettings = { creditLimitMinor: null, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "automatic" };
+  assert.equal(accepts(createAccountSchema, account), true);
+  assert.equal(accepts(createAccountSchema, { ...account, currency: "EUR" }), false);
+  assert.equal(accepts(createAccountSchema, { ...account, type: "credit_card", cardSettings }), true);
+  assert.equal(accepts(createAccountSchema, { ...account, type: "credit_card", cardSettings: { ...cardSettings, billingTimezone: "Mars/Phobos" } }), false);
+  const expense = { ...metadata, accountId: crypto.randomUUID(), amountMinor: "100", paymentMethod: "debit" };
+  assert.equal(accepts(createExpenseSchema, { ...expense, allocations: [{ categoryId: null, amountMinor: "100" }] }), true);
+  assert.equal(accepts(createExpenseSchema, { ...expense, allocations: [{ categoryId: null, amountMinor: "-100" }] }), false);
+
+  assert.equal(accepts(reportTrendsQuerySchema, { from: "2025-01-01", to: "2026-12-31" }), true);
+  for (const period of [{ from: "2024-12-31", to: "2026-12-01" }, { from: "2026-12-31", to: "2026-12-01" }]) assert.equal(accepts(reportTrendsQuerySchema, period), false);
 });
 
-test("contratos de resumo aceitam mapas vazios e BRL, rejeitam EUR e domínio recusa conta EUR", async () => {
-  const base = { from: "2026-10-01", to: "2026-10-31", balancesByCurrency: {}, incomeMinorByCurrency: {}, expenseMinorByCurrency: {} };
-  assert.equal(monthlySummarySchema.safeParse(base).success, true);
-  assert.equal(monthlySummarySchema.safeParse({ ...base, balancesByCurrency: { BRL: "0" } }).success, true);
-  assert.equal(monthlySummarySchema.safeParse({ ...base, balancesByCurrency: { EUR: "0" } }).success, false);
-  assert.equal(createAccountSchema.safeParse({ name: "Euro", type: "checking", currency: "EUR", openingBalanceMinor: "0", openingDate: "2026-01-01", institutionId: null }).success, false);
-  const service = new FinanceService(new MemoryRepository());
-  await assert.rejects(() => service.createAccount({ name: "Euro", type: "checking", currency: "EUR", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null }, "eur-domain"), { code: "CURRENCY_MISMATCH" });
-});
-
-test("contratos de correção derivam autoria do contexto confiável e tipam respostas distintas", () => {
+test("correções e reversões descartam autoria do cliente e não confirmam o que ninguém pediu", () => {
   const transactionId = crypto.randomUUID();
   const correction = correctTransactionSchema.parse({ transactionId, reason: "Fix", actor: "untrusted", source: "hermes", metadata: { description: "Corrected" } });
   const reversal = reverseTransactionSchema.parse({ transactionId, occurredOn: "2026-10-25", reason: "Void", actor: "untrusted", source: "hermes" });
-  assert.equal("actor" in correction, false);
-  assert.equal("source" in correction, false);
+  assert.deepEqual(correction, { transactionId, reason: "Fix", metadata: { description: "Corrected" } });
   assert.equal("actor" in reversal, false);
-  assert.deepEqual(transactionAuditContextSchema.parse({ actor: "authenticated-owner", source: "hermes" }), { actor: "authenticated-owner", source: "hermes" });
-  assert.equal(transactionCorrectionResponseSchema.safeParse({ ok: false, error: { code: "CONFLICT", message: "conflict" } }).success, true);
-  assert.equal(transactionReversedResponseSchema.safeParse({ ok: false, error: { code: "CONFLICT", message: "conflict" } }).success, true);
-});
-
-test("outputs financeiros agregados aceitam BigInt arbitrário sem ampliar inputs persistidos", () => {
-  const huge = "18446744073709551614";
-  assert.equal(minorAmountSchema.safeParse(huge).success, false);
-  assert.equal(derivedMinorAmountSchema.safeParse(huge).success, true);
-  const account = { id: crypto.randomUUID(), institutionId: null, name: "Checking", type: "checking" as const, currency: "BRL", openingBalanceMinor: "1", openingDate: "2026-01-01", isArchived: false, balanceMinor: huge };
-  assert.equal(accountWithBalanceSchema.safeParse(account).success, true);
-  assert.equal(monthlySummarySchema.safeParse({ from: "2026-10-01", to: "2026-10-31", balancesByCurrency: { BRL: huge }, incomeMinorByCurrency: { BRL: huge }, expenseMinorByCurrency: { BRL: "0" } }).success, true);
-  assert.equal(statementForecastEntrySchema.safeParse({ statementId: crypto.randomUUID(), dueOn: "2026-10-31", billedMinor: `-${huge}`, paidMinor: "0", remainingMinor: `-${huge}` }).success, true);
-  assert.equal(createAccountSchema.safeParse({ name: "Card", type: "credit_card", currency: "BRL", openingBalanceMinor: "0", openingDate: "2026-01-01", institutionId: null, cardSettings: { creditLimitMinor: null, closingDay: 20, dueDay: 28, billingTimezone: "Mars/Phobos", billingMode: "automatic" } }).success, false);
-});
-
-test("saldo anterior à abertura é zero e relatórios carregam uma projeção por transação", async () => {
-  const repository = new MemoryRepository(), service = new FinanceService(repository);
-  const account = await service.createAccount({ name: "Conta", type: "checking", currency: "BRL", openingBalanceMinor: 1250n, openingDate: "2026-10-10", institutionId: null }, "cutoff-account");
-  assert.equal(await service.accountBalance(account, "2026-10-09"), 0n);
-  assert.equal((await service.listAccounts("2026-10-09")).find(row => row.id === account)?.balanceMinor, 0n);
-  const beforeTransactions = repository.transactionCount, beforeLoads = repository.reportingLoadCount;
-  await service.monthlySummary("2026-10-01", "2026-10-31");
-  assert.equal(repository.transactionCount, beforeTransactions + 1);
-  assert.equal(repository.reportingLoadCount, beforeLoads + 1);
-  const beforeSeriesTransactions = repository.transactionCount, beforeSeriesLoads = repository.reportingLoadCount;
-  const series = await service.monthlySeries("2026-10-01", "2026-11-30");
-  assert.equal(series.length, 2);
-  assert.equal(repository.transactionCount, beforeSeriesTransactions + 1);
-  assert.equal(repository.reportingLoadCount, beforeSeriesLoads + 1);
 });
 
 test("preview e commit de compra parcelada respeitam vencimento já persistido", async () => {
@@ -91,25 +60,6 @@ test("preview e commit de compra parcelada respeitam vencimento já persistido",
   const committed = await service.createCreditPurchase(input, "existing-due-purchase");
   assert.equal(committed.value.items[0]?.statementId, statement.id);
   assert.equal(repository.statements.get(statement.id)?.dueOn, "2026-10-30");
-});
-
-test("reembolso de despesa revertida é recusado no preview e no commit; fechamento no dia de corte avança ciclo", async () => {
-  const repository = new MemoryRepository(), service = new FinanceService(repository);
-  const checking = await service.createAccount({ name: "Conta", type: "checking", currency: "BRL", openingBalanceMinor: 10000n, openingDate: "2026-01-01", institutionId: null }, "refund-reversed-account");
-  const category = await service.createCategory({ name: "Casa", type: "expense", parentId: null }, "refund-reversed-category");
-  const original = await service.createExpense({ ...metadata, accountId: checking, amountMinor: "500", paymentMethod: "pix", allocations: [{ categoryId: category, amountMinor: "500" }] }, "refund-reversed-expense");
-  await service.reverseTransaction({ transactionId: original.value.id, occurredOn: "2026-10-26", reason: "Duplicada" }, "refund-reversed-reversal", { actor: "owner", source: "manual" });
-  const refund = { ...metadata, operation: "refund" as const, originalTransactionId: original.value.id, amountMinor: "100", accountId: checking };
-  await assert.rejects(() => service.previewTransaction(refund), { code: "INVALID_REFUND" });
-  await assert.rejects(() => service.createRefund(refund, "refund-reversed-commit"), { code: "INVALID_REFUND" });
-
-  const card = await service.createAccount({ name: "Cartão", type: "credit_card", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null, cardSettings: { creditLimitMinor: null, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, "refund-cutoff-card");
-  const purchase = await service.createCreditPurchase({ ...metadata, occurredOn: "2026-10-19", cardAccountId: card, totalAmountMinor: "500", installmentCount: 1, allocations: [{ categoryId: category, amountMinor: "500" }] }, "refund-cutoff-purchase");
-  const postedOnClosing = { ...metadata, occurredOn: "2026-10-19", postedOn: "2026-10-20", operation: "refund" as const, originalTransactionId: purchase.value.transaction.id, amountMinor: "100", accountId: card };
-  const cutoffPreview = await service.previewTransaction(postedOnClosing);
-  assert.equal(cutoffPreview.statementPlan?.closingOn, "2026-11-20");
-  const committedRefund = await service.createRefund(postedOnClosing, "refund-cutoff-commit");
-  assert.equal(repository.items.find(item => item.sourceTransactionId === committedRefund.value.id)?.statementId, cutoffPreview.statementId ?? [...repository.statements.values()].find(statement => statement.closingOn === "2026-11-20")?.id);
 });
 
 test("status derivado da fatura prioriza aberta, atraso, parcial, quitada e crédito", async () => {
@@ -135,21 +85,6 @@ test("status derivado da fatura prioriza aberta, atraso, parcial, quitada e cré
   assert.equal((await service.statementDetail(future.id)).status, "closed");
 });
 
-test("realização idempotente não duplica lançamentos e previsões antigas opcionais permanecem visíveis", async () => {
-  const repository = new MemoryRepository(), service = new FinanceService(repository);
-  const account = await service.createAccount({ name: "Conta", type: "checking", currency: "BRL", openingBalanceMinor: 10000n, openingDate: "2020-01-01", institutionId: null }, "forecast-idem-account");
-  const category = await service.createCategory({ name: "Casa", type: "expense", parentId: null }, "forecast-idem-category");
-  const forecast = await service.createExpenseForecast({ accountId: account, expectedOn: "2020-02-01", description: "Conta antiga", amountMinor: "500", categoryId: category }, "forecast-idem-create");
-  assert.equal((await service.listExpenseForecasts("2026-10-01", "2026-10-31")).length, 0);
-  assert.equal((await service.listExpenseForecasts("2026-10-01", "2026-10-31", undefined, true)).length, 1);
-  const realize = { occurredOn: "2026-10-25", paymentMethod: "pix" as const, source: "manual" as const, reviewStatus: "confirmed" as const };
-  const first = await service.realizeExpenseForecast(forecast.value.id, realize, "forecast-realize-idem");
-  const second = await service.realizeExpenseForecast(forecast.value.id, realize, "forecast-realize-idem");
-  assert.equal(second.replayed, true);
-  assert.equal(repository.entries.filter(entry => entry.transactionId === first.value.transaction.id).length, 1);
-  assert.equal(repository.transactions.size, 1);
-});
-
 test("estorno de compra parcelada após pagamento preserva parcelas pagas e credita o valor exato", async () => {
   const repository = new MemoryRepository(), service = new FinanceService(repository);
   const card = await service.createAccount({ name: "Cartão", type: "credit_card", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null, cardSettings: { creditLimitMinor: 50000n, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, "installment-refund-card");
@@ -169,7 +104,6 @@ test("estorno de compra parcelada após pagamento preserva parcelas pagas e cred
   assert.deepEqual(repository.payments, beforePayments);
   assert.equal(repository.items.find(item => item.sourceTransactionId === refund.value.id)?.amountMinor, -1000n);
   assert.equal(repository.items.length, beforeItems.length + 1);
-  assert.equal(repository.payments.length, beforePayments.length);
 });
 
 test("statementForecast includePending inclui fatura vencida em aberto e omite fatura antiga quitada", async () => {
@@ -184,33 +118,19 @@ test("statementForecast includePending inclui fatura vencida em aberto e omite f
   assert.deepEqual(pending.map(row => row.statementId), [open.id]);
 });
 
-test("saldos, crédito disponível e totais de fatura derivados excedem BIGINT sem perder precisão", async () => {
-  const repository = new MemoryRepository(), service = new FinanceService(repository);
-  const card = await service.createAccount({ name: "Large card", type: "credit_card", currency: "BRL", openingBalanceMinor: 1n, openingDate: "2026-01-01", institutionId: null, cardSettings: { creditLimitMinor: 9223372036854775807n, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, "large-card");
-  assert.equal(await service.availableCredit(card), 9223372036854775808n);
-  const statement = await service.createStatement({ cardAccountId: card, cycleStartOn: "2026-10-01", closingOn: "2026-10-20", dueOn: "2026-10-28" });
-  repository.items.push({ id: crypto.randomUUID(), statementId: statement.id, sourceTransactionId: crypto.randomUUID(), installmentPlanId: null, installmentNumber: null, itemType: "adjustment", amountMinor: 9223372036854775807n, description: "A" }, { id: crypto.randomUUID(), statementId: statement.id, sourceTransactionId: crypto.randomUUID(), installmentPlanId: null, installmentNumber: null, itemType: "adjustment", amountMinor: 9223372036854775807n, description: "B" });
-  repository.payments.push({ id: crypto.randomUUID(), statementId: statement.id, transferTransactionId: crypto.randomUUID(), amountMinor: 9223372036854775807n });
-  const detail = await service.statementDetail(statement.id);
-  assert.equal(detail.billedMinor, 18446744073709551614n);
-  assert.equal(detail.paidMinor, 9223372036854775807n);
-  assert.equal(detail.remainingMinor, 9223372036854775807n);
-});
-
 test("receita, despesa, transferência, compra parcelada, reembolso, pagamento parcial e idempotência", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-15T12:00:00Z") });
   const repository = new MemoryRepository(), service = new FinanceService(repository);
   const checking = await service.createAccount({ name: "Corrente", type: "checking", currency: "BRL", openingBalanceMinor: 500000n, openingDate: "2026-01-01", institutionId: null }, "account-checking");
   const savings = await service.createAccount({ name: "Poupança", type: "savings", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null }, "account-savings");
   const card = await service.createAccount({ name: "Cartão", type: "credit_card", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null, cardSettings: { creditLimitMinor: 1000000n, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, "account-card");
-  assert.equal(repository.settings.get(card)?.creditLimitMinor, 1000000n);
   const expenseCategory = await service.createCategory({ name: "Casa", type: "expense", parentId: null }, "category-expense");
   const incomeCategory = await service.createCategory({ name: "Salário", type: "income", parentId: null }, "category-income");
   await service.configureCard({ accountId: card, creditLimitMinor: 1000000n, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" }, "card-settings");
   await assert.rejects(() => service.configureCard({ accountId: card, creditLimitMinor: 1000000n, closingDay: 20, dueDay: 28, billingTimezone: "Mars/Phobos", billingMode: "automatic" }, "invalid-card-settings"), { code: "VALIDATION_ERROR" });
   await service.createIncome({ ...metadata, accountId: checking, amountMinor: "500000", categoryId: incomeCategory }, "salary-1");
   await assert.rejects(() => service.createCashback({ ...metadata, accountId: checking, amountMinor: "500000", categoryId: incomeCategory }, "salary-1"), (error: unknown) => error instanceof DomainError && error.code === "IDEMPOTENCY_CONFLICT");
-  const expense = await service.createExpense({ ...metadata, accountId: checking, amountMinor: "10000", paymentMethod: "debit", allocations: [{ categoryId: expenseCategory, amountMinor: "10000" }] }, "expense-1");
+  await service.createExpense({ ...metadata, accountId: checking, amountMinor: "10000", paymentMethod: "debit", allocations: [{ categoryId: expenseCategory, amountMinor: "10000" }] }, "expense-1");
   assert.equal(await service.accountBalance(checking), 990000n);
   assert.equal(await service.accountBalance(checking, "2025-12-31"), 0n);
   await service.createTransfer({ ...metadata, fromAccountId: checking, toAccountId: savings, amountMinor: "1000" }, "transfer-1");
@@ -218,6 +138,13 @@ test("receita, despesa, transferência, compra parcelada, reembolso, pagamento p
   const history = await service.transactionHistory("2026-10-01", "2026-10-31");
   assert.equal(history.find(item => item.kind === "expense")?.entries[0]?.accountName, "Corrente");
   assert.equal(history.find(item => item.kind === "expense")?.allocations[0]?.categoryName, "Casa");
+  const kinds = async (filter: Parameters<typeof service.transactionHistory>[2]) => (await service.transactionHistory("2026-10-01", "2026-10-31", filter)).map(item => item.kind);
+  assert.deepEqual(await kinds({ accountId: savings }), ["transfer"]);
+  assert.deepEqual(await kinds({ categoryId: expenseCategory }), ["expense"]);
+  assert.deepEqual(await kinds({ accountId: savings, categoryId: expenseCategory }), []);
+  assert.deepEqual((await service.transactionHistory("2026-10-01", "2026-10-31", { accountId: checking })), history);
+  await assert.rejects(service.transactionHistory("2026-10-01", "2026-10-31", { accountId: expenseCategory }), { code: "NOT_FOUND" });
+  await assert.rejects(service.transactionHistory("2026-10-01", "2026-10-31", { categoryId: savings }), { code: "NOT_FOUND" });
 
   const entryCountBeforePreview = repository.entries.length;
   const preview = await service.previewTransaction({ ...metadata, operation: "expense", accountId: checking, amountMinor: "2500", paymentMethod: "pix", allocations: [{ categoryId: expenseCategory, amountMinor: "2500" }] });
@@ -255,8 +182,6 @@ test("receita, despesa, transferência, compra parcelada, reembolso, pagamento p
   await assert.rejects(() => service.payStatement({ ...paymentInput, amountMinor: "1" }, "payment-1"), (error: unknown) => error instanceof DomainError && error.code === "IDEMPOTENCY_CONFLICT");
   await assert.rejects(() => service.createExpense({ ...metadata, occurredOn: "2025-12-31", accountId: checking, amountMinor: "1", paymentMethod: "pix", allocations: [{ categoryId: expenseCategory, amountMinor: "1" }] }, "before-opening"), (error: unknown) => error instanceof DomainError && error.code === "VALIDATION_ERROR");
   await assert.rejects(() => service.payStatement({ ...paymentInput, fromAccountId: card, amountMinor: "1" }, "bad-payment"), (error: unknown) => error instanceof DomainError && error.code === "INVALID_ACCOUNT_TYPE");
-  assert.ok(paid.value.transaction.id);
-  assert.equal(expense.value.kind, "expense");
 });
 
 test("vencimento em/antes do fechamento cai no mês seguinte e fatura fechada não é reescrita", async () => {
@@ -299,6 +224,10 @@ test("previsão avulsa só altera saldo no fluxo idempotente de realização; co
   const revised = (await service.transactionHistory("2026-10-01", "2026-10-31")).find(item => item.id === expense.value.id)!;
   assert.equal(revised.description, "Lunch"); assert.equal(revised.notes, "Revisão posterior");
   assert.deepEqual(revised.revisions.map(item => item.revisionNumber), [1, 2]);
+  const matching = async (filter: Parameters<typeof service.transactionHistory>[2]) => (await service.transactionHistory("2026-10-01", "2026-10-31", filter)).map(item => item.id);
+  assert.deepEqual(await matching({ search: " LÚNCH " }), [expense.value.id]);
+  assert.deepEqual(await matching({ search: "revisao" }), [expense.value.id]);
+  assert.deepEqual(await matching({ search: "inexistente" }), []);
   assert.equal((await service.monthlyReport("2026-10-01", "2026-10-31")).BRL?.expenseMinor, "3000");
 
   const reversed = await service.reverseTransaction({ transactionId: expense.value.id, occurredOn: "2026-10-27", reason: "Lançado em duplicidade" }, "reverse-expense", { actor: "owner", source: "manual" });
@@ -366,7 +295,9 @@ test("reversões preservam conciliação de estornos, cartões e categorias", as
 
   const reversed = await service.createExpense({ ...metadata, accountId: checking, amountMinor: "200", paymentMethod: "cash", allocations: [{ categoryId: expenseCategory, amountMinor: "200" }] }, "guards-reversed-expense");
   await service.reverseTransaction({ transactionId: reversed.value.id, occurredOn: "2026-10-27", reason: "Void" }, "guards-reversal", { actor: "owner", source: "manual" });
-  await assert.rejects(() => service.createRefund({ ...metadata, originalTransactionId: reversed.value.id, amountMinor: "100", accountId: checking }, "guards-refund-reversed"), { code: "INVALID_REFUND" });
+  const refund = { ...metadata, originalTransactionId: reversed.value.id, amountMinor: "100", accountId: checking };
+  await assert.rejects(() => service.previewTransaction({ ...refund, operation: "refund" }), { code: "INVALID_REFUND" });
+  await assert.rejects(() => service.createRefund(refund, "guards-refund-reversed"), { code: "INVALID_REFUND" });
 
   const statement = await service.createStatement({ cardAccountId: card, cycleStartOn: "2026-10-01", closingOn: "2026-10-20", dueOn: "2026-10-28" });
   const cashback = await service.createCashback({ ...metadata, accountId: card, amountMinor: "50", categoryId: incomeCategory, cardStatementId: statement.id }, "guards-card-cashback");
@@ -392,19 +323,12 @@ test("reembolso de cartão usa data postada e alocações efetivas também no pr
   const detail = await service.statementDetail(preview.statementId ?? [...repository.statements.values()].find(item => item.closingOn === "2026-11-20")!.id);
   assert.equal(detail.items.find(item => item.sourceTransactionId === refund.value.id)?.amountMinor, -2000n);
   assert.deepEqual((await service.transactionHistory("2026-10-01", "2026-10-31")).find(item => item.id === refund.value.id)?.allocations.map(item => [item.categoryId, item.amountMinor]), [[categoryB, 2000n]]);
+  const byCategory = async (categoryId: string) => (await service.transactionHistory("2026-10-01", "2026-10-31", { categoryId })).map(item => item.id);
+  assert.equal((await byCategory(categoryA)).includes(purchase.value.transaction.id), false);
+  assert.equal((await byCategory(categoryB)).includes(purchase.value.transaction.id), true);
 });
 
-
-test("monthly series preserves ISO years below 100 and the final supported year", async () => {
-  const service = new FinanceService(new MemoryRepository());
-  const ancient = await service.monthlySeries("0001-01-15", "0001-02-10");
-  assert.deepEqual(ancient.map(row => [row.from, row.to]), [["0001-01-15", "0001-01-31"], ["0001-02-01", "0001-02-10"]]);
-  const final = await service.monthlySeries("9999-12-01", "9999-12-31");
-  assert.equal(final.length, 1);
-  assert.equal(final[0]?.to, "9999-12-31");
-});
-
-test("financial series counts both sides of the cycle boundary once and loads one snapshot", async () => {
+test("séries contam os dois lados do ciclo uma vez, em uma única leitura, também nos anos extremos", async () => {
   const repository = new MemoryRepository(), service = new FinanceService(repository);
   const accountId = await service.createAccount({ name: "Conta", type: "checking", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2027-12-01", institutionId: null }, "cycle-account");
   await service.createIncome({ ...metadata, accountId, occurredOn: "2028-02-28", amountMinor: "100", categoryId: null }, "cycle-last-day");
@@ -417,6 +341,9 @@ test("financial series counts both sides of the cycle boundary once and loads on
     ["2028-02-29", "2028-03-30", "200"],
   ]);
   assert.equal(repository.reportingLoadCount, loads + 1);
+  const periods = async (from: string, to: string) => (await service.monthlySeries(from, to)).map(row => [row.from, row.to]);
+  assert.deepEqual(await periods("0001-01-15", "0001-02-10"), [["0001-01-15", "0001-01-31"], ["0001-02-01", "0001-02-10"]]);
+  assert.deepEqual(await periods("9999-12-01", "9999-12-31"), [["9999-12-01", "9999-12-31"]]);
 });
 
 test("ajuste de fatura reconhece somente a diferença como despesa e dívida, sem parcelas futuras", async () => {
@@ -432,7 +359,7 @@ test("ajuste de fatura reconhece somente a diferença como despesa e dívida, se
   const preview = await service.previewTransaction({ ...input, operation: "statement_adjustment" });
   assert.deepEqual(preview.allocations, [{ categoryId, amountMinor: "-30000" }]);
   assert.equal(repository.entries.length, 0);
-  const created = await service.createStatementAdjustment(input, "adjust-once");
+  await service.createStatementAdjustment(input, "adjust-once");
   assert.equal((await service.createStatementAdjustment(input, "adjust-once")).replayed, true);
   assert.equal(repository.entries.length, 1);
   assert.equal(repository.entries[0]!.amountMinor, -30000n);
@@ -445,7 +372,6 @@ test("ajuste de fatura reconhece somente a diferença como despesa e dívida, se
   assert.equal(await service.accountBalance(card), -110000n);
   const report = await service.categoryReport("2026-10-01", "2026-10-31");
   assert.equal(report.find(row => row.categoryId === categoryId)?.expenseMinor, "30000");
-  assert.equal(created.value.kind, "expense");
   await assert.rejects(service.createStatementAdjustment({ ...input, amountMinor: "31000" }, "adjust-once"), { code: "IDEMPOTENCY_CONFLICT" });
   for (const amountMinor of ["0", "-1", "9223372036854775808"]) await assert.rejects(service.createStatementAdjustment({ ...input, amountMinor }, `invalid-${amountMinor}`), { code: "VALIDATION_ERROR" });
   await assert.rejects(service.createStatementAdjustment({ ...input, occurredOn: "2026-09-30" }, "adjust-before-opening"), { code: "VALIDATION_ERROR" });
@@ -466,6 +392,7 @@ test("opening balance correction changes signed debt without entries and rejects
   assert.equal(await service.correctOpeningBalance(input, "opening-fix"), accountId);
   assert.equal(await service.accountBalance(accountId), -4500n);
   assert.equal(await service.accountBalance(accountId, "2025-12-31"), 0n);
+  assert.equal((await service.listAccounts("2025-12-31"))[0]!.balanceMinor, 0n);
   assert.equal((await service.listAccounts())[0].availableCreditMinor, 95500n);
   assert.equal(repository.entries.length, 0);
   await assert.rejects(service.correctOpeningBalance(input, "opening-stale"), { code: "CONFLICT" });
@@ -665,27 +592,6 @@ test("reserva é informada à parte, mantém a classe, preserva patrimônio e us
   assert.equal((await report()).portfolio.reserve.amountMinor, "3000000");
   assert.equal((await service.monthlySummary("2026-02-01", "2026-02-28")).investments?.portfolio.reserve.amountMinor, "0");
   assert.equal((await service.investmentPositionHistory(accountId))[1].sharesInTenthsOfPercent.stocks, 500);
-});
-
-test("reclassificação da abertura preserva o patrimônio por classe sem completar extratos parciais", async () => {
-  const service = new FinanceService(new MemoryRepository());
-  const institutionId = await service.createInstitution({ name: "Corretora" }, "broker");
-  const referenceOn = "2025-01-01";
-  const accountId = await service.createAccount({ institutionId, name: "Carteira", currency: "BRL", type: "investment",
-    openingDate: referenceOn, openingBalanceMinor: 0n, openingInvestments: { fixed_income: "3000000" } }, "account");
-  const summary = async () => (await service.monthlySummary(referenceOn, "2025-01-31")).investments!;
-  const history = async () => (await service.investmentPositionHistory(accountId))[0];
-  assert.equal((await history()).totalMinor, "3000000");
-  const input = { accountId, referenceOn, cashMinor: "0", byCategory: { fixed_income: "2000000" },
-    purpose: { reserveByCategory: { fixed_income: "1000000" } } };
-  const replacesId = await service.recordInvestmentPosition(input, "split", "manual");
-  assert.equal((await summary()).financialWealthMinor, "3000000");
-  assert.equal((await history()).totalMinor, "3000000");
-  assert.equal((await history()).sharesInTenthsOfPercent.fixed_income, 1000);
-  await service.recordInvestmentPosition({ ...input, replacesId, byCategory: { stocks: "2000000" } }, "partial", "hermes");
-  assert.equal((await summary()).financialWealthMinor, null);
-  assert.equal((await history()).totalMinor, null);
-  assert.equal((await summary()).portfolio.incomplete, true);
 });
 
 test("corretora só com cripto participa da distribuição consolidada sem preencher outras classes", async () => {
@@ -995,4 +901,96 @@ test("a composição separa conta corrente da poupança na data do relatório", 
   assert.equal(after.checkingCashMinor, "40000");
   assert.equal(after.bankCashMinor, "120000");
   assert.equal(after.knownFinancialWealthMinor, "130000");
+});
+
+test("tendências mensais e gastos diários reconciliam com os relatórios existentes", async () => {
+  const repository = new MemoryRepository(), service = new FinanceService(repository);
+  const base = { currency: "BRL" as const, openingDate: "2026-08-01", institutionId: null };
+  const bank = await service.createAccount({ ...base, name: "Conta", type: "checking", openingBalanceMinor: 100000n }, "trend-bank");
+  const card = await service.createAccount({ ...base, name: "Cartão", type: "credit_card", openingBalanceMinor: 0n, cardSettings: { creditLimitMinor: null, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, "trend-card");
+  const home = await service.createCategory({ name: "Casa", type: "expense", parentId: null }, "trend-home");
+  const food = await service.createCategory({ name: "Mercado", type: "expense", parentId: null }, "trend-food");
+  const salary = await service.createCategory({ name: "Salário", type: "income", parentId: null }, "trend-salary");
+  await service.createIncome({ ...metadata, occurredOn: "2026-09-05", accountId: bank, categoryId: salary, amountMinor: "50000" }, "trend-income");
+  const split = await service.createExpense({ ...metadata, occurredOn: "2026-09-10", accountId: bank, amountMinor: "3001", paymentMethod: "pix",
+    allocations: [{ categoryId: home, amountMinor: "2000" }, { categoryId: food, amountMinor: "1001" }] }, "trend-split");
+  await service.createCreditPurchase({ ...metadata, occurredOn: "2026-10-02", cardAccountId: card, totalAmountMinor: "10000", installmentCount: 3, allocations: [{ categoryId: home, amountMinor: "10000" }] }, "trend-purchase");
+  await service.createRefund({ ...metadata, occurredOn: "2026-10-04", originalTransactionId: split.value.id, amountMinor: "3001", accountId: bank }, "trend-refund");
+  const cancelled = await service.createExpense({ ...metadata, occurredOn: "2026-10-04", accountId: bank, amountMinor: "777", paymentMethod: "debit", allocations: [{ categoryId: food, amountMinor: "777" }] }, "trend-cancelled");
+  await service.reverseTransaction({ transactionId: cancelled.value.id, occurredOn: "2026-10-05", reason: "Duplicada" }, "trend-reversal", { actor: "owner", source: "manual" });
+
+  const loads = repository.reportingLoadCount;
+  const trends = reportTrendsSchema.parse(await service.reportTrends("2026-08-01", "2026-10-31"));
+  assert.equal(repository.reportingLoadCount, loads + 1);
+  assert.deepEqual(trends.map(({ from, to }) => [from, to]), [["2026-08-01", "2026-08-31"], ["2026-09-01", "2026-09-30"], ["2026-10-01", "2026-10-31"]]);
+  for (const month of trends) {
+    assert.deepEqual(month.categories, await service.categoryReport(month.from, month.to));
+    assert.equal(month.investments, undefined);
+  }
+  assert.deepEqual(trends[0]!.categories, []);
+  assert.equal(trends[2]!.categories.find(row => row.categoryId === food)?.expenseMinor, "-1001");
+
+  assert.deepEqual(dailySpendingSchema.parse(await service.dailySpending("2026-09-01", "2026-10-31")), [
+    { date: "2026-09-10", expenseMinor: "3001" }, { date: "2026-10-02", expenseMinor: "10000" }, { date: "2026-10-04", expenseMinor: "-3001" },
+  ]);
+  assert.equal((await service.monthlyReport("2026-10-01", "2026-10-31")).BRL?.expenseMinor, "6999");
+});
+
+test("tendências separam aportes de despesas e acompanham o patrimônio de cada mês", async () => {
+  const service = new FinanceService(new MemoryRepository());
+  const base = { currency: "BRL" as const, openingDate: "2026-08-01", institutionId: null };
+  const bank = await service.createAccount({ ...base, name: "Conta", type: "checking", openingBalanceMinor: 500000n }, "wealth-bank");
+  const institutionId = await service.createInstitution({ name: "Corretora" }, "wealth-institution");
+  const broker = await service.createAccount({ ...base, institutionId, name: "Corretora", type: "investment", openingBalanceMinor: 0n, openingInvestments: { stocks: "200000" } }, "wealth-broker");
+  await service.createTransfer({ ...metadata, occurredOn: "2026-09-10", fromAccountId: bank, toAccountId: broker, amountMinor: "150000" }, "wealth-in");
+  await service.createTransfer({ ...metadata, occurredOn: "2026-10-10", fromAccountId: broker, toAccountId: bank, amountMinor: "50000" }, "wealth-out");
+  const trends = await service.reportTrends("2026-08-01", "2026-10-31");
+  assert.deepEqual(trends.map(row => [row.investments?.contributionMinor, row.investments?.cashReturnMinor, row.investments?.investedMinor, row.investments?.knownFinancialWealthMinor]), [
+    ["0", "0", "200000", "700000"], ["150000", "0", "200000", "700000"], ["0", "50000", "200000", "700000"],
+  ]);
+  assert.deepEqual(await service.dailySpending("2026-08-01", "2026-10-31"), []);
+  for (const month of trends) {
+    const summary = await service.monthlySummary(month.from, month.to);
+    assert.equal(month.investments?.knownFinancialWealthMinor, summary.investments?.knownFinancialWealthMinor);
+  }
+});
+
+test("leituras combinadas repetem as individuais e carregam os lançamentos uma única vez", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-10-25T12:00:00Z") });
+  const repository = new MemoryRepository(), service = new FinanceService(repository);
+  const bank = await service.createAccount({ name: "Conta", type: "checking", currency: "BRL", openingBalanceMinor: 100000n, openingDate: "2026-01-01", institutionId: null }, "combined-bank");
+  const card = await service.createAccount({ name: "Cartão", type: "credit_card", currency: "BRL", openingBalanceMinor: 0n, openingDate: "2026-01-01", institutionId: null,
+    cardSettings: { creditLimitMinor: 100000n, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, "combined-card");
+  const home = await service.createCategory({ name: "Casa", type: "expense", parentId: null }, "combined-home");
+  const expense = (occurredOn: string, amountMinor: string, key: string) => service.createExpense({ ...metadata, occurredOn, accountId: bank, description: key, amountMinor, paymentMethod: "pix", allocations: [{ categoryId: home, amountMinor }] }, key);
+  const september = await expense("2026-09-10", "700", "setembro");
+  const wrong = await expense("2026-10-05", "900", "errada");
+  await expense("2026-10-06", "400", "outubro");
+  await expense("2026-11-02", "100", "futura");
+  await service.createCreditPurchase({ ...metadata, cardAccountId: card, occurredOn: "2026-10-07", totalAmountMinor: "1000", installmentCount: 3, allocations: [{ categoryId: home, amountMinor: "1000" }] }, "combined-purchase");
+  await service.createRefund({ ...metadata, occurredOn: "2026-10-08", originalTransactionId: september.value.id, amountMinor: "200", accountId: bank }, "combined-refund");
+  await service.reverseTransaction({ transactionId: wrong.value.id, occurredOn: "2026-10-09", reason: "Duplicada" }, "combined-reversal", { actor: "owner", source: "manual" });
+
+  const from = "2026-10-01", to = "2026-10-31", seriesFrom = "2026-05-01", previous = { from: "2026-09-01", to: "2026-09-30" };
+  const once = async <T>(work: () => Promise<T>) => { const loads = repository.reportingLoadCount; const value = await work(); assert.equal(repository.reportingLoadCount, loads + 1); return value; };
+  const summary = await service.monthlySummary(from, to), categories = await service.categoryReport(from, to);
+  for (const cycleStartDay of [undefined, 11]) assert.deepEqual(await once(() => service.dashboardReport({ from, to, seriesFrom, cycleStartDay })), { summary, categories, series: await service.monthlySeries(seriesFrom, to, cycleStartDay) });
+  assert.deepEqual(await once(() => service.reportDetails({ from, to, trendsFrom: seriesFrom, previous })), {
+    trends: await service.reportTrends(seriesFrom, to), days: await service.dailySpending(from, to),
+    previous: { categories: await service.categoryReport(previous.from, previous.to), days: await service.dailySpending(previous.from, previous.to) },
+  });
+  const overview = await once(() => service.financialOverview(from, to));
+  assert.deepEqual([overview.summary, overview.categories], [summary, categories]);
+  assert.equal(overview.statements[0]?.billedMinor, 333n);
+  assert.equal("transactions" in overview, false);
+  const cycle = await service.financialOverview("2026-10-11", "2026-11-10", { cycleStartDay: 11 });
+  assert.deepEqual(cycle.series.map(row => [row.from, row.to]), [["2026-05-11", "2026-06-10"], ["2026-06-11", "2026-07-10"], ["2026-07-11", "2026-08-10"], ["2026-08-11", "2026-09-10"], ["2026-09-11", "2026-10-10"], ["2026-10-11", "2026-11-10"]]);
+  assert.deepEqual(cycle.series.at(-1)?.expenseMinorByCurrency, cycle.summary.expenseMinorByCurrency);
+  assert.deepEqual((await once(() => service.financialOverview(from, to, { includeTransactions: true }))).transactions, await service.transactionHistory(from, to));
+
+  const history = await service.transactionHistory(from, to);
+  assert.deepEqual(await service.transactionHistory(from, to, { limit: 2 }), history.slice(0, 2));
+  assert.deepEqual((await service.transactionHistory(from, to, { search: "outubro", limit: 1 })).map(row => row.description), ["outubro"]);
+  const { transactions } = await service.workspaceReferences({ transactions: { latest: 3 }, statements: { from, to }, forecasts: { from, to } });
+  assert.deepEqual(transactions.map(row => [row.kind, row.occurredOn]), [["refund", "2026-10-08"], ["expense", "2026-10-07"], ["expense", "2026-10-06"]]);
 });

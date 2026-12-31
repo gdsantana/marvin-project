@@ -59,12 +59,18 @@ export class MemoryRepository implements FinanceRepository {
         correctOpeningBalance: async (id, openingBalanceMinor) => { const account = this.accounts.get(id)!; this.accounts.set(id, { ...account, openingBalanceMinor }); },
         get: async id => this.accounts.get(id) ?? null, save: async account => { this.accounts.set(account.id, account); }, list: async () => [...this.accounts.values()],
         balance: async (id, through) => this.entries.filter(entry => entry.accountId === id && (!through || (this.transactions.get(entry.transactionId)?.occurredOn ?? "9999-12-31") <= through)).reduce((total, entry) => total + entry.amountMinor, 0n),
+        balances: async through => {
+          const balances = new Map<string, bigint>();
+          for (const entry of this.entries) if (!through || this.transactions.get(entry.transactionId)!.occurredOn <= through) balances.set(entry.accountId, (balances.get(entry.accountId) ?? 0n) + entry.amountMinor);
+          return balances;
+        },
       },
       categories: { get: async id => this.categories.get(id) ?? null, save: async category => { this.categories.set(category.id, category); }, list: async () => [...this.categories.values()] },
       transactions: {
         save: async transaction => { this.transactions.set(transaction.id, transaction); }, get: async id => this.transactions.get(id) ?? null,
         list: async (from, to) => [...this.transactions.values()].filter(transaction => transaction.occurredOn >= from && transaction.occurredOn <= to)
           .reverse().sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)),
+        listRelated: async id => [...this.transactions.values()].filter(row => row.relatedTransactionId === id && (row.kind === "adjustment" || row.kind === "refund")),
         findByIdempotency: async key => { const item = [...this.transactions.values()].find(transaction => transaction.idempotencyKey === key); return item ? { transaction: item, payload: null } : null; },
       },
       entries: {
@@ -87,6 +93,7 @@ export class MemoryRepository implements FinanceRepository {
       },
       cards: {
         getSettings: async id => this.settings.get(id) ?? null,
+        listSettings: async () => [...this.settings.values()],
         listReportingCards: async id => [...this.settings.values()].filter(settings => settings.reportingAccountId === id).map(settings => settings.accountId),
         saveSettings: async settings => {
           const reportingAccountId = settings.reportingAccountId === undefined ? this.settings.get(settings.accountId)?.reportingAccountId ?? null : settings.reportingAccountId;
@@ -98,6 +105,12 @@ export class MemoryRepository implements FinanceRepository {
         findByClosingDate: async (card, closing) => [...this.statements.values()].find(statement => statement.cardAccountId === card && statement.closingOn === closing) ?? null,
         list: async card => [...this.statements.values()].filter(statement => statement.cardAccountId === card),
         save: async statement => { this.statements.set(statement.id, statement); },
+        openingDebtCards: async () => [...this.statements.values()].filter(statement => statement.openingDebtMinor != null).map(statement => statement.cardAccountId),
+        totals: async () => [...this.statements.values()].map(statement => {
+          const items = this.items.filter(row => row.statementId === statement.id), payments = this.payments.filter(row => row.statementId === statement.id);
+          return { ...statement, itemCount: items.length, itemsMinor: items.reduce((sum, row) => sum + row.amountMinor, 0n), paymentCount: payments.length, paidMinor: payments.reduce((sum, row) => sum + row.amountMinor, 0n) };
+        }),
+        details: async ids => ({ items: this.items.filter(row => ids.includes(row.statementId)), payments: this.payments.filter(row => ids.includes(row.statementId)) }),
         setOpeningDebt: async (id, openingDebtMinor) => { this.statements.set(id, { ...this.statements.get(id)!, openingDebtMinor }); },
         addItems: async values => { const result = values.map(value => ({ ...value, id: crypto.randomUUID() })); this.items.push(...result); return result; },
         items: async id => this.items.filter(item => item.statementId === id),
@@ -116,7 +129,39 @@ export class MemoryRepository implements FinanceRepository {
         },
         complete: async (key, result) => { const entry = this.idempotency.get(key)!; entry.result = result; },
       },
-      reporting: { load: async () => { this.reportingLoadCount++; return { transactions: [...this.transactions.values()], entries: [...this.entries], allocations: [...this.allocations], revisions: [...this.revisions], accounts: [...this.accounts.values()], categories: [...this.categories.values()] }; } },
+      reporting: {
+        load: async ({ from, to }) => {
+          this.reportingLoadCount++;
+          const reversed = new Set([...this.transactions.values()].filter(row => row.kind === "adjustment").map(row => row.relatedTransactionId));
+          const transactions = [...this.transactions.values()].filter(row => row.occurredOn >= from && row.occurredOn <= to).map(row => ({ ...row, isReversed: reversed.has(row.id) }));
+          const ids = new Set(transactions.map(row => row.id));
+          return {
+            transactions, entries: this.entries.filter(row => ids.has(row.transactionId)), allocations: this.allocations.filter(row => ids.has(row.transactionId)),
+            revisions: this.revisions.filter(row => row.allocations !== null && ids.has(row.transactionId)),
+            movements: this.entries.map(row => ({ accountId: row.accountId, amountMinor: row.amountMinor, occurredOn: this.transactions.get(row.transactionId)!.occurredOn })).filter(row => row.occurredOn <= to),
+            accounts: [...this.accounts.values()], categories: [...this.categories.values()],
+          };
+        },
+      },
+      history: {
+        load: async selection => {
+          const related = [...this.transactions.values()].filter(row => row.kind === "adjustment" || row.kind === "refund");
+          let transactions = "ids" in selection ? selection.ids.flatMap(id => this.transactions.get(id) ?? [])
+            : await tx.transactions.list(selection.from, selection.to);
+          if (!("ids" in selection)) {
+            const { accountId, latest } = selection;
+            if (accountId) transactions = transactions.filter(row => this.entries.some(entry => entry.transactionId === row.id && entry.accountId === accountId));
+            if (latest !== undefined) transactions = transactions.filter(row => !(row.kind === "adjustment" && row.relatedTransactionId)
+              && !related.some(item => item.kind === "adjustment" && item.relatedTransactionId === row.id)).slice(0, latest);
+          }
+          const ids = new Set(transactions.map(row => row.id)), selected = (row: { transactionId: string }) => ids.has(row.transactionId);
+          return {
+            transactions, entries: this.entries.filter(selected), allocations: this.allocations.filter(selected), revisions: this.revisions.filter(selected),
+            related: related.filter(row => row.relatedTransactionId && ids.has(row.relatedTransactionId)),
+            committedIds: [...this.payments.map(row => row.transferTransactionId), ...this.events.flatMap(row => row.transferId ?? [])].filter(id => ids.has(id)),
+          };
+        },
+      },
     };
     try { return await work(tx); } catch (error) {
       this.assets = snapshot.assets; this.events = snapshot.events; this.reserve = snapshot.reserve;

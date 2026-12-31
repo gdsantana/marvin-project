@@ -9,6 +9,7 @@
   <link rel="apple-touch-icon" href="marvin.webp">
   <link rel="preload" href="geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
+  <script src="hero.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 <body>
@@ -30,6 +31,12 @@
         <div class="hero-chart" aria-hidden="true">
           <svg viewBox="0 0 1440 540" preserveAspectRatio="none">
             <defs>
+              <pattern id="grid" width="56" height="56" patternUnits="userSpaceOnUse">
+                <path d="M56 0H0V56" fill="none" stroke="#a5ffe2" stroke-opacity=".12"/>
+              </pattern>
+              <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse">
+                <circle cx="2" cy="2" r=".8" fill="#7effdb" opacity=".26"/>
+              </pattern>
               <linearGradient id="area" x2="0" y2="1">
                 <stop stop-color="#27edae" stop-opacity=".19"/>
                 <stop offset="1" stop-color="#00936b" stop-opacity="0"/>
@@ -44,10 +51,13 @@
                 <circle r="3" fill="#acffdb"/>
               </g>
             </defs>
-            <polygon points="-4 340 55 278 111 303 168 224 223 256 279 214 335 238 391 178 505 211 670 353 1010 316 1063 278 1119 302 1175 227 1231 249 1287 166 1343 198 1399 109 1444 138 1444 540 -4 540" fill="url(#area)" stroke="#4ae6b3" stroke-width="1.6"/>
-            <use href="#point" x="55" y="278"/><use href="#point" x="168" y="224"/><use href="#point" x="279" y="214"/>
-            <use href="#point" x="1175" y="227"/><use href="#point" x="1287" y="166"/><use href="#point" x="1399" y="109"/>
+            <path fill="url(#grid)" d="M0 0H1440V540H0z"/>
+            <polygon class="backdrop" points="-56 378 0 403 56 370 112 385 168 309 224 333 280 281 336 326 392 295 448 338 504 312 560 365 616 341 672 392 728 366 784 410 840 377 896 398 952 356 1008 384 1064 352 1120 382 1176 302 1232 330 1288 267 1344 296 1400 220 1456 245 1456 540 -56 540" fill="url(#dots)" stroke="#34d9ad" stroke-opacity=".28"/>
+            <polygon class="balance" points="-56 311 0 340 56 278 112 303 168 224 224 256 280 214 336 238 392 190 448 236 504 211 560 262 616 241 672 290 728 262 784 301 840 268 896 312 952 283 1008 316 1064 278 1120 302 1176 227 1232 249 1288 166 1344 198 1400 109 1456 138 1456 540 -56 540" fill="url(#area)" stroke="#4ae6b3" stroke-width="1.6"/>
+            <use href="#point" x="56" y="278"/><use href="#point" x="168" y="224"/><use href="#point" x="280" y="214"/>
+            <use href="#point" x="1176" y="227"/><use href="#point" x="1288" y="166"/><use href="#point" x="1400" y="109"/>
           </svg>
+          <canvas></canvas>
           <div class="reading">
             <span class="marker"></span>
             <span class="quote"><span></span><strong></strong></span>

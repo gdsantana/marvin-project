@@ -1,4 +1,5 @@
-import { financialCycleAt } from "@finance/contracts";
+import type { DashboardPreferences } from "@finance/contracts";
+import { financialCycleAt } from "@finance/contracts/panel";
 
 export function parseMajorToMinor(value: string): string | null {
   const match = /^(-?)(\d+)(?:[.,](\d{1,2}))?$/.exec(value.trim());
@@ -30,9 +31,27 @@ export function formatDate(value: string) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : value;
 }
 
+const weekday = new Intl.DateTimeFormat("pt-BR", { weekday: "long", timeZone: "UTC" });
+
+/** Date with what helps to place it: "Hoje", "Ontem" or the day of the week. */
+export function formatDay(value: string, today = todayCivil()) {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  const days = (Date.parse(`${today}T00:00:00Z`) - date.getTime()) / 86400000;
+  const name = days === 0 ? "hoje" : days === 1 ? "ontem" : weekday.format(date).replace("-feira", "");
+  return `${name[0]!.toUpperCase()}${name.slice(1)}, ${formatDate(value)}`;
+}
+
 export function percentChangeBasisPoints(before: bigint, after: bigint): bigint | null {
   if (before === 0n) return null;
   return ((after - before) * 10000n) / (before < 0n ? -before : before);
+}
+
+/** One decimal place, rounded half up. */
+export function formatPercent(basisPoints: bigint) {
+  const absolute = basisPoints < 0n ? -basisPoints : basisPoints;
+  const tenths = (absolute + 5n) / 10n;
+  return `${basisPoints < 0n && tenths ? "−" : ""}${tenths / 10n}${tenths % 10n ? `,${tenths % 10n}` : ""}%`;
 }
 
 export function todayCivil(now = new Date()) {
@@ -59,6 +78,11 @@ export function formatReportMonth(from: string) {
   return `${month[0]!.toUpperCase()}${month.slice(1)} ${year}`;
 }
 
+/** Short month for chart axes, such as "dez". */
+export function monthTick(date: string) {
+  return formatReportMonth(date).split(" ")[0]!.replace(".", "").toLocaleLowerCase("pt-BR");
+}
+
 export function reportPeriod(range: ReportRange, now = new Date()) {
   const [year, month] = todayCivil(now).split("-").map(Number);
   const start = range === "month" || range === "last-month" || range === "year"
@@ -67,6 +91,14 @@ export function reportPeriod(range: ReportRange, now = new Date()) {
   const end = new Date(start);
   end.setUTCMonth(range === "year" ? 12 : start.getUTCMonth() + 1, 0);
   return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
+}
+export function isCivilDate(value: string) {
+  const date = new Date(`${value}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+}
+/** Month or financial cycle that the panel shows today. */
+export function currentPeriod({ periodMode, cycleStartDay }: DashboardPreferences, now = new Date()) {
+  return periodMode === "financial" ? financialCycleAt(todayCivil(now), cycleStartDay) : reportPeriod("month", now);
 }
 export function financialReportPeriod(range: ReportRange, startDay: number, now = new Date()) {
   if (range === "year") return reportPeriod(range, now);

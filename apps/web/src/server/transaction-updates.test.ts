@@ -17,3 +17,11 @@ test("initial load, period navigation and duplicate refresh do not animate arriv
   assert.deepEqual(addedTransactionIds(snapshot([]), current), []);
   assert.deepEqual(addedTransactionIds(snapshot([], 0, "entries:last-month"), current), []);
 });
+
+test("a list limited to the latest rows does not announce an older one that fills a gap", () => {
+  const before = snapshot(["c", "b", "a"]);
+  assert.deepEqual(addedTransactionIds(before, snapshot(["c", "a", "older"], 2), 3), []);
+  assert.deepEqual(addedTransactionIds(before, snapshot(["new", "c", "b"], 2), 3), ["new"]);
+  assert.deepEqual(addedTransactionIds(before, snapshot(["z", "y", "x"], 2), 3), ["z", "y", "x"]);
+  assert.deepEqual(addedTransactionIds(snapshot(["b", "a"]), snapshot(["b", "a", "backdated"], 2), 3), ["backdated"]);
+});

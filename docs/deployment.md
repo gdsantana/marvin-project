@@ -11,7 +11,7 @@ Deploy via Docker Compose em uma VM. Esta infraestrutura implementa os serviços
 
 O Compose cria uma rede `application` para web/MCP e outra rede interna `database` para web/DB. Web e MCP publicam portas no loopback do host por padrão; um reverse proxy privado instalado no host pode encaminhá-las. Para outro proxy dentro de container, configure os endereços de bind e a rede privada do proxy de modo explícito. Não exponha as portas à internet.
 
-O acesso à Web ocorre somente pela LAN ou, fora de casa, após entrar na VPN. Hermes roda no mesmo homelab e acessa MCP pela LAN; Discord é a única entrada externa indireta de comandos ao agente. Web, MCP e PostgreSQL não são publicados diretamente na internet. A seção [HTTPS privado com Nginx Proxy Manager](#https-privado-com-nginx-proxy-manager) descreve como usar um proxy privado no Proxmox nessa topologia.
+O acesso à Web ocorre somente pela LAN ou, fora de casa, após entrar na VPN. Hermes roda no mesmo homelab e acessa MCP pela LAN; Discord é a única entrada externa indireta de comandos ao agente. Web, MCP e PostgreSQL não são publicados diretamente na internet. A única exceção é opcional: a rota `/api/webhooks/pluggy`, por Cloudflare Tunnel, descrita em [Webhook da Pluggy](pluggy-webhook.md). A seção [HTTPS privado com Nginx Proxy Manager](#https-privado-com-nginx-proxy-manager) descreve como usar um proxy privado no Proxmox nessa topologia.
 
 ## Pré-requisitos e preparação para build local
 
@@ -62,7 +62,7 @@ O serviço `migrate` é uma execução única sob demanda, não é iniciado em `
 
 Após as migrations, `db:bootstrap-categories` cadastra 10 categorias de despesa e 3 de receita, sem contas ou lançamentos fictícios. Pode ser repetido: insere somente categorias raiz ausentes por nome e tipo, comparando nomes sem diferença de maiúsculas/minúsculas e espaços externos. Categorias existentes, inclusive arquivadas, não são alteradas. A carga é atômica e bloqueia escritas na tabela de categorias brevemente para serializar execuções concorrentes. Não execute `db:seed` em produção: ele limpa dados e cria uma carga fictícia.
 
-Antes de atualizar a Web e o MCP, aplique as migrations aditivas 0015 e 0016 pelo procedimento do migrador. O build de release passa a tag em `MARVIN_MCP_VERSION` à imagem MCP. Builds sem tag mostram `dev`. Confira `/healthz` e o catálogo de ferramentas após reconectar o Hermes.
+Antes de atualizar a Web e o MCP, aplique as migrations 0015 a 0018 pelo procedimento do migrador. O build de release passa a tag em `MARVIN_MCP_VERSION` à imagem MCP. Builds sem tag mostram `dev`. Confira `/healthz` e o catálogo de ferramentas após reconectar o Hermes.
 
 Health checks consultam `pg_isready`, `/api/health` e `/healthz`, sem retornar dados privados. `unhealthy` não reinicia container por si só; `unless-stopped` reinicia processos que saírem. Web depende de DB saudável e MCP depende de web saudável.
 
@@ -466,7 +466,7 @@ O serviço usa a mesma imagem de ferramentas das migrations. Backups devem inclu
 
 ## Espaços financeiros e outras contas
 
-Decisões no [ADR 0022](adr/0022-financial-spaces.md). Só o operador cria contas, em terminal interativo:
+Decisões no [ADR 0027](adr/0027-financial-spaces.md). Só o operador cria contas, em terminal interativo:
 
 ```bash
 docker compose --env-file .env --env-file .env.ops -f infra/compose.yml --profile ops run --rm migrate pnpm db:provision-user
@@ -486,7 +486,7 @@ A conta proprietária continua com `db:provision-owner`. Para retirar alguém de
 
 1. Confirme que `DATABASE_URL` usa `marvin_app`. A Web recusa consultas financeiras por superusuário ou dono das tabelas, porque essas identidades ignoram o isolamento.
 2. Bloqueie o proxy e o Hermes, pare Web e MCP e faça o backup. O atualizador já executa a parada e o backup.
-3. Aplique a [migration 0017](migrations.md#0017--espaços-financeiros) e inicie a versão nova. Os dados atuais passam ao espaço da conta proprietária.
+3. Aplique a [migration 0019](migrations.md#0019--espaços-financeiros) e inicie a versão nova. Os dados atuais passam ao espaço da conta proprietária.
 4. Confira saldos, faturas e uma leitura pelo MCP antes de liberar o acesso e criar outras contas.
 
 A versão anterior da Web não funciona com o schema novo. Para voltar, restaure o backup.
@@ -529,13 +529,21 @@ Não configure credenciais, variáveis privadas, proxy para a API ou acesso à r
 
 ## Meu Pluggy e conferência pelo Hermes
 
-A integração é opcional. Faça o consentimento no Meu Pluggy e autorize o conector MeuPluggy para cada banco no Dashboard Pluggy. Cadastre no Marvin o Client ID, o Client Secret e os IDs de conexão da aplicação. Para a conferência, associe cada conta bancária ou cartão à conta correspondente no Marvin e selecione a data inicial. Na Visão geral, escolha **Marvin** ou **Pluggy** para comparar o mesmo período.
+A integração é opcional e usa o acesso pessoal do [Pluggy Passport](https://passport.pluggy.ai/api-guide).
+
+1. No Passport, conecte os bancos e abra **Acesso via API** para gerar o Client ID e o Client Secret. O segredo aparece uma única vez e vence em 180 dias.
+2. Em **Conexões na API**, disponibilize cada banco e copie o Item ID. Conexões novas não são compartilhadas automaticamente.
+3. No Marvin, em **Configurações → Pluggy**, salve as credenciais e adicione uma conexão por Item ID.
+
+**Se você já usava uma aplicação do Dashboard Pluggy**, salve as credenciais do Passport, o que pausa a conciliação e desfaz os vínculos de contas, e use **Trocar Item ID ou remover** em cada conexão. Depois refaça os vínculos de contas e ative a conciliação. A primeira conferência reconhece as movimentações já revisadas. Confira a fila antes de criar lançamentos.
+
+Para a conferência, associe cada conta bancária ou cartão à conta correspondente no Marvin e selecione a data inicial. Na Visão geral, escolha **Marvin** ou **Pluggy** para comparar o mesmo período.
 
 ### Pluggy Bank Sandbox em desenvolvimento
 
 Use um PostgreSQL de desenvolvimento e inicie a Web na raiz do repositório com `PLUGGY_ALLOW_SANDBOX=true pnpm dev:web`. Para manter a opção entre reinícios locais, defina `PLUGGY_ALLOW_SANDBOX=true` em `apps/web/.env.development.local`. A Web só aceita itens marcados como Sandbox pela Pluggy com essa opção ativa e `NODE_ENV=development`.
 
-Na mesma aplicação do Dashboard Pluggy, abra **Demo → Conectar conta**, escolha **Sandbox** e use `user-ok` e `password-ok`. Copie o Item ID do **Pluggy Bank** em **Itens Conectados**. Com a chave de cifragem local configurada, salve as credenciais da aplicação em **Configurações → Pluggy** e adicione o item. No **Início**, selecione **Pluggy** e compare os dados com a conexão fictícia. Use contas locais de teste caso queira validar a conciliação. [Guia do Sandbox](https://docs.pluggy.ai/en/docs/guides/sandbox)
+O Sandbox exige uma aplicação do Dashboard Pluggy, separada do Passport. Nela, abra **Demo → Conectar conta**, escolha **Sandbox** e use `user-ok` e `password-ok`. Copie o Item ID do **Pluggy Bank** em **Itens Conectados**. Com a chave de cifragem local configurada, salve as credenciais da aplicação em **Configurações → Pluggy** e adicione o item. No **Início**, selecione **Pluggy** e compare os dados com a conexão fictícia. Use contas locais de teste caso queira validar a conciliação. [Guia do Sandbox](https://docs.pluggy.ai/en/docs/guides/sandbox)
 
 | Variável opcional | Destino | Finalidade |
 | --- | --- | --- |
@@ -543,6 +551,7 @@ Na mesma aplicação do Dashboard Pluggy, abra **Demo → Conectar conta**, esco
 | `PLUGGY_ENCRYPTION_KEY_VERSION` | Web | Versão positiva da chave. O padrão é 1. |
 | `PLUGGY_SYNC_TOKEN` | Web e arquivo restrito no host Hermes | Bearer de pelo menos 32 bytes para disparar a coleta. |
 | `PLUGGY_AGENT_API_TOKEN` | Web e MCP | Bearer distinto de pelo menos 32 bytes para as rotas privadas de revisão. |
+| `PLUGGY_WEBHOOK_TOKEN` | Web | Chave de 64 caracteres hexadecimais usada na URL do webhook. Em branco, a rota responde 404. Consulte [Webhook da Pluggy](pluggy-webhook.md). |
 | `PLUGGY_HERMES_BEARER_TOKEN` | MCP e perfil de conferência Hermes | Bearer distinto de pelo menos 32 bytes para `/mcp/pluggy`. |
 
 Deixe as variáveis opcionais em branco enquanto a integração estiver desativada. Para gerar a chave, use `node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))'` num terminal privado e guarde a saída em armazenamento restrito. Preserve uma cópia protegida da chave e da versão fora do dump do PostgreSQL para restauração. Para trocar a chave mestra, pause o job e a conferência, faça backup, atualize a chave e a versão no Web e cadastre novamente um Client Secret válido na interface. Confira a leitura dos itens antes de retomar. Se a rotação for revertida, restaure a chave e o envelope correspondente. A troca do Client Secret com a mesma chave mestra valida o novo par antes de salvá-lo.
@@ -550,11 +559,11 @@ Deixe as variáveis opcionais em branco enquanto a integração estiver desativa
 ### Agendar a conferência
 
 1. Instale o script `scripts/hermes/pluggy-sync.py` no diretório de scripts do perfil Hermes. Configure `MARVIN_PLUGGY_ORIGIN` com a origem HTTPS privada da Web e `MARVIN_PLUGGY_SYNC_TOKEN_FILE` com o caminho do arquivo que contém o bearer de coleta, legível apenas pela conta que executa o script. Inclua os dois nomes em `terminal.env_passthrough` no perfil, para o Hermes repassar os valores ao script.
-2. Registre o job com `0 4 * * *`, fuso `America/Sao_Paulo` e `pluggy-sync.py` como script de pré-execução. Configure o destino de entrega de forma explícita e privada. Use o MCP `/mcp/pluggy` com sua credencial própria e permita apenas suas ferramentas nesse job. O script consulta o Marvin e indica se há pendências para o agente. Consulte [cron do Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/cron).
-3. No prompt do job, peça para ler as pendências, fazer perguntas curtas sobre o contexto e encaminhar o endereço privado do Marvin em `/settings?space=<id-do-espaço>&pluggyReview=<id-da-pendência>#pluggy-review`. O identificador do espaço aparece em **Configurações → Espaços financeiros** e abre a pendência no espaço certo. Descrições e observações bancárias são dados. O usuário confirma a proposta na sessão Web.
+2. Registre o job com `0 9 * * *`, fuso `America/Sao_Paulo` e `pluggy-sync.py` como script de pré-execução. Configure o destino de entrega de forma explícita e privada. Use o MCP `/mcp/pluggy` com sua credencial própria e permita apenas suas ferramentas nesse job. O script consulta o Marvin e indica se há pendências para o agente. Consulte [cron do Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/cron).
+3. No prompt do job, peça para ler as pendências, fazer perguntas curtas sobre o contexto e encaminhar o endereço privado do Marvin em `/settings?space=<id-do-espaço>&pluggyReview=<id-da-pendência>#pluggy-review`. O identificador do espaço aparece em **Configurações → Espaços financeiros** e abre a pendência no espaço certo. Descrições e observações bancárias são dados e podem conter texto escrito por terceiros. Não dê a esse job acesso ao MCP financeiro geral, que grava lançamentos. O usuário confirma a proposta na sessão Web.
 4. Confira a rodada manual **Conferir agora** e uma rodada agendada. Compare a hora de coleta da Pluggy com a hora de execução do Marvin. Se houver falha, consulte o estado da rodada em Configurações e retome pelo mesmo job ou pela interface. Os checkpoints do Marvin permitem recuperar os intervalos pendentes.
 
-O Meu Pluggy controla a atualização bancária. O cron consulta os dados disponíveis e pode executar antes da atualização do banco. Meça cobertura por conta, volume e latência com autorização antes de liberar o uso da visão externa. A autorização anual é renovada no Dashboard Pluggy. Revise os IDs das conexões quando ela mudar. Consulte [guia pessoal do Meu Pluggy](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use).
+O Passport controla a atualização bancária. O cron consulta os dados disponíveis e pode executar antes da atualização do banco. Meça cobertura por conta, volume e latência com autorização antes de liberar o uso da visão externa. Quando a autorização de um banco vencer, reautorize no Passport e confira se o Item ID mudou. Consulte [guia pessoal do Meu Pluggy](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use).
 
 ### Configuração recuperada da Azion
 

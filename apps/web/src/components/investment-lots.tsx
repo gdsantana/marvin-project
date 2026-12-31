@@ -3,11 +3,13 @@
 import { useWorkspaceClient, useWorkspaceMutation } from "./workspace-client";
 
 import { Tabs } from "@base-ui/react/tabs";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { assetCatalogSchema, assetInputSchema, createdIdResponseSchema, investmentCategorySchema, lotBookSchema,
-  lotCommandSchema, lotEffectSchema, responseSchema, type InvestmentSummary, type InvestmentAsset, type InvestmentLot, type LotBook, type LotEffect } from "@finance/contracts";
+import type { InvestmentSummary, InvestmentAsset, InvestmentLot, LotBook, LotEffect } from "@finance/contracts";
+import { investmentCategories } from "@finance/contracts/panel";
 import type { ZodType } from "zod";
+import { loadContracts, readAnswer } from "@/lib/contract-schemas";
+import { investmentAssetsPath, investmentLotsPath } from "./workspace-queries";
 import { SegmentedControl } from "./ui/segmented-control";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
@@ -23,12 +25,12 @@ const names = { terms: "Corrigir condições", asset: "Cadastrar ativo", buy: "R
 type Mode = keyof typeof names;
 type Sources = Pick<References, "institutions" | "accounts">;
 const money = (amount?: string) => amount === undefined ? "Sem avaliação" : formatCurrencyMinor(amount, "BRL");
-const purposes = { strategic: "Carteira estratégica", reserve: "Reserva de emergência" };
+const purposes = { strategic: "Carteira de longo prazo", reserve: "Reserva de emergência" };
 const modes = { fixed: "Prefixado", cdi_percent: "% do CDI", cdi_plus: "CDI +", ipca_plus: "IPCA +" };
 
-async function investmentRequest<T>(request: ReturnType<typeof useWorkspaceClient>["request"], path: string, schema: ZodType<T>, options: RequestInit) {
-  const response = await request("/api/v1/investments/" + path, { cache: "no-store", ...options });
-  const result = responseSchema(schema).parse(await response.json());
+async function investmentRequest<T>(request: ReturnType<typeof useWorkspaceClient>["request"], path: string, schema: (contracts: Awaited<ReturnType<typeof loadContracts>>) => ZodType<T>, options: RequestInit) {
+  const response = await request(path, { cache: "no-store", ...options });
+  const result = await readAnswer(response, contracts => contracts.responseSchema(schema(contracts)));
   if (!result.ok) throw new Error(result.error.message);
   return result.data;
 }
@@ -37,19 +39,25 @@ type Accounts = InvestmentSummary["accounts"];
 type LoadedLots = { assets: InvestmentAsset[]; books: Map<string, LotBook> };
 
 function useLotBooks(accounts: Accounts, reloadToken: number) {
-  const { request } = useWorkspaceClient();
-  const [data, setData] = useState<LoadedLots>();
+  const { request, initial, takeInitial } = useWorkspaceClient();
+  const [data, setData] = useState<LoadedLots | undefined>(() => {
+    const assets = initial?.(investmentAssetsPath) as { data: InvestmentAsset[] } | undefined;
+    const books = accounts.map(({ accountId }) => [accountId, initial?.(investmentLotsPath(accountId)) as { data: LotBook } | undefined] as const);
+    return assets && books.every(([, book]) => book) ? { assets: assets.data, books: new Map(books.map(([id, book]) => [id, book!.data])) } : undefined;
+  });
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState(false);
   const ids = accounts.map(account => account.accountId).join(",");
   useEffect(() => {
+    const taken = [investmentAssetsPath, ...ids.split(",").map(investmentLotsPath)].map(path => takeInitial?.(path));
+    if (taken.every(Boolean)) return;
     const controller = new AbortController();
     const options = { signal: controller.signal };
     async function load() {
       const [assets, entries] = await Promise.all([
-        investmentRequest(request, "assets", assetCatalogSchema, options),
+        investmentRequest(request, investmentAssetsPath, contracts => contracts.assetCatalogSchema, options),
         Promise.all(ids.split(",").map(async id => [id,
-          await investmentRequest(request, "lots?accountId=" + encodeURIComponent(id), lotBookSchema, options)] as const)),
+          await investmentRequest(request, investmentLotsPath(id), contracts => contracts.lotBookSchema, options)] as const)),
       ]);
       if (!controller.signal.aborted) {
         setData({ assets, books: new Map(entries) });
@@ -115,6 +123,8 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
   const [purpose, setPurpose] = useState("");
   const [assetClass, setAssetClass] = useState("");
   const [assetFilter, setAssetFilter] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const filterCount = [purpose, assetClass, assetFilter, issuer, maturity].filter(Boolean).length;
   const institution = (id?: string | null) => references.institutions.find(row => row.id === id)?.name;
   const assets = data?.assets ?? [];
   const catalog = new Map(assets.map(asset => [asset.id, asset]));
@@ -142,7 +152,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
       <div className="flex flex-wrap justify-between gap-2">
         <div><h3 className="font-medium">{asset.name} · {institution(asset.issuerId) ?? asset.type}</h3>
           <p className="text-muted-foreground">{purposes[lot.purpose]} · {investmentCategoryLabels[asset.category]} · {formatDate(lot.contractedOn)} · {lot.id.slice(0, 8)}</p></div>
-        <strong className="font-mono text-base">{money(lot.valueMinor)}</strong>
+        <strong className="text-base">{money(lot.valueMinor)}</strong>
       </div>
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[["Quantidade", lot.quantity.replace(".", ",")], ["Custo restante", money(lot.costMinor)], ["Liquidez", lot.liquidity],
@@ -151,7 +161,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
           <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
       </dl>
       {terms && <p>{terms.mode === "cdi_percent" ? terms.rate + "% do CDI" : modes[terms.mode] + " " + terms.rate + "% a.a."} · Vence em {formatDate(terms.maturityOn)}</p>}
-      <details><summary className="cursor-pointer py-2 font-medium">Condições e avaliações</summary>
+      <details><summary className="cursor-pointer py-3 font-medium">Condições e avaliações</summary>
         <p>{[asset.type, asset.code, asset.series, asset.coupon].filter(Boolean).join(" · ")}</p>
         {terms && <><p>Início {formatDate(terms.startsOn)} · {terms.convention} · {terms.payments}</p>
           {terms.lockUntil && <p>Carência até {formatDate(terms.lockUntil)}</p>}
@@ -168,7 +178,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
   const historical = to < todayCivil();
   const rows = accounts.flatMap(account => {
     const book = data?.books.get(account.accountId);
-    return investmentCategorySchema.options.flatMap(category => {
+    return investmentCategories.flatMap(category => {
       const { strategic, reserve, incomplete } = account.portfolio;
       const main = strategic.byCategory[category];
       const saved = reserve.byCategory[category];
@@ -217,12 +227,15 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
               {book.version > 0 && <p>Desde {formatDate(book.history[0].on)}, os novos extratos agregados servem para conferência. Atualize os valores diretamente nos lotes.</p>}
             </div>;
           })}
-          {hasLots && <div className="grid gap-2 mb-3 @lg:grid-cols-2 @4xl:grid-cols-5 [&>label]:min-w-0">
+          {hasLots && <Button variant={filterCount ? "secondary" : "outline"} className="mb-3 @lg:hidden" aria-expanded={showFilters} aria-controls="lot-filters" onClick={() => setShowFilters(!showFilters)}>
+            <SlidersHorizontalIcon aria-hidden="true" />Filtros{filterCount > 0 && <span className="text-[10px] tabular-nums">{filterCount}</span>}
+          </Button>}
+          {hasLots && <div id="lot-filters" className={`${showFilters ? "grid" : "hidden @lg:grid"} gap-2 mb-3 [&>label]:grid [&>label]:gap-1 @lg:grid-cols-2 @4xl:grid-cols-5 [&>label]:min-w-0`}>
             <p className="col-span-full text-muted-foreground">Os filtros selecionam lotes atuais. Os totais são da classe inteira na data do relatório.</p>
             <label>Finalidade<NativeSelect className="w-full" value={purpose} onChange={e => setPurpose(e.target.value)}>
               <option value="">Todas</option>{Object.entries(purposes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</NativeSelect></label>
             <label>Classe<NativeSelect className="w-full" value={assetClass} onChange={e => setAssetClass(e.target.value)}>
-              <option value="">Todas</option>{investmentCategorySchema.options.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
+              <option value="">Todas</option>{investmentCategories.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
             <label>Ativo<NativeSelect className="w-full" value={assetFilter} onChange={e => setAssetFilter(e.target.value)}>
               <option value="">Todos</option>{assets.map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {asset.code ?? asset.id.slice(0, 8)}</option>)}</NativeSelect></label>
             <label>Emissor<NativeSelect className="w-full" value={issuer} onChange={e => setIssuer(e.target.value)}>
@@ -234,7 +247,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
             <caption className="sr-only">Posições em {formatDate(to)} por classe e conta</caption>
             <thead className="hidden text-muted-foreground @3xl:table-header-group">
               <tr className="border-b [&>th]:py-3 [&>th]:pr-2 [&>th]:font-medium">
-                <th className="w-[25%]">Classe</th><th>Conta</th><th className="w-[22%]">Carteira estratégica</th><th>Reserva</th><th>Total</th>
+                <th className="w-[25%]">Classe</th><th>Conta</th><th className="w-[22%]">Longo prazo</th><th>Reserva</th><th>Total</th>
               </tr>
             </thead>
             <tbody className="block @3xl:table-row-group">
@@ -250,7 +263,7 @@ export function InvestmentLots({ accounts, references, csrf, reloadToken, refres
                       </button>
                     </th>
                     <td className="text-right text-muted-foreground @3xl:text-left @3xl:text-foreground">{account.name}</td>
-                    <td><span className="block text-xs text-muted-foreground @3xl:hidden">Carteira estratégica</span>{main && main !== "0" ? money(main) : "—"}</td>
+                    <td><span className="block text-xs text-muted-foreground @3xl:hidden">Longo prazo</span>{main && main !== "0" ? money(main) : "—"}</td>
                     <td className="text-right @3xl:text-left"><span className="block text-xs text-muted-foreground @3xl:hidden">Reserva</span>{saved && saved !== "0" ? money(saved) : "—"}</td>
                     <td className="col-span-2 font-semibold"><span className="text-muted-foreground @3xl:hidden">Total </span>{money(total.toString())}{incomplete && <span className="ml-1 text-xs font-normal text-muted-foreground">Parcial</span>}</td>
                   </tr>
@@ -335,22 +348,26 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
       : mode === "payment" ? { kind: mode, lotId, ...charges, principalMinor: moneyInput("principal"), balanceAfterMinor: moneyInput("balanceAfter") }
       : { kind: mode, ...charges, reason: text("reason"), lots: exitLots.filter(row => text("units-" + row.id) || text("gross-" + row.id))
         .map(row => ({ lotId: row.id, quantity: decimal("units-" + row.id), grossMinor: moneyInput("gross-" + row.id) })) };
-    const parsed = mode === "asset" ? assetInputSchema.safeParse({
+    setBusy(true);
+    const contracts = await loadContracts().catch(() => null);
+    setBusy(false);
+    if (!contracts) return setError("Não foi possível confirmar a operação. Tente novamente.");
+    const parsed = mode === "asset" ? contracts.assetInputSchema.safeParse({
       category, name: text("name"), type: text("type"), issuerId: text("issuerId") || undefined,
       code: text("code") || undefined, series: text("series") || undefined, coupon: text("coupon") || undefined,
-    }) : lotCommandSchema.safeParse({ accountId, on: text("on"), version: book.version, reference: text("reference"), action });
+    }) : contracts.lotCommandSchema.safeParse({ accountId, on: text("on"), version: book.version, reference: text("reference"), action });
     if (!parsed.success) return setError("Confira os campos. Use até dois decimais para reais, oito para taxas, preços e quantidades. Preencha a projeção completa ou deixe-a vazia.");
     const body = JSON.stringify(parsed.data);
     const headers = { "content-type": "application/json", ...(csrf && { "x-csrf-token": csrf }) };
     setBusy(true);
     try {
       if (mode !== "asset" && preview?.body !== body) {
-        const effect = await investmentRequest(request, "lots/preview", lotEffectSchema, { method: "POST", body, headers });
+        const effect = await investmentRequest(request, "/api/v1/investments/lots/preview", () => contracts.lotEffectSchema, { method: "POST", body, headers });
         setPreview({ body, effect });
         return;
       }
       if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
-      await investmentRequest(request, mode === "asset" ? "assets" : "lots", createdIdResponseSchema, {
+      await investmentRequest(request, mode === "asset" ? investmentAssetsPath : "/api/v1/investments/lots", () => contracts.createdIdResponseSchema, {
         method: "POST", body, headers: { ...headers, "idempotency-key": pending.current.key },
       });
       saved();
@@ -364,7 +381,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
         required={required} defaultValue={value} maxLength={160} /></label>;
   const check = (name: string, label: string) => <label className="flex min-h-11 items-center gap-2"><input type="checkbox" name={name} defaultChecked={name === "immediate" && !!lot?.immediate} />{label}</label>;
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent className="sm:max-w-2xl" showCloseButton={!busy}>
+    <DialogContent mobile={mode === "reclassify" || mode === "valuation" ? "sheet" : "full"} className="sm:max-w-2xl" showCloseButton={!busy}>
       <DialogHeader><DialogTitle>{names[mode]}</DialogTitle>
         <DialogDescription>{lot ? selected?.name + " · " + formatDate(lot.contractedOn) + " · " + lot.quantity + " unidades" :
           mode === "asset" ? "Confira a emissão antes de criar um novo ativo." : "Valores em reais. Use vírgula para decimais, sem separador de milhar."}</DialogDescription>
@@ -373,10 +390,10 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
         <fieldset disabled={busy} className="grid min-w-0 items-end gap-3 sm:grid-cols-2">
           {mode === "asset" ? <>
             {field("name", "Nome do ativo")}
-            <label>Classe<NativeSelect className="w-full" value={category} onChange={e => setCategory(e.target.value)}>
-              {investmentCategorySchema.options.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
+            <label className="grid gap-1">Classe<NativeSelect className="w-full" value={category} onChange={e => setCategory(e.target.value)}>
+              {investmentCategories.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}</NativeSelect></label>
             {field("type", "Tipo (CDB, LCI, LCA, ação…)")}
-            <label>Emissor<NativeSelect name="issuerId" className="w-full" required={category === "fixed_income"}>
+            <label className="grid gap-1">Emissor<NativeSelect name="issuerId" className="w-full" required={category === "fixed_income"}>
               <option value="">Selecione a instituição</option>
               {references.institutions.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</NativeSelect></label>
             {field("code", "Código ou ISIN", "text", false)}{field("series", "Série", "text", false)}
@@ -386,11 +403,11 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
             {field("on", mode === "terms" || mode === "valuation" || mode === "opening" || mode === "reclassify" ? "Data de referência" : "Liquidação", "date", true, today)}
             {field("reference", "Fonte ou documento")}
             {acquisition && <>
-              <label className="sm:col-span-2">Ativo<NativeSelect required value={assetId} className="w-full" onChange={e => setAssetId(e.target.value)}>
+              <label className="grid gap-1 sm:col-span-2">Ativo<NativeSelect required value={assetId} className="w-full" onChange={e => setAssetId(e.target.value)}>
                 <option value="">Selecione o ativo</option>
                 {assets.map(row => <option key={row.id} value={row.id}>{[row.name, row.type, references.institutions.find(i => i.id === row.issuerId)?.name, row.series, row.code ?? row.id.slice(0, 8)].filter(Boolean).join(" · ")}</option>)}
               </NativeSelect></label>
-              {mode === "buy" ? <label className="sm:col-span-2">Origem do dinheiro<NativeSelect name="funding" className="w-full">
+              {mode === "buy" ? <label className="grid gap-1 sm:col-span-2">Origem do dinheiro<NativeSelect name="funding" className="w-full">
                 <option value="">Caixa disponível · {money(book.cashMinor)}</option>
                 {book.transfers.map(row => <option key={row.id} value={"link:" + row.id}>Vincular transferência · {formatDate(row.on)} · {money(row.availableMinor)} · {row.id.slice(0, 8)}</option>)}
                 {references.accounts.filter(row => !row.isArchived && ["checking","savings"].includes(row.type)).map(row =>
@@ -415,14 +432,14 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
               {check("immediate", "Disponibilidade imediata confirmada")}
               {fixed && <>
                 <h3 className="border-t pt-3 font-medium sm:col-span-2">Condições desta compra</h3>
-                <label>Remuneração<NativeSelect required name="rateMode" className="w-full" defaultValue={original?.mode}><option value="">Selecione</option>
+                <label className="grid gap-1">Remuneração<NativeSelect required name="rateMode" className="w-full" defaultValue={original?.mode}><option value="">Selecione</option>
                   {Object.entries(modes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</NativeSelect></label>
                 {field("rate", "Taxa contratada (%)", "decimal", true, original?.rate)}
                 {field("startsOn", "Início da remuneração", "date", true, original?.startsOn)}{field("maturityOn", "Vencimento", "date", true, original?.maturityOn)}
                 {field("convention", "Base e capitalização", "text", true, original?.convention)}{field("payments", "Cronograma de pagamentos", "text", true, original?.payments)}
                 {field("lockUntil", "Carência até", "date", false, original?.lockUntil)}{field("fixedReturn", "Rendimento fixo previsto em contrato (R$)", "decimal", false, majorInputFromMinor(original?.fixedReturnMinor ?? null))}
                 {field("contract", "Texto da contratação", "text", false, original?.contract)}
-                <details className="sm:col-span-2"><summary className="cursor-pointer py-2">Projeção da corretora (opcional)</summary>
+                <details className="sm:col-span-2"><summary className="cursor-pointer py-3">Projeção da corretora (opcional)</summary>
                   <div className="grid gap-2 sm:grid-cols-2">{field("estimate", "Valor projetado (R$)", "decimal", false, majorInputFromMinor(original?.projection?.amountMinor ?? null))}
                     {field("estimatedOn", "Data da projeção", "date", false, original?.projection?.on)}{field("provider", "Fonte da projeção", "text", false, original?.projection?.source)}{field("assumptions", "Premissas", "text", false, original?.projection?.assumptions)}</div>
                 </details>
@@ -431,12 +448,12 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
             {(acquisition || mode === "reclassify") && <>
               {acquisition && <p className="text-muted-foreground sm:col-span-2">Para uma aplicação inteira sem cotas, informe 1 e use frações nas saídas parciais.</p>}
               {field("quantity", "Quantidade", "decimal", true, lot?.quantity.replace(".", ","))}
-              <label>Finalidade<NativeSelect name="purpose" required className="w-full">
+              <label className="grid gap-1">Finalidade<NativeSelect name="purpose" required className="w-full">
                 <option value="">Selecione</option>{Object.entries(purposes).filter(([id]) => id !== lot?.purpose).map(([id,name]) => <option key={id} value={id}>{name}</option>)}
               </NativeSelect></label>
             </>}
             {mode === "valuation" && <>
-              <label>Referência<NativeSelect name="basis" className="w-full" value={basis} onChange={e => setBasis(e.target.value)}><option value="manual">Reajuste manual</option><option value="market">Mercado</option><option value="curve">Curva</option></NativeSelect></label>
+              <label className="grid gap-1">Referência<NativeSelect name="basis" className="w-full" value={basis} onChange={e => setBasis(e.target.value)}><option value="manual">Reajuste manual</option><option value="market">Mercado</option><option value="curve">Curva</option></NativeSelect></label>
               {field("rate", "Taxa observada (%)", "decimal", false)}
               {field("value", "Valor total (R$)", "decimal", false)}{field("price", "Ou preço unitário (R$)", "decimal", false)}
               {basis === "manual" ? <p>O reajuste atualiza o patrimônio.</p> : check("useForWealth", "Usar este valor no patrimônio")}{check("net", "Valor líquido")}{check("executable", "Oferta executável")}
@@ -450,7 +467,7 @@ function LotDialog({ accountId, assets, references, mode, lot, book, csrf, close
                 {field("principal", "Principal amortizado (R$)", "decimal", true, "0")}
                 {field("balanceAfter", "Saldo do lote após pagamento (R$)", "decimal")}
               </> : <>
-                <label>Tipo de saída<NativeSelect className="w-full" name="reason"><option value="sale">Venda a mercado</option><option value="redemption">Resgate</option><option value="maturity">Vencimento</option></NativeSelect></label>
+                <label className="grid gap-1">Tipo de saída<NativeSelect className="w-full" name="reason"><option value="sale">Venda a mercado</option><option value="redemption">Resgate</option><option value="maturity">Vencimento</option></NativeSelect></label>
                 <p>Preencha somente os lotes escolhidos. A soma dos valores deve corresponder ao total bruto.</p>
                 {exitLots.map(row => <fieldset className="grid min-w-0 grid-cols-2 gap-2 sm:col-span-2" key={row.id}>
                   <legend>{formatDate(row.contractedOn)} · {purposes[row.purpose]} · {row.quantity} unidades · {row.id.slice(0, 8)}</legend>

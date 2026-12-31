@@ -4,9 +4,13 @@ import { WorkspaceLoadAlert, type LoadError } from "./workspace-load-alert";
 import { useWorkspaceClient } from "./workspace-client";
 
 import Link from "next/link";
-import { ArrowLeftIcon } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createdIdResponseSchemaEnvelope, dashboardPreferencesSchema, defaultDashboardPreferences, financialCycleAt, investmentCategorySchema, monthlySummaryResponseSchema, type CreateCategoryInput, type CategoryReport, type DashboardPreferences } from "@finance/contracts";
+import { afterDialogCloses } from "@/hooks/use-back-closes";
+import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon } from "lucide-react";
+import dynamic from "next/dynamic";
+import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CreateCategoryInput, CategoryReport, DashboardPreferences } from "@finance/contracts";
+import { defaultDashboardPreferences, investmentCategories, recentTransactionCount } from "@finance/contracts/panel";
+import { loadContracts, readAnswer } from "@/lib/contract-schemas";
 import { addedTransactionIds, type TransactionSnapshot } from "./transaction-updates";
 import { CategoryCreationContext } from "./category-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -14,88 +18,88 @@ import { SegmentedControl } from "./ui/segmented-control";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { ListSkeleton } from "./workspace-skeleton";
-import { Badge } from "@/components/ui/badge";
+import { DonutSkeleton, ListSkeleton } from "./workspace-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "./app-shell";
-import { recentMonths } from "./finance-chart-data";
-import { DashboardOverview, DashboardPeriodSelect } from "./dashboard-overview";
-import { PluggySettingsPanel } from "./pluggy-settings";
-import { PluggyDashboard } from "./pluggy-dashboard";
-import { PluggyReview } from "./pluggy-review";
+import { cycleStartDayFor, reportPath, sessionPath, workspacePath } from "./workspace-queries";
+import { initialWorkspaceState, splitWorkspaceData, type WorkspaceData } from "./workspace-initial";
+import { DashboardPeriodSelect } from "./dashboard-period-select";
 import { useWorkspacePluggy } from "./workspace-pluggy";
 import { forgetSpace, takeLostSpaceNotice } from "./active-space";
-import { SpaceSettings } from "./space-settings";
 import { useWorkspaceSpaces } from "./workspace-spaces";
-import { FinancialCycleSettings } from "./financial-cycle-settings";
-import { InvestmentAccountFilter, InvestmentOverview } from "./investment-overview";
+import { InvestmentAccountFilter } from "./investment-accounts";
 import { readCategoryAllocations } from "./transaction-form-data";
 import type { DateRange } from "./date-range-select";
 import { TransactionList } from "./transaction-list";
+import { FinancialCycleSettings } from "./financial-cycle-settings";
+import { PluggySettingsPanel } from "./pluggy-settings";
 import { SpendingBreakdown } from "./spending-breakdown";
-import { ReportsDashboard } from "./reports-dashboard";
 import { ReportCommitments } from "./report-commitments";
-import { ActionDialog, type PluggyDuplicateMatch } from "./action-dialog";
-import { settingsActions, actionLabels, canPayStatement, openingDebtCards, statementStatusLabel, type Section, type Action, type AccountOption, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
+import { reportRangeFor } from "./reports-data";
+import type { PluggyDuplicateMatch } from "./action-dialog";
+import { settingsActions, accountTypeLabel, actionLabels, canPayStatement, dueStatements, openingDebtCards, statementStatusLabel, type Section, type Action, type CategoryOption, type TransactionOption, type ExpenseForecastOption, type StatementOption, type References, type ReportData } from "./workspace-types";
 import { useRouter } from "next/navigation";
-import { financialReportPeriod, formatCurrencyMinor, formatDate, formatMinor, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
+import { isUuid } from "./workspace-route-data";
+import { financialReportPeriod, isCivilDate, formatCurrencyMinor, formatDate, parseMajorToMinor, todayCivil, reportPeriod, type ReportRange } from "./finance-format";
 
-function transactionKindLabel(kind: string) {
-  switch (kind) {
-    case "income": return "Receita";
-    case "expense": return "Despesa";
-    case "investment": return "Investimento";
-    case "transfer": return "Transferência";
-    case "refund": return "Estorno";
-    case "adjustment": return "Ajuste";
-    default: return kind;
-  }
-}
+// One block per screen, with everything it draws. A block per chart would make React hold each of them back for 300 ms.
+const DashboardOverview = dynamic(() => import("./dashboard-overview").then(module => module.DashboardOverview), { loading: () => <ListSkeleton rows={6} /> });
+// Not next/dynamic: while its code loads, React loses the level it adds to the tree, and every useId here would differ from the server.
+const InvestmentOverview = lazy(() => import("./investment-overview").then(module => ({ default: module.InvestmentOverview })));
+const ExpenseDonutChart = dynamic(() => import("./finance-charts").then(module => module.ExpenseDonutChart), { loading: () => <DonutSkeleton /> });
+const ActionDialog = dynamic(() => import("./action-dialog").then(module => module.ActionDialog));
+const PluggyDashboard = dynamic(() => import("./pluggy-dashboard").then(module => module.PluggyDashboard), { loading: () => <ListSkeleton /> });
+const PluggyReview = dynamic(() => import("./pluggy-review").then(module => module.PluggyReview), { loading: () => <ListSkeleton /> });
+const SpaceSettings = dynamic(() => import("./space-settings").then(module => module.SpaceSettings), { loading: () => <ListSkeleton /> });
+const ReportsScreen = dynamic(() => import("./reports-screen").then(module => module.ReportsScreen), { loading: () => <ListSkeleton rows={6} /> });
 
 class AccessDeniedError extends Error {}
 
 export function Workspace({ section, accountId, openNew = false }: { section: Section; accountId?: string; openNew?: boolean }) {
-  const { request, subscribe, exit } = useWorkspaceClient();
+  const client = useWorkspaceClient();
+  const { request, takeInitial, discardInitial, subscribe, exit, localDemo } = client;
   const router = useRouter();
-  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
-  const [csrf, setCsrf] = useState("");
+  const [first] = useState(() => initialWorkspaceState(client, section));
+  const [authenticated, setAuthenticated] = useState<boolean | null>(first ? true : null);
+  const [csrf, setCsrf] = useState(first?.csrf ?? "");
   const [form, setForm] = useState<Action | null>(openNew ? "expense" : null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [investmentId, setInvestmentId] = useState("");
   const [range, setRange] = useState<ReportRange>("month");
   const [homeRange, setHomeRange] = useState<ReportRange>("month");
-  const [preferences, setPreferences] = useState(defaultDashboardPreferences);
+  const [preferences, setPreferences] = useState(first?.preferences ?? defaultDashboardPreferences);
   const [savingPreferences, setSavingPreferences] = useState(false);
-  const cycleStartDay = section === "overview" && preferences.periodMode === "financial" ? preferences.cycleStartDay : undefined;
+  const cycleStartDay = cycleStartDayFor(section, preferences);
   const reportRange = section === "overview" ? homeRange : range;
   const { from: reportFrom, to: reportTo } = cycleStartDay === undefined
     ? reportPeriod(reportRange) : financialReportPeriod(reportRange, cycleStartDay);
   const pluggy = useWorkspacePluggy({
-    authenticated, overview: section === "overview", settingsPage: section === "settings", from: reportFrom, to: reportTo, csrf,
+    authenticated: authenticated && !localDemo, overview: section === "overview", settingsPage: section === "settings", from: reportFrom, to: reportTo, csrf,
   });
   const { showingPluggy } = pluggy;
   const reportScope = `${reportFrom}:${reportTo}:${cycleStartDay ?? "calendar"}`;
-  const [references, setReferences] = useState<References>({ accounts: [], categories: [], transactions: [], statements: [], institutions: [] });
+  const [references, setReferences] = useState<References>(first?.data?.references ?? { accounts: [], categories: [], transactions: [], statements: [], institutions: [] });
   const [spendingRange, setSpendingRange] = useState<ReportRange>("month");
   const [statementRange, setStatementRange] = useState<ReportRange | DateRange>("month");
   const [entryRange, setEntryRange] = useState<ReportRange | DateRange>("month");
+  const [entryCategory, setEntryCategory] = useState("");
   const historyPeriod = useMemo(() => {
     const selection = section === "entries" ? entryRange : section === "statements" ? statementRange : "month";
     return typeof selection === "string" ? reportPeriod(selection) : selection;
   }, [entryRange, section, statementRange]);
-  const [dataLoading, setDataLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(!first?.data);
   const [dataError, setDataError] = useState<LoadError>(null);
-  const [loadedHistoryScope, setLoadedHistoryScope] = useState("");
+  const [loadedHistoryScope, setLoadedHistoryScope] = useState(first?.data?.scope ?? "");
   const historyScope = `${section}:${historyPeriod.from}:${historyPeriod.to}`;
-  const [hasData, setHasData] = useState(false);
+  const [hasData, setHasData] = useState(Boolean(first?.data));
   const [newTransactionIds, setNewTransactionIds] = useState<string[]>([]);
-  const previousTransactions = useRef<TransactionSnapshot | null>(null);
-  const [report, setReport] = useState<{ range: string; data: ReportData } | null>(null);
+  const previousTransactions = useRef<TransactionSnapshot | null>(first?.data ? { ids: new Set(first.data.references.transactions.map(row => row.id)), scope: first.data.scope, token: 0 } : null);
+  const [report, setReport] = useState<{ range: string; data: ReportData } | null>(first?.report ?? null);
   const [reportError, setReportError] = useState<LoadError>(null);
-  const [reportLoading, setReportLoading] = useState(true);
+  const [reportLoading, setReportLoading] = useState(!first?.report);
   const [reportReload, setReportReload] = useState(0);
-  const [analytics, setAnalytics] = useState<{ range: string; series: ReportData[]; categories: CategoryReport[] } | null>(null);
+  const [analytics, setAnalytics] = useState<{ range: string; series: ReportData[]; categories: CategoryReport[] } | null>(first?.analytics ?? null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<LoadError>(null);
   const [lastDashboard, setLastDashboard] = useState<{
@@ -112,7 +116,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   } | null>(null);
   const [pluggyReviewId, setPluggyReviewId] = useState<string | null>(null);
   const [pendingPreview, setPendingPreview] = useState<{ signature: string; data: Record<string, unknown> } | null>(null);
-  const [forecasts, setForecasts] = useState<ExpenseForecastOption[]>([]);
+  const [purchaseHistory, setPurchaseHistory] = useState<TransactionOption[] | null>(null);
+  const [forecasts, setForecasts] = useState<ExpenseForecastOption[]>(first?.data?.forecasts ?? []);
   const [initialStatementId, setInitialStatementId] = useState<string>();
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionOption | null>(null);
   const [selectedForecast, setSelectedForecast] = useState<ExpenseForecastOption | null>(null);
@@ -122,10 +127,23 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     setMessage("");
     setDuplicate(null);
     setPluggyReviewId(section === "settings" ? new URLSearchParams(window.location.search).get("pluggyReview") : null);
-    setNewTransactionIds([]);
+    if (section === "entries") {
+      const link = new URLSearchParams(window.location.search);
+      const category = link.get("category") ?? "";
+      const period = { from: link.get("from") ?? "", to: link.get("to") ?? "" };
+      setEntryCategory(category === "none" || isUuid(category) ? category : "");
+      if (isCivilDate(period.from) && isCivilDate(period.to) && period.from <= period.to) setEntryRange(reportRangeFor(period));
+    }
+    setNewTransactionIds(current => current.length ? [] : current);
     setForm(null);
     setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined);
   }, [section]);
+
+  // Fetches what the first click or navigation will need, once the screen is ready.
+  useEffect(() => {
+    const timer = setTimeout(() => { void Promise.allSettled([loadContracts(), import("./action-dialog"), import("./dashboard-overview"), import("./reports-screen"), import("./finance-charts"), import("./investment-overview")]); }, 1_500);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (openNew) setForm("expense");
@@ -134,10 +152,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   useEffect(() => { if (takeLostSpaceNotice()) setLostSpace(true); }, []);
 
   useEffect(() => {
-    request("/api/auth/session", { cache: "no-store" }).then(response => response.json()).then(result => {
-      const saved = dashboardPreferencesSchema.safeParse(result.data.dashboardPreferences);
-      if (saved.success) {
-        setPreferences(saved.data);
+    if (takeInitial?.(sessionPath)) return;
+    request(sessionPath, { cache: "no-store" }).then(response => response.json()).then(result => {
+      if (result.data.dashboardPreferences) {
+        setPreferences(result.data.dashboardPreferences);
         setHomeRange("month");
       }
       setAuthenticated(result.data.authenticated); setCsrf(result.data.csrfToken ?? "");
@@ -149,6 +167,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     if (!authenticated) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
+      discardInitial?.();
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => setReloadToken(value => value + 1), 150);
     };
@@ -160,7 +179,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       document.removeEventListener("visibilitychange", onVisibility);
       if (timer) clearTimeout(timer);
     };
-  }, [authenticated, subscribe]);
+  }, [authenticated, subscribe, discardInitial]);
 
   useEffect(() => {
     if (!newTransactionIds.length) return;
@@ -170,42 +189,25 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
 
   useEffect(() => {
     if (!authenticated || showingPluggy) return;
+    const path = workspacePath(section, historyPeriod);
+    if (takeInitial?.(path)) return;
     let cancelled = false;
     setDataLoading(true); setDataError(null);
-    const today = todayCivil();
-    const year = Number(today.slice(0, 4));
-    const statementFrom = historyPeriod.from;
-    const statementTo = section === "statements" ? historyPeriod.to : `${year + 2}-12-31`;
-    const transactionFrom = section === "entries" ? historyPeriod.from : "0001-01-01";
-    const transactionTo = section === "entries" ? historyPeriod.to : today;
-    const forecastFrom = historyPeriod.from;
-    const forecastTo = historyPeriod.to;
-    Promise.all([
-      request("/api/v1/accounts", { cache: "no-store" }), request("/api/v1/categories", { cache: "no-store" }),
-      request(`/api/v1/transactions?from=${transactionFrom}&to=${transactionTo}`, { cache: "no-store" }),
-      request(`/api/v1/statements?from=${statementFrom}&to=${statementTo}&includePending=true&includeOpeningDebtTargets=true`, { cache: "no-store" }),
-      request("/api/v1/institutions", { cache: "no-store" }),
-      request(`/api/v1/expense-forecasts?from=${forecastFrom}&to=${forecastTo}&includePending=true`, { cache: "no-store" }),
-    ]).then(async ([accounts, categories, transactions, statements, institutions, expenseForecasts]) => {
-      if ([accounts, categories, transactions, statements, institutions, expenseForecasts].some(response => response.status === 401)) { router.replace("/login"); return; }
-      if ([accounts, categories, transactions, statements, institutions, expenseForecasts].some(response => response.status === 403)) throw new AccessDeniedError();
-      if (!accounts.ok || !categories.ok || !transactions.ok || !statements.ok || !institutions.ok || !expenseForecasts.ok) throw new Error();
+    request(path, { cache: "no-store" }).then(async response => {
+      if (response.status === 401) { router.replace("/login"); return; }
+      if (response.status === 403) throw new AccessDeniedError();
+      if (!response.ok) throw new Error();
+      const { data } = await response.json() as { data: WorkspaceData };
       if (cancelled) return;
-      const responses = await Promise.all([accounts.json(), categories.json(), transactions.json(), statements.json(), institutions.json(), expenseForecasts.json()]);
       const scope = `${section}:${historyPeriod.from}:${historyPeriod.to}`;
-      const snapshot = { ids: new Set((responses[2].data as TransactionOption[]).map(row => row.id)), scope, token: reloadToken };
-      setNewTransactionIds(addedTransactionIds(previousTransactions.current, snapshot));
+      const snapshot = { ids: new Set(data.transactions.map(row => row.id)), scope, token: reloadToken };
+      setNewTransactionIds(addedTransactionIds(previousTransactions.current, snapshot, section === "overview" ? recentTransactionCount : undefined));
       previousTransactions.current = snapshot;
       setLoadedHistoryScope(scope);
       setHasData(true);
-      const statementRows = responses[3].data as StatementOption[];
-      const isEmpty = (statement: StatementOption) => !statement.openingDebtMinor && statement.items?.length === 0 && statement.paidMinor === "0";
-      setReferences({
-        accounts: responses[0].data, categories: responses[1].data, transactions: responses[2].data, institutions: responses[4].data,
-        statements: statementRows.filter(statement => !isEmpty(statement)),
-        openingDebtTargets: statementRows.filter(isEmpty),
-      });
-      setForecasts(responses[5].data);
+      const loaded = splitWorkspaceData(data);
+      setReferences(loaded.references);
+      setForecasts(loaded.forecasts);
     }).catch(error => { if (!cancelled) setDataError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
       .finally(() => { if (!cancelled) setDataLoading(false); });
     return () => { cancelled = true; };
@@ -213,48 +215,55 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
 
   useEffect(() => {
     if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports" && section !== "investments")) return;
+    const path = reportPath(section, reportRange, { from: reportFrom, to: reportTo }, cycleStartDay);
+    if (takeInitial?.(path)) return;
     const controller = new AbortController();
-    setReportLoading(true); setReportError(null);
-    request(`/api/v1/reports/summary?from=${reportFrom}&to=${reportTo}`, { cache: "no-store", signal: controller.signal })
-      .then(async response => {
-        if (response.status === 401) { router.replace("/login"); return null; }
-        if (response.status === 403) throw new AccessDeniedError();
-        if (!response.ok) throw new Error();
-        const result = monthlySummaryResponseSchema.parse(await response.json());
+    const withAnalytics = section !== "investments";
+    const load = async () => {
+      const response = await request(path, { cache: "no-store", signal: controller.signal });
+      if (response.status === 401) { router.replace("/login"); return; }
+      if (response.status === 403) throw new AccessDeniedError();
+      if (!response.ok) throw new Error();
+      if (!withAnalytics) {
+        const result = await readAnswer(response, contracts => contracts.monthlySummaryResponseSchema);
         if (!result.ok) throw new Error();
-        return result.data;
-      })
-      .then(data => { if (!controller.signal.aborted && data) setReport({ range: reportScope, data }); })
-      .catch(error => { if (!controller.signal.aborted) setReportError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
-      .finally(() => { if (!controller.signal.aborted) setReportLoading(false); });
-    return () => controller.abort();
-  }, [authenticated, section, reportFrom, reportTo, reportScope, reloadToken, reportReload, router, showingPluggy]);
-
-  useEffect(() => {
-    if (!authenticated || showingPluggy || (section !== "overview" && section !== "reports")) return;
-    const controller = new AbortController();
-    const firstMonth = recentMonths(reportTo, reportRange === "year" ? 12 : 6)[0]!.from;
-    const seriesFrom = cycleStartDay === undefined ? firstMonth : financialCycleAt(firstMonth, cycleStartDay).from;
-    const cycleQuery = cycleStartDay === undefined ? "" : `&cycleStartDay=${cycleStartDay}`;
-    const urls = [
-      `/api/v1/reports/categories?from=${reportFrom}&to=${reportTo}`,
-      `/api/v1/reports/monthly-series?from=${seriesFrom}&to=${reportTo}${cycleQuery}`,
-    ];
-    setAnalyticsLoading(true); setAnalyticsError(null);
-    Promise.all(urls.map(url => request(url, { cache: "no-store", signal: controller.signal })))
-      .then(async responses => {
-        if (responses.some(response => response.status === 401)) { router.replace("/login"); return null; }
-        if (responses.some(response => response.status === 403)) throw new AccessDeniedError();
-        if (responses.some(response => !response.ok)) throw new Error();
-        return Promise.all(responses.map(response => response.json()));
-      })
-      .then(results => {
-        if (!controller.signal.aborted && results) setAnalytics({ range: reportScope, categories: results[0].data as CategoryReport[], series: results[1].data as ReportData[] });
-      })
-      .catch(error => { if (!controller.signal.aborted) setAnalyticsError(error instanceof AccessDeniedError ? "forbidden" : "failed"); })
-      .finally(() => { if (!controller.signal.aborted) setAnalyticsLoading(false); });
+        if (!controller.signal.aborted) setReport({ range: reportScope, data: result.data });
+        return;
+      }
+      const result = await readAnswer(response, contracts => contracts.dashboardReportResponseSchema);
+      if (!result.ok) throw new Error();
+      if (controller.signal.aborted) return;
+      setReport({ range: reportScope, data: result.data.summary });
+      setAnalytics({ range: reportScope, categories: result.data.categories, series: result.data.series });
+    };
+    setReportLoading(true); setReportError(null);
+    if (withAnalytics) { setAnalyticsLoading(true); setAnalyticsError(null); }
+    load().catch(error => {
+      if (controller.signal.aborted) return;
+      const reason = error instanceof AccessDeniedError ? "forbidden" : "failed";
+      setReportError(reason);
+      if (withAnalytics) setAnalyticsError(reason);
+    }).finally(() => { if (!controller.signal.aborted) { setReportLoading(false); if (withAnalytics) setAnalyticsLoading(false); } });
     return () => controller.abort();
   }, [authenticated, section, reportRange, reportFrom, reportTo, reportScope, cycleStartDay, reloadToken, reportReload, router, showingPluggy]);
+
+  // Only the refund form needs past purchases, so the whole history is read when it opens.
+  const choosingPurchase = form === "refund";
+  useEffect(() => {
+    if (!authenticated || !choosingPurchase) return;
+    const controller = new AbortController();
+    request(`/api/v1/transactions?${new URLSearchParams({ from: "0001-01-01", to: todayCivil() })}`, { cache: "no-store", signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error();
+      const { data } = await response.json() as { data: TransactionOption[] };
+      if (!controller.signal.aborted) setPurchaseHistory(data);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setPurchaseHistory([]);
+      setMessage("Não foi possível carregar as compras. Feche e abra o formulário para tentar novamente.");
+    });
+    return () => { controller.abort(); setPurchaseHistory(null); };
+  }, [authenticated, choosingPurchase, request]);
+  const formReferences = useMemo(() => purchaseHistory ? { ...references, transactions: purchaseHistory } : references, [references, purchaseHistory]);
 
   const currentAnalytics = analytics?.range === reportScope ? analytics : null;
   const currentReport = report?.range === reportScope ? report.data : null;
@@ -264,7 +273,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   useEffect(() => {
     if (section !== "overview") return;
     if (dashboardBlocked) setLastDashboard(null);
-    else if (currentReport && currentAnalytics) setLastDashboard({ report: currentReport, analytics: currentAnalytics, financial });
+    else if (currentReport && currentAnalytics) setLastDashboard(last => last?.report === currentReport && last.analytics === currentAnalytics && last.financial === financial
+      ? last : { report: currentReport, analytics: currentAnalytics, financial });
   }, [section, currentReport, currentAnalytics, financial, dashboardBlocked]);
 
   const dashboardFallback = section === "overview" && !(currentReport && currentAnalytics) && !dashboardBlocked ? lastDashboard : null;
@@ -283,7 +293,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       });
       if (response.status === 401) { router.replace("/login"); return; }
       if (!response.ok) throw new Error("Could not save dashboard preferences");
-      const result = dashboardPreferencesSchema.parse((await response.json()).data);
+      const result = (await loadContracts()).dashboardPreferencesSchema.parse((await response.json()).data);
       setPreferences(result);
       if (result.periodMode !== preferences.periodMode) setHomeRange("month");
       if (update.cycleStartDay !== undefined) setMessage("Dia de início do ciclo salvo.");
@@ -302,12 +312,12 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     setInitialStatementId(statementId);
     setForm(action);
   };
-  const closeDialog = useCallback((returnToEntries = true) => { setForm(null); setMessage(""); setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined); if (openNew && returnToEntries) router.replace("/entries"); }, [openNew, router]);
+  const closeDialog = useCallback((returnToEntries = true) => { setForm(null); setMessage(""); setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); setSelectedTransaction(null); setSelectedForecast(null); setInitialStatementId(undefined); if (openNew && returnToEntries) afterDialogCloses(() => router.replace("/entries")); }, [openNew, router]);
 
   async function createInlineCategory(input: CreateCategoryInput, key: string): Promise<CategoryOption> {
     const response = await request("/api/v1/categories", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": key }, body: JSON.stringify(input) });
     if (!response.ok) throw new Error("Category creation failed");
-    const result = createdIdResponseSchemaEnvelope.parse(await response.json());
+    const result = await readAnswer(response, contracts => contracts.createdIdResponseSchemaEnvelope);
     if (!result.ok) throw new Error("Category creation failed");
     const category = { ...input, id: result.data.id, isArchived: false };
     setReferences(current => ({ ...current, categories: [...current.categories.filter(item => item.id !== category.id), category] }));
@@ -334,7 +344,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       const openingReserveByCategory: Record<string, string> = {};
       const purpose = body.openingPurpose;
       delete body.openingPurpose;
-      for (const category of investmentCategorySchema.options) {
+      for (const category of investmentCategories) {
         const field = `${category}Minor`;
         const value = formData.get(field);
         delete body[field];
@@ -464,15 +474,18 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       const result = await response.json().catch(() => null);
       if (!response.ok) { recordDuplicate(result?.error); setMessage(result?.error?.message ?? "Não foi possível salvar."); return; }
       setDuplicate(null);
-      setPendingRequest(null); setPendingPreview(null); setPendingReverseReview(null); setForm(null); setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(form === "close" ? "Fatura fechada." : form === "payment" ? "Pagamento registrado." : form === "statementAdjustment" ? "Ajuste registrado." : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(form) ? "Transação salva." : "Registro salvo."); setReloadToken(value => value + 1); if (openNew) router.replace("/entries"); else router.refresh();
-    } catch { setMessage("Falha de conexão. Tente novamente; a mesma chave de idempotência será reutilizada."); }
+      setPendingRequest(null); setPendingPreview(null); setPendingReverseReview(null); setForm(null); setSelectedForecast(null); setSelectedTransaction(null); setInitialStatementId(undefined); setMessage(form === "close" ? "Fatura fechada." : form === "payment" ? "Pagamento registrado." : form === "statementAdjustment" ? "Ajuste registrado." : ["income", "expense", "transfer", "purchase", "cashback", "refund"].includes(form) ? "Transação salva." : "Registro salvo."); setReloadToken(value => value + 1); if (openNew) afterDialogCloses(() => router.replace("/entries")); else router.refresh();
+    } catch { setMessage("Falha de conexão. Tente novamente. O registro não será duplicado."); }
     finally { setBusy(false); }
   }
 
   const showAnalytics = section === "overview" || section === "reports";
   const showReport = showAnalytics || section === "investments";
   const referencesLoading = !hasData && !dataError;
-  const historyLoading = loadedHistoryScope !== historyScope && !dataError;
+  // Each screen asks only for the transactions it shows, so the ones left by another screen do not answer for this one.
+  const historyPending = loadedHistoryScope !== historyScope;
+  const historyLoading = historyPending && !dataError;
+  const historyUnavailable = historyPending && Boolean(dataError);
 
   return <AppShell spaces={spaces} currentSpace={currentSpace} createDisabled={!authenticated || readOnly || showingPluggy || dataLoading || Boolean(dataError)} newTransactionDisabled={!authenticated || readOnly || showingPluggy || !hasData || Boolean(dataError)} section={section} accountName={selectedAccount?.name} showOperations={!accountId}
     accountControl={section === "investments" && <InvestmentAccountFilter investment={currentReport?.investments}
@@ -483,13 +496,13 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     headerControl={accountId ? <DashboardPeriodSelect range={spendingRange} setRange={setSpendingRange} label="Período da conta" />
       : section === "entries" ? <DashboardPeriodSelect allowCustom range={entryRange} setRange={setEntryRange} label="Período das transações" />
       : section === "statements" ? <DashboardPeriodSelect allowCustom range={statementRange} setRange={setStatementRange} label="Período das faturas" />
-      : section === "overview" ? <div className="grid shrink-0 justify-items-center gap-x-3 gap-y-1 py-2 sm:flex sm:items-center md:grid lg:flex">
+      : section === "overview" ? <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 py-2 md:grid md:justify-items-center md:gap-x-3 lg:flex lg:flex-nowrap">
         <DashboardPeriodSelect range={homeRange} setRange={setHomeRange} cycleStartDay={cycleStartDay} datesTooltip />
-        <SegmentedControl label="Modo de visualização" busy={savingPreferences} disabled={!authenticated}
+        <SegmentedControl className="[&>button]:min-w-11" label="Modo de visualização" busy={savingPreferences} disabled={!authenticated}
           value={preferences.periodMode} onChange={periodMode => void savePreferences({ periodMode })}
           items={[
-            { value: "calendar", label: "Calendário", accessibleLabel: "Mês calendário" },
-            { value: "financial", label: "Financeiro", accessibleLabel: "Mês financeiro" },
+            { value: "calendar", label: "Mês", accessibleLabel: "Mês calendário" },
+            { value: "financial", label: "Ciclo", accessibleLabel: "Ciclo financeiro" },
           ]} />
         {pluggy.configured && <SegmentedControl label="Fonte dos dados" value={pluggy.source} onChange={pluggy.setSource}
           items={[{ value: "marvin", label: "Marvin" }, { value: "pluggy", label: "Pluggy" }]} />}
@@ -518,12 +531,12 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         </AlertDescription></Alert>}
         {message && !form && <Alert role="status" className="mb-5"><AlertDescription>{message}</AlertDescription></Alert>}
         {!showingPluggy && showReport && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
-        {section === "investments" && authenticated && (!reportError || currentReport) && <InvestmentOverview
+        {section === "investments" && authenticated && (!reportError || currentReport) && <Suspense fallback={<ListSkeleton rows={6} />}><InvestmentOverview
           refreshReport={() => setReportReload(value => value + 1)}
           investment={currentReport?.investments} references={references} csrf={csrf} reloadToken={reloadToken} to={currentReport?.to ?? reportPeriod(range).to}
           loading={!currentReport} createDisabled={readOnly || !hasData || dataLoading || Boolean(dataError)}
           accountId={investmentId} from={currentReport?.from ?? reportPeriod(range).from}
-        />}
+        /></Suspense>}
         {section === "settings" && <FinancialCycleSettings key={preferences.cycleStartDay} startDay={preferences.cycleStartDay} accounts={references.accounts}
           disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
         {section === "settings" && spacesError && !spacesOverview && <Alert className="mb-4"><AlertDescription className="flex flex-wrap items-center justify-between gap-2">
@@ -531,15 +544,16 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         </AlertDescription></Alert>}
         {section === "settings" && authenticated && spacesOverview && currentSpace && <SpaceSettings overview={spacesOverview} current={currentSpace}
           csrf={csrf} reloadToken={reloadToken} onChanged={refreshSpaces} />}
-        {section === "settings" && authenticated && !readOnly && <PluggySettingsPanel
+        {section === "settings" && authenticated && !localDemo && !readOnly && <PluggySettingsPanel
           settings={pluggy.settings} connections={pluggy.connections} accounts={references.accounts}
-          loading={pluggy.settingsLoading} error={pluggy.settingsError} onRetry={pluggy.refreshSettings}
+          loading={pluggy.settingsLoading} error={pluggy.settingsError} connectionsError={pluggy.connectionsError} onRetry={pluggy.refreshSettings}
           onSaveSettings={pluggy.saveSettings} onAddConnection={pluggy.addConnection}
+          onReplaceConnection={pluggy.replaceConnection} onRemoveConnection={pluggy.removeConnection}
           onSaveLinks={pluggy.saveLinks} onRun={pluggy.run}
         />}
         {section === "settings" && authenticated && !readOnly && pluggy.settings?.reconciliationEnabled && <PluggyReview
           csrf={csrf} authenticated={authenticated} accounts={references.accounts} categories={references.categories}
-          observationId={pluggyReviewId} onApplied={() => setReloadToken(value => value + 1)}
+          observationId={pluggyReviewId} revision={pluggy.configurationRevision} onApplied={() => setReloadToken(value => value + 1)}
         />}
         {showingPluggy && <PluggyDashboard from={reportFrom} to={reportTo} snapshot={pluggy.snapshot}
           loading={pluggy.snapshotLoading} error={pluggy.snapshotError} onRetry={pluggy.refreshSnapshot} />}
@@ -551,7 +565,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
                 <Button variant="outline" onClick={() => setForm("allocateOpeningDebt")}>{actionLabels.allocateOpeningDebt}</Button>
               </AlertDescription>
             </Alert>}
-          {section === "overview" && <DashboardOverview referencesLoading={referencesLoading} newTransactionIds={newTransactionIds}
+          {section === "overview" && <DashboardOverview referencesLoading={referencesLoading} transactionsLoading={historyLoading} transactionsUnavailable={historyUnavailable} newTransactionIds={newTransactionIds}
             csrf={authenticated && !readOnly && hasData && !dataLoading && !dataError && !dashboardStale && !reportError ? csrf : undefined}
             refreshReport={() => setReportReload(value => value + 1)}
             series={dashboardAnalytics?.series ?? []} categories={dashboardAnalytics?.categories ?? []}
@@ -565,30 +579,30 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
               <div className="grid min-w-0 gap-0.5">
                 <p className="text-sm text-muted-foreground">Saldo atual</p>
                 {selectedAccount ? <>
-                  <p className="font-mono text-xl font-medium tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(selectedAccount.balanceMinor, selectedAccount.currency)}</p>
-                  <p className="text-xs text-muted-foreground">{({ checking: "Conta corrente", savings: "Poupança", cash: "Dinheiro", investment: "Conta de investimento" } as Record<string, string>)[selectedAccount.type] ?? "Conta"}</p>
+                  <p className="text-xl font-medium tabular-nums [overflow-wrap:anywhere]">{formatCurrencyMinor(selectedAccount.balanceMinor, selectedAccount.currency)}</p>
+                  <p className="text-xs text-muted-foreground">{accountTypeLabel(selectedAccount.type)}</p>
                 </> : <div role="status"><span className="sr-only">Carregando saldo</span><Skeleton aria-hidden="true" className="h-7 w-32" /></div>}
               </div>
-              <SpendingBreakdown key={accountId} accountId={accountId} period={reportPeriod(spendingRange)} reloadToken={reloadToken} />
+              <SpendingBreakdown donut={ExpenseDonutChart} key={accountId} accountId={accountId} period={reportPeriod(spendingRange)} reloadToken={reloadToken} />
             </> : <EmptyInline text="Conta não encontrada." />}
-          </div> : <ResourceSection loading={referencesLoading} title="Suas contas" detail="Saldos derivados do saldo inicial e das movimentações registradas." rows={references.accounts.filter(account => account.type !== "credit_card")} linkAccounts />)}
-          {section === "cards" && <ResourceSection loading={referencesLoading} title="Seus cartões" detail="Saldos e limites disponíveis dos cartões cadastrados." rows={references.accounts.filter(account => account.type === "credit_card")} linkCards />}
+          </div> : <AccountSection loading={referencesLoading} references={references} />)}
+          {section === "cards" && <CardSection loading={referencesLoading} references={references} />}
           {section === "entries" && <>
-            <TransactionList loading={historyLoading} newTransactionIds={newTransactionIds} rows={references.transactions} transactionActions={readOnly ? undefined : { correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
+            <TransactionList key={entryCategory} initialCategoryId={entryCategory} loading={historyLoading} newTransactionIds={newTransactionIds} rows={historyUnavailable ? [] : references.transactions} unavailable={historyUnavailable} transactionActions={readOnly ? undefined : { correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
             <ExpenseForecasts readOnly={readOnly} loading={historyLoading} forecasts={forecasts} references={references} setForm={setForm} onRealize={forecast => openForecastAction("realizeForecast", forecast)} onCancel={forecast => openForecastAction("cancelForecast", forecast)} />
           </>}
           {section === "statements" && <StatementSection readOnly={readOnly} loading={historyLoading} rows={references.statements} period={historyPeriod} onStatementAction={openStatementAction} onAdjust={() => { setMessage(""); setForm("statementAdjustment"); }} />}
           {section === "reports" && <div className="grid gap-3 sm:gap-4">
-            {(!reportError || currentReport) && <ReportsDashboard
-              spending={<SpendingBreakdown period={reportPeriod(range)} reloadToken={reloadToken} />}
+            {(!reportError || currentReport) && <ReportsScreen
+              spending={{ period: reportPeriod(range), reloadToken }}
+              commitments={<ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />}
               series={currentAnalytics?.series ?? []} categories={currentAnalytics?.categories ?? []}
               analyticsLoading={analyticsLoading || (!currentAnalytics && !analyticsError)} analyticsUnavailable={!!analyticsError && !currentAnalytics}
               range={range} report={currentReport} reloadToken={reloadToken}
             />}
-            <ReportCommitments statements={references.statements} forecasts={forecasts} loading={referencesLoading} />
           </div>}
         </>}
-    {form && !readOnly && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={references} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
+    {form && !readOnly && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading || (choosingPurchase && !purchaseHistory)} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={formReferences} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
   </AppShell>;
 }
 
@@ -604,6 +618,12 @@ function StatementSection({ rows, period, loading, readOnly, onStatementAction, 
   onStatementAction: StatementRowAction;
   onAdjust: () => void;
 }) {
+  const due = dueStatements(rows);
+  const inPeriod = (row: StatementOption) => row.dueOn >= period.from && row.dueOn <= period.to;
+  const groups = [
+    { title: "Vencem no período", items: rows.filter(inPeriod) },
+    { title: "Outras faturas pendentes", items: rows.filter(row => !inPeriod(row)) },
+  ].filter(group => group.items.length > 0);
   return <Card className="gap-1">
     <CardHeader className="flex flex-wrap items-center justify-between gap-2">
       <CardTitle><h2>Faturas dos cartões</h2></CardTitle>
@@ -612,15 +632,16 @@ function StatementSection({ rows, period, loading, readOnly, onStatementAction, 
     <CardContent aria-busy={loading}>
       {loading ? <ListSkeleton rows={2} rowClassName="min-h-16" /> : !rows.length
         ? <p className="py-2 text-sm text-muted-foreground">Nenhuma fatura encontrada neste período.</p>
-        : <ul className="divide-y divide-border">{rows.map(row => {
-          const action = readOnly ? null : row.status === "open" ? "close" : canPayStatement(row) ? "payment" : null;
+        : groups.map(({ title, items }) => <section key={title} aria-label={title} className="not-first:mt-4">
+          {groups.length > 1 && <h3 className="text-sm text-muted-foreground">{title}</h3>}
+          <ul className="divide-y divide-border">{items.map(row => {
+          const action = readOnly ? null : row.status === "open" ? due.includes(row) ? "close" : null : canPayStatement(row) ? "payment" : null;
           const amount = row.creditBalanceMinor && BigInt(row.creditBalanceMinor) > 0n
             ? { label: "Crédito", minor: row.creditBalanceMinor }
             : row.remainingMinor !== undefined && BigInt(row.remainingMinor) > 0n
               ? { label: "A pagar", minor: row.remainingMinor }
               : row.billedMinor !== undefined ? { label: "Total", minor: row.billedMinor } : null;
           const dueDate = formatDate(row.dueOn);
-          const outsidePeriod = row.dueOn < period.from || row.dueOn > period.to;
           const currency = (minor: string) => formatCurrencyMinor(minor, row.currency);
           return <li key={row.id} className="grid grid-cols-[minmax(0,1fr)_minmax(7rem,0.6fr)] items-start gap-3 py-3 last:pb-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_8rem] sm:items-center sm:gap-x-4">
             <div className="grid min-w-0 gap-1">
@@ -629,65 +650,116 @@ function StatementSection({ rows, period, loading, readOnly, onStatementAction, 
                 {row.status === "overdue" ? "Venceu em" : `${statementStatusLabel(row.status)} · Vence em`} <time dateTime={row.dueOn}>{dueDate}</time>
               </p>
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere] empty:hidden">
-                {outsidePeriod && <span>Fora do período</span>}
-                {row.billedMinor !== undefined && amount?.label !== "Total" && <span>Total {currency(row.billedMinor)}</span>}
-                {row.paidMinor !== undefined && <span>Pago {currency(row.paidMinor)}</span>}
+                {row.billedMinor !== undefined && amount?.label !== "Total" && row.billedMinor !== amount?.minor && <span>Total {currency(row.billedMinor)}</span>}
+                {row.paidMinor !== undefined && row.paidMinor !== "0" && <span>Pago {currency(row.paidMinor)}</span>}
                 {row.openingDebtMinor && BigInt(row.openingDebtMinor) > 0n && <span>Dívida inicial {currency(row.openingDebtMinor)}</span>}
               </div>
             </div>
             <div className="grid min-w-0 gap-2 text-right sm:contents">
               <div className="text-right">{amount && <>
                 <p className="text-xs text-muted-foreground">{amount.label}</p>
-                <p className="font-mono font-medium tabular-nums [overflow-wrap:anywhere]">{currency(amount.minor)}</p>
+                <p className="font-medium tabular-nums [overflow-wrap:anywhere]">{currency(amount.minor)}</p>
               </>}</div>
               {action && <Button type="button" variant="outline" className="justify-self-end" onClick={() => onStatementAction(action, row.id)} aria-label={`${actionLabels[action]} de ${row.cardAccountName} com vencimento em ${dueDate}`}>
                 {actionLabels[action]}
               </Button>}
             </div>
           </li>;
-        })}</ul>}
+        })}</ul></section>)}
     </CardContent>
   </Card>;
 }
 
-function ResourceSection({ title, detail, rows, linkAccounts, linkCards, loading = false }: {
-  loading?: boolean; title: string; detail: string; linkAccounts?: boolean; linkCards?: boolean; rows: AccountOption[];
-}) {
-  return <Card><CardHeader><CardTitle><h2>{title}</h2></CardTitle><CardDescription>{detail}</CardDescription></CardHeader><CardContent className={loading || !linkCards ? "min-h-48" : undefined} aria-busy={loading}>{loading ? <ListSkeleton /> : <Rows rows={rows} empty="Ainda não há registros. Adicione o primeiro para começar." linkAccounts={linkAccounts} linkCards={linkCards} />}</CardContent></Card>;
+function AccountSection({ references, loading }: { references: References; loading: boolean }) {
+  const { accountHref } = useWorkspaceClient();
+  const institutions = new Map(references.institutions.map(item => [item.id, item.name]));
+  const accounts = references.accounts.filter(account => account.type !== "credit_card");
+  return <Card className="gap-1">
+    <CardHeader><CardTitle><h2>Suas contas</h2></CardTitle></CardHeader>
+    <CardContent aria-busy={loading}>{loading ? <ListSkeleton /> : !accounts.length ? <EmptyRegistration text="Nenhuma conta cadastrada." action="Cadastrar conta" /> : <ul className="divide-y divide-border">
+      {accounts.map(account => <li key={account.id} className="relative flex min-w-0 items-center gap-x-3 py-3">
+        <div className="min-w-0 flex-1">
+          {/* The link covers the row, so the whole line opens the account. */}
+          <Link href={accountHref(account.id)} className="text-sm font-medium underline-offset-4 [overflow-wrap:anywhere] after:absolute after:inset-0 hover:underline">{account.name}</Link>
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{[institutions.get(account.institutionId ?? ""), accountTypeLabel(account.type)].filter(Boolean).join(" · ")}</p>
+        </div>
+        <span className={`max-w-[55%] text-right font-medium tabular-nums [overflow-wrap:anywhere] ${BigInt(account.balanceMinor) < 0n ? "text-destructive" : ""}`}>{formatCurrencyMinor(account.balanceMinor, account.currency)}</span>
+        <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      </li>)}
+    </ul>}</CardContent>
+  </Card>;
 }
 
-function Rows({ rows, empty, transactionActions, linkAccounts, linkCards }: { linkAccounts?: boolean; linkCards?: boolean; rows: (AccountOption | CategoryOption | TransactionOption)[]; empty: string; transactionActions?: { correct: (transaction: TransactionOption) => void; reverse: (transaction: TransactionOption) => void } }) {
-  const { accountHref } = useWorkspaceClient();
-  if (!rows.length) return linkAccounts || linkCards ? <Empty><EmptyDescription>{linkCards ? "Você ainda não cadastrou nenhum cartão." : "Você ainda não cadastrou nenhuma conta."}</EmptyDescription><Link href="/settings" className={buttonVariants({ variant: "outline", className: "mt-3" })}>{linkCards ? "Cadastrar cartão em configurações" : "Cadastrar conta em configurações"}</Link></Empty> : <EmptyInline text={empty} />;
-  return <ul className="divide-y divide-border">{rows.map(row => {
-    let title: string, detail: string, amount = "";
-    if ("balanceMinor" in row) { title = row.name; detail = `${row.type === "credit_card" ? "Cartão" : "Conta"} · ${row.currency}${row.type === "credit_card" && row.availableCreditMinor !== undefined ? ` · ${row.availableCreditMinor === null ? "Limite não definido" : `Limite disponível ${formatMinor(row.availableCreditMinor, row.currency)}`}` : ""}`; amount = formatMinor(row.balanceMinor, row.currency); }
-    else if ("occurredOn" in row) { title = row.description; detail = [formatDate(row.occurredOn), transactionKindLabel(row.kind), row.counterpartyName].filter(Boolean).join(" · "); amount = row.entries?.map(entry => entry.currency ? formatMinor(entry.amountMinor, entry.currency) : entry.amountMinor).join(" / ") ?? ""; }
-    else { title = row.name; detail = row.type === "income" ? "Categoria de receita" : "Categoria de despesa"; }
-    return <li id={"occurredOn" in row ? `transaction-${row.id}` : undefined} key={row.id} className="py-3">
-      <div className={linkAccounts ? "grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4" : "flex flex-wrap items-start justify-between gap-3"}><div className="min-w-0 flex-1 basis-36"><p className="break-words text-sm font-medium">{linkAccounts && "balanceMinor" in row ? <Link className="inline-flex min-h-11 max-w-full items-center font-medium text-primary underline-offset-4 hover:underline [overflow-wrap:anywhere]" href={accountHref(row.id)}><span>{title}</span></Link> : title}</p><p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{detail}</p>{"occurredOn" in row && <>{row.reviewStatus && row.reviewStatus !== "confirmed" && <Badge variant="outline" className="mt-2">Precisa revisar</Badge>}{row.notes && <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-muted-foreground">{row.notes}</p>}</>}</div>{amount && <div>{linkCards && <p className="mb-1 text-xs text-muted-foreground">Saldo do cartão</p>}<span className={`max-w-full break-words font-mono text-sm font-medium tabular-nums [overflow-wrap:anywhere] ${"balanceMinor" in row && BigInt(row.balanceMinor) < 0n ? "text-destructive" : "balanceMinor" in row && BigInt(row.balanceMinor) > 0n ? "text-success" : ""}`}>{amount}</span></div>}</div>
-      {transactionActions && "occurredOn" in row && <details className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm"><summary className="flex min-h-11 cursor-pointer items-center text-xs font-medium text-primary">Detalhes, revisões e vínculos</summary><div className="mt-3 grid gap-3 text-xs text-muted-foreground">
-        <p>O histórico preserva as revisões deste lançamento.</p>
-        <div><p className="font-medium text-foreground">Contas movimentadas</p>{row.entries?.map((entry, index) => <p key={`${entry.accountId}-${index}`} className="mt-1 flex flex-wrap justify-between gap-2 [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-words"><span>{entry.accountName}</span><span className="tabular-nums">{formatMinor(entry.amountMinor, entry.currency)}</span></p>)}</div>
-        {row.allocations?.length ? <div><p className="font-medium text-foreground">Categorias atuais</p>{row.allocations.map((allocation, index) => <p key={`${allocation.categoryId}-${index}`} className="mt-1 flex flex-wrap justify-between gap-2 [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-words"><span>{allocation.categoryName ?? "Sem categoria"}</span><span className="tabular-nums">{formatMinor(allocation.amountMinor, row.entries?.[0]?.currency ?? "BRL")}</span></p>)}</div> : null}
-        {(row.reversalOfTransactionId || row.reversedByTransactionIds?.length) && <div><p className="font-medium text-foreground">Vínculos</p>{row.reversalOfTransactionId && <a className="inline-flex min-h-11 max-w-full items-center font-medium text-primary underline-offset-4 hover:underline [overflow-wrap:anywhere]" href={`#transaction-${row.reversalOfTransactionId}`}>Reverte o lançamento {row.reversalOfTransactionId.slice(0, 8)}</a>}{row.reversedByTransactionIds?.map(id => <a key={id} className="mt-1 block inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline" href={`#transaction-${id}`}>Revertido pelo lançamento {id.slice(0, 8)}</a>)}</div>}
-        {!!row.revisions?.length && <div><p className="font-medium text-foreground">Revisões registradas</p><ol className="mt-1 grid gap-2">{row.revisions.map(revision => <li key={revision.id} className="border-l-2 border-primary/30 pl-2"><strong>Revisão {revision.revisionNumber}</strong> · {revision.reason}<br />Por {revision.actor} ({revision.source}) em {new Date(revision.createdAt).toLocaleString("pt-BR")}</li>)}</ol><p className="mt-2 text-muted-foreground">Consulte o motivo e a autoria de cada revisão acima.</p></div>}
-        <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => transactionActions.correct(row)}>Corrigir dados ou categoria</Button>{row.canReverse && <Button variant="outline" onClick={() => transactionActions.reverse(row)}>Cancelar lançamento</Button>}</div>
-      </div></details>}
-    </li>;
-  })}</ul>;
+function CardSection({ references, loading }: { references: References; loading: boolean }) {
+  const cards = references.accounts.filter(account => account.type === "credit_card");
+  const pending = references.statements.filter(statement => BigInt(statement.remainingMinor ?? "0") > 0n);
+  const next = dueStatements(pending).sort((a, b) => a.dueOn.localeCompare(b.dueOn));
+  return <Card className="gap-1">
+    <CardHeader className="flex flex-wrap items-center justify-between gap-x-3"><CardTitle><h2>Seus cartões</h2></CardTitle>{(loading || cards.length > 0) && <Link href="/statements" className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Ver faturas <ArrowRightIcon aria-hidden="true" className="size-3.5" /></Link>}</CardHeader>
+    <CardContent aria-busy={loading}>{loading ? <ListSkeleton /> : !cards.length ? <EmptyRegistration text="Nenhum cartão cadastrado." action="Cadastrar cartão" /> : <ul className="divide-y divide-border">
+      {cards.map(card => {
+        const statement = next.find(item => item.cardAccountId === card.id);
+        const balance = BigInt(card.balanceMinor);
+        const used = balance < 0n ? -balance : 0n;
+        const available = card.availableCreditMinor == null ? null : BigInt(card.availableCreditMinor);
+        const limit = available === null ? null : available - balance;
+        const usedShare = limit !== null && limit > 0n ? Number(used * 1000n / limit) / 10 : null;
+        const money = (minor: bigint | string) => formatCurrencyMinor(minor.toString(), card.currency);
+        return <li key={card.id} className="grid gap-3 py-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] md:items-start md:gap-6">
+          <div className="min-w-0">
+            <p className="font-medium [overflow-wrap:anywhere]">{card.name}</p>
+            <p className="text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]">{balance > 0n ? `Crédito de ${money(balance)}` : `Dívida total ${money(used)}`}</p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">{statement ? <>{statement.status === "overdue" ? "Fatura venceu em" : "Fatura vence em"} <time dateTime={statement.dueOn}>{formatDate(statement.dueOn)}</time></> : "Sem fatura a pagar"}</p>
+            {statement && <p className={`font-medium tabular-nums [overflow-wrap:anywhere] ${statement.status === "overdue" ? "text-destructive" : ""}`}>{money(statement.remainingMinor ?? "0")}</p>}
+          </div>
+          <div className="grid min-w-0 gap-1.5 text-xs tabular-nums text-muted-foreground">
+            {available === null || limit === null ? <p>Limite não definido</p> : <>
+              <p className="flex flex-wrap justify-between gap-x-3"><span>Disponível <span className={available < 0n ? "text-destructive" : "text-foreground"}>{money(available)}</span></span><span>Limite {money(limit)}</span></p>
+              {usedShare !== null && <div role="meter" aria-label={`Limite usado de ${card.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, usedShare)} className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div className={`h-full rounded-full ${usedShare >= 100 ? "bg-destructive" : "bg-chart-1"}`} style={{ width: `${Math.min(100, usedShare)}%` }} />
+              </div>}
+            </>}
+          </div>
+        </li>;
+      })}
+    </ul>}</CardContent>
+  </Card>;
+}
+
+function EmptyRegistration({ text, action }: { text: string; action: string }) {
+  return <Empty><EmptyDescription>{text}</EmptyDescription><Link href="/settings" className={buttonVariants({ variant: "outline", className: "mt-3" })}>{action}</Link></Empty>;
 }
 
 function ExpenseForecasts({ readOnly, forecasts, references, setForm, onRealize, onCancel, loading = false }: { readOnly: boolean; loading?: boolean; forecasts: ExpenseForecastOption[]; references: References; setForm: (action: Action) => void; onRealize: (forecast: ExpenseForecastOption) => void; onCancel: (forecast: ExpenseForecastOption) => void }) {
-  const groups: [ExpenseForecastOption["status"], string][] = [["projected", "Projetadas"], ["realized", "Realizadas"], ["cancelled", "Canceladas"]];
-  return <Card id="previsoes" className="mt-6 scroll-mt-20"><CardHeader><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex flex-col gap-1"><CardTitle><h2>Previsões avulsas</h2></CardTitle><CardDescription>Compromissos esperados. Só alteram o saldo e as despesas quando realizados.</CardDescription></div>{!readOnly && <Button disabled={loading} onClick={() => setForm("forecast")}>Nova previsão</Button>}</div></CardHeader>
-    <CardContent className="grid gap-5">{groups.map(([status, title]) => {
-      const items = forecasts.filter(forecast => forecast.status === status).sort((a, b) => a.expectedOn.localeCompare(b.expectedOn));
-      return <section key={status} aria-labelledby={`forecast-${status}`}><div className="flex items-baseline gap-2"><h3 id={`forecast-${status}`} className="font-medium">{title}</h3><span className="text-xs tabular-nums text-muted-foreground">{loading ? "…" : `(${items.length})`}</span></div><div className="flow-root">{loading ? <ListSkeleton rows={1} /> : items.length ? <ul className="mt-2 divide-y divide-border">{items.map(forecast => {
-        const account = references.accounts.find(item => item.id === forecast.accountId);
-        const category = references.categories.find(item => item.id === forecast.categoryId);
-        return <li key={forecast.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate text-sm font-medium">{forecast.description}</p><p className="mt-1 text-xs text-muted-foreground">{formatDate(forecast.expectedOn)} · {account?.name ?? "Conta"} · {category?.name ?? "Sem categoria"}</p>{forecast.realizedTransactionId && <a className="mt-1 inline-block inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline text-xs" href={`/entries#transaction-${forecast.realizedTransactionId}`}>Ver despesa realizada</a>}</div><div className="flex max-w-full flex-wrap items-center gap-3"><strong className="break-words font-mono text-sm tabular-nums">{formatMinor(forecast.amountMinor, forecast.currency)}</strong>{status === "projected" && !readOnly && <div className="flex gap-1"><Button variant="outline" onClick={() => onRealize(forecast)}>Realizar</Button><Button variant="outline" onClick={() => onCancel(forecast)}>Cancelar</Button></div>}</div></li>;
-      })}</ul> : <p className="mt-2 text-sm text-muted-foreground">Nenhuma previsão {status === "projected" ? "projetada" : status === "realized" ? "realizada" : "cancelada"} neste período.</p>}</div></section>;
-    })}</CardContent>
+  const groups = ([["projected", "Pendentes"], ["realized", "Pagas"], ["cancelled", "Canceladas"]] as const).map(([status, title]) => ({
+    status, title, items: forecasts.filter(forecast => forecast.status === status).sort((a, b) => a.expectedOn.localeCompare(b.expectedOn)),
+  })).filter(group => group.items.length > 0);
+  return <Card id="previsoes" className="mt-6 scroll-mt-20">
+    <CardHeader className="flex flex-wrap items-start justify-between gap-4">
+      <div className="grid gap-1"><CardTitle><h2>Despesas previstas</h2></CardTitle><CardDescription>Entram no saldo quando você marcar como paga.</CardDescription></div>
+      {!readOnly && <Button variant="outline" disabled={loading} onClick={() => setForm("forecast")}>Nova despesa prevista</Button>}
+    </CardHeader>
+    <CardContent className="grid gap-5" aria-busy={loading}>
+      {loading ? <ListSkeleton rows={1} /> : !groups.length ? <p className="text-sm text-muted-foreground">Nenhuma despesa prevista neste período.</p> : groups.map(({ status, title, items }) => <section key={status} aria-labelledby={`forecast-${status}`}>
+        <h3 id={`forecast-${status}`} className="text-sm text-muted-foreground">{title}</h3>
+        <ul className="divide-y divide-border">{items.map(forecast => {
+          const account = references.accounts.find(item => item.id === forecast.accountId);
+          const category = references.categories.find(item => item.id === forecast.categoryId);
+          return <li key={forecast.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{forecast.description}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{formatDate(forecast.expectedOn)} · {account?.name ?? "Conta"} · {category?.name ?? "Sem categoria"}</p>
+              {forecast.realizedTransactionId && <a className="inline-flex min-h-11 items-center text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={`/entries#transaction-${forecast.realizedTransactionId}`}>Ver lançamento</a>}
+            </div>
+            <div className="flex max-w-full flex-wrap items-center gap-3">
+              <span className="break-words text-sm font-medium tabular-nums">{formatCurrencyMinor(forecast.amountMinor, forecast.currency)}</span>
+              {status === "projected" && !readOnly && <div className="flex gap-2"><Button variant="outline" onClick={() => onRealize(forecast)}>{actionLabels.realizeForecast}</Button><Button variant="ghost" onClick={() => onCancel(forecast)}>Cancelar</Button></div>}
+            </div>
+          </li>;
+        })}</ul>
+      </section>)}
+    </CardContent>
   </Card>;
 }

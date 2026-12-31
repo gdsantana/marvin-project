@@ -4,11 +4,12 @@ import { useWorkspaceMutation } from "./workspace-client";
 
 import { SettingsIcon } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
-import { createdIdResponseSchemaEnvelope, reserveSettingsSchema, type InvestmentSummary } from "@finance/contracts";
+import dynamic from "next/dynamic";
+import type { InvestmentSummary } from "@finance/contracts";
+import { loadContracts } from "@/lib/contract-schemas";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
-import { ReserveComposition } from "./reserve-composition";
 import { NativeSelect } from "./ui/native-select";
 import { Input } from "./ui/input";
 import { categoryPath } from "./category-path";
@@ -16,8 +17,11 @@ import { formatCurrencyMinor, formatDate, majorInputFromMinor, parseMajorToMinor
 import { investmentCategoryLabels } from "./investment-categories";
 import type { CategoryOption } from "./workspace-types";
 
+const ReserveComposition = dynamic(() => import("./reserve-composition").then(module => module.ReserveComposition));
+
 const money = (value: string | null) => value === null ? "Não informado" : formatCurrencyMinor(value, "BRL");
-const decimal = (value: string) => majorInputFromMinor(value).replace(/,00$/, "");
+// Truncate to one decimal so an incomplete goal never reads as 100%.
+const decimal = (value: string) => majorInputFromMinor((BigInt(value) / 10n * 10n).toString()).replace(/,00$|0$/, "");
 
 export function EmergencyReserve({ investment, accounts, categories, csrf, refreshReport, selectedId }: {
   selectedId?: string;
@@ -45,6 +49,11 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
     if (!canWrite || busy || !draft || stale) return;
     const form = new FormData(event.currentTarget);
     const goal = String(form.get("goal")).trim();
+    setBusy(true);
+    const contracts = await loadContracts().catch(() => null);
+    setBusy(false);
+    if (!contracts) return setError("Não foi possível confirmar a configuração. Tente novamente.");
+    const { createdIdResponseSchemaEnvelope, reserveSettingsSchema } = contracts;
     const parsed = reserveSettingsSchema.safeParse({
       goalMinor: goal && !months ? parseMajorToMinor(goal) ?? "" : null,
       ...(months && goal && { goalMonths: Number(goal) }),
@@ -87,7 +96,7 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
     </CardHeader>
     <CardContent className="grid min-w-0 gap-4 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <strong className="font-semibold tracking-tight tabular-nums text-[clamp(1.75rem,2.2vw,2.25rem)] leading-tight">{money(portfolio.reserve.amountMinor)}</strong>
+        <strong className="font-semibold tracking-tight tabular-nums text-2xl leading-tight">{money(portfolio.reserve.amountMinor)}</strong>
         {portfolio.incomplete && <span className="text-muted-foreground">Total parcial</span>}
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-2 font-medium tabular-nums">
@@ -98,7 +107,7 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
       </div>
       {progress !== null && <progress aria-label="Progresso da reserva" max={10000}
         value={Number(BigInt(progress) > 10000n ? 10000n : BigInt(progress))}
-        className="h-2.5 w-full overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary" />}
+        className="h-2.5 w-full overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-chart-1 [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-chart-1" />}
       <dl className="grid grid-cols-2 gap-4 tabular-nums">
         <div><dt className="text-muted-foreground">Meta</dt>
           <dd className="font-semibold">{target !== null ? money(target.toString()) : settings.goalMonths ? `${settings.goalMonths} ${settings.goalMonths === 1 ? "mês" : "meses"}` : "Sem meta"}</dd></div>
@@ -138,7 +147,7 @@ export function EmergencyReserve({ investment, accounts, categories, csrf, refre
             <Input key="months" name="goal" type="number" min={1} step={1} inputMode="numeric" defaultValue={draft.goalMonths} />
             <span className="text-sm text-muted-foreground">A meta acompanha a média dos seis meses fechados. Sem despesas essenciais, o valor fica indisponível.</span>
           </label> : <label className="grid gap-1">Meta (R$)<Input key="fixed" name="goal" inputMode="decimal" defaultValue={majorInputFromMinor(draft.goalMinor)} /></label>}
-          <fieldset className="max-h-[40dvh] overflow-y-auto">
+          <fieldset>
             <legend>Despesas essenciais</legend>
             {categories?.filter(item => item.type === "expense" && !item.isArchived).map(item =>
               <label key={item.id} className="flex min-h-11 items-center gap-2 [overflow-wrap:anywhere]">

@@ -23,7 +23,7 @@ test("Pluggy dashboard coalesces requests and refreshes authorization without re
   const read = createPluggyDashboardReader({
     getItem: async () => { itemReads++; return item; },
     listAccounts: async () => [account],
-    listTransactions: async () => { transactionReads++; return [transaction, { ...transaction, bookedOn: "2026-12-01" }]; },
+    listTransactions: async () => { transactionReads++; return { transactions: [transaction, { ...transaction, bookedOn: "2026-12-01" }], rejected: [] }; },
   }, () => new Date(time));
   const fetch = (revision = 1) => read({ spaceId: "space", userId: "test" }, revision, credentials, [connection], range);
   const [a, b] = await Promise.all([fetch(), fetch()]);
@@ -75,9 +75,9 @@ test("Pluggy overview uses provider categories and handles sandbox card signs wi
   const read = createPluggyDashboardReader({
     getItem: async (_, itemId) => ({ ...active, isSandbox: itemId === connection.itemId }),
     listAccounts: async () => [account, card],
-    listTransactions: async (_, selected) => selected.type === "bank"
+    listTransactions: async (_, selected) => ({ rejected: [], transactions: selected.type === "bank"
       ? [income, spending, transfer, { ...spending, status: "pending" }]
-      : [cardPurchase, refund, cardPayment],
+      : [{ ...cardPurchase, status: "open_bill" }, refund, cardPayment] }),
   }, () => now);
   const result = await read({ spaceId: "space", userId: "test" }, 1, credentials, [connection], range);
   assert.deepEqual(result.overview?.categories, [

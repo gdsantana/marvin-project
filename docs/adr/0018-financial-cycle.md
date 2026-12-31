@@ -14,6 +14,8 @@ Em Configurações, a pessoa pode escolher um cartão para sugerir o dia seguint
 
 A Home usa um ciclo global para consultar a projeção econômica existente. Compras e estornos seguem a data reconhecida no relatório. As parcelas e os pagamentos continuam nos fluxos de faturamento e caixa. O backend agrupa a série em uma leitura, com os mesmos limites exibidos na interface.
 
+Atualização de 25/12/2026: a API devolve a preferência também ao bearer do MCP, para que o Hermes use o mesmo ciclo do painel. A alteração continua restrita à sessão web.
+
 ## Consequências
 
 Alterar o dia recalcula os intervalos exibidos inclusive para ciclos históricos. Cada cartão mantém seu próprio calendário. Caso a visualização passe a exigir competências por cartão, essa perspectiva precisará de uma regra de relatório própria.

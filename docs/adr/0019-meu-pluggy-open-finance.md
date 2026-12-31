@@ -1,7 +1,7 @@
 # ADR 0019 — Integrar Meu Pluggy com conferência e leitura direta
 
 - Data: 2026-12-05
-- Status: MVP implementado no checkout. Piloto autenticado e ativação pendentes.
+- Status: MVP implementado no checkout. Piloto autenticado e ativação pendentes. Acesso, identidade e conflitos alterados pelo [ADR 0025](0025-pluggy-passport.md).
 - Referências: [issue #40](https://github.com/gdsantana/marvin-project/issues/40), [desenho e pesquisa](../../specs/pluggy/design.md), [plano por fases](../../specs/pluggy/tasks.md)
 
 ## Contexto
@@ -19,7 +19,7 @@ O Meu Pluggy disponibiliza dados bancários para uso pessoal e coleta atualizaç
 
 Adicionar **Marvin / Pluggy** à Visão geral, com o mesmo período nas duas fontes. A Home consulta dados externos por API dedicada e cache em memória. A ativação da conferência fica em Configurações e independe da fonte exibida.
 
-Um cron Hermes dispara a conferência às **04:00 em America/Sao_Paulo**. O pré-script chama o Marvin com credencial limitada. O Marvin consulta a Pluggy, compara os lançamentos e prepara pendências. O agente pede contexto quando houver revisão e encaminha o preview para aprovação em sessão Web autenticada.
+Um cron Hermes dispara a conferência às **09:00 em America/Sao_Paulo**. O pré-script chama o Marvin com credencial limitada. O Marvin consulta a Pluggy, compara os lançamentos e prepara pendências. O agente pede contexto quando houver revisão e encaminha o preview para aprovação em sessão Web autenticada.
 
 A credencial da aplicação fica cifrada no PostgreSQL com chave do runtime Web fora do banco. Somente a Web cadastra, rotaciona e usa a credencial. O plano pessoal usa `itemId` explícito de cada conexão do conector MeuPluggy. Deploy privado e polling diário seguem a topologia atual.
 

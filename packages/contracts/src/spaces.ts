@@ -2,8 +2,6 @@ import { z } from "zod";
 import { idSchema } from "./primitives.ts";
 
 export const usernameSchema = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_.-]{2,63}$/, "Informe um usuário válido.");
-/** Header that names the financial space of a Web request. Absent means the user's own space. */
-export const SPACE_HEADER = "x-finance-space";
 export const spaceRoleSchema = z.enum(["owner", "editor", "viewer"]);
 export const assignableSpaceRoleSchema = z.enum(["editor", "viewer"]);
 export const spaceNameSchema = z.string().trim().min(1).max(80);

@@ -1,7 +1,15 @@
 type Listener = () => void;
-const runtime = globalThis as typeof globalThis & { marvinSpaceListeners?: Map<string, Set<Listener>> };
+const runtime = globalThis as typeof globalThis & {
+  marvinSpaceListeners?: Map<string, Set<Listener>>;
+  marvinSpaceRevisions?: { process: string; counts: Map<string, number> };
+};
 // shortcut: notifications are process-local; use shared pub/sub before running multiple Web instances.
 const spaces = runtime.marvinSpaceListeners ??= new Map<string, Set<Listener>>();
+
+const revisions = runtime.marvinSpaceRevisions ??= { process: crypto.randomUUID(), counts: new Map<string, number>() };
+
+/** Changes with every notification of the space and every restart. A page compares it to know whether its data is still current. */
+export const financeRevision = (spaceId: string) => `${revisions.process}:${revisions.counts.get(spaceId) ?? 0}`;
 
 export function subscribeFinanceChanges(spaceId: string, listener: Listener) {
   const listeners = spaces.get(spaceId) ?? new Set<Listener>();
@@ -13,6 +21,7 @@ export function subscribeFinanceChanges(spaceId: string, listener: Listener) {
 }
 
 export function notifyFinanceChanges(spaceId: string) {
+  revisions.counts.set(spaceId, (revisions.counts.get(spaceId) ?? 0) + 1);
   const listeners = spaces.get(spaceId);
   for (const listener of listeners ?? []) {
     try { listener(); } catch { listeners!.delete(listener); }
@@ -64,7 +73,7 @@ export function createFinanceEventStream(signal: AbortSignal, spaceId: string, r
       };
       signal.addEventListener("abort", cleanup, { once: true });
       if (signal.aborted) cleanup();
-      else send(": connected\n\n");
+      else send(`: connected\n\nevent: revision\ndata: ${financeRevision(spaceId)}\n\n`);
     },
     cancel() { cleanup(); },
   });

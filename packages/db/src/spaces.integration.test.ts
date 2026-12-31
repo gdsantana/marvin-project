@@ -36,7 +36,8 @@ async function isolatedDatabase(t: TestContext) {
   const migrator = createDatabase(connection("marvin_migrator", migrationPassword));
   t.after(async () => {
     await app.pool.end(); await migrator.pool.end();
-    await admin.query(`DROP DATABASE ${escapeIdentifier(database)} WITH (FORCE)`);
+    // PostgreSQL waits for closing connections here. WITH (FORCE) would kill them and crash their pool.
+    await admin.query(`DROP DATABASE ${escapeIdentifier(database)}`);
     await admin.query("DROP ROLE marvin_app, marvin_migrator");
     await admin.end();
   });
@@ -217,7 +218,7 @@ for (const withOwner of [true, false]) test(`migration keeps existing finances i
   await cp(fileURLToPath(new URL("../migrations", import.meta.url)), previous, { recursive: true });
   const journalPath = join(previous, "meta/_journal.json");
   const journal = JSON.parse(await readFile(journalPath, "utf8")) as { entries: { idx: number }[] };
-  await writeFile(journalPath, JSON.stringify({ ...journal, entries: journal.entries.filter(entry => entry.idx < 17) }));
+  await writeFile(journalPath, JSON.stringify({ ...journal, entries: journal.entries.filter(entry => entry.idx < 19) }));
   await migrateDatabase(migrationUrl, previous);
 
   const ids = Object.fromEntries(["user", "checking", "card", "category", "purchase", "transfer", "plan", "statement"].map(name => [name, randomUUID()]));

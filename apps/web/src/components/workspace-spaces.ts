@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { spacesOverviewSchema, type Space, type SpacesOverview } from "@finance/contracts";
+import type { Space, SpacesOverview } from "@finance/contracts";
+import { loadContracts } from "@/lib/contract-schemas";
 import { activeSpace } from "./active-space";
 import { useWorkspaceClient } from "./workspace-client";
 
@@ -19,7 +20,8 @@ export function useWorkspaceSpaces(authenticated: boolean | null, reloadToken: n
     const controller = new AbortController();
     request("/api/spaces", { cache: "no-store", signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error("Could not load spaces");
-      const data = spacesOverviewSchema.parse((await response.json()).data);
+      const [{ spacesOverviewSchema }, body] = await Promise.all([loadContracts(), response.json()]);
+      const data = spacesOverviewSchema.parse(body.data);
       if (controller.signal.aborted) return;
       setOverview(data);
       setError(false);

@@ -1,4 +1,6 @@
-import { idSchema, SPACE_HEADER, type Space } from "@finance/contracts";
+import type { Space } from "@finance/contracts";
+import { SPACE_HEADER } from "@finance/contracts/panel";
+import { isUuid } from "./workspace-route-data";
 
 // Per tab in sessionStorage; localStorage only gives new tabs their starting space.
 const spaceKey = "marvin.space";
@@ -26,9 +28,10 @@ function readChoice(storage: Storage) {
 
 /** An address with ?space= opens that space in this tab, so a link reaches the data it was written about. */
 function linkedSpace() {
-  const linked = idSchema.safeParse(new URLSearchParams(window.location.search).get("space"));
-  if (linked.success) attempt(() => sessionStorage.setItem(spaceKey, choicePrefix() + linked.data));
-  return linked.success ? linked.data : null;
+  const linked = new URLSearchParams(window.location.search).get("space");
+  if (!linked || !isUuid(linked)) return null;
+  attempt(() => sessionStorage.setItem(spaceKey, choicePrefix() + linked));
+  return linked;
 }
 
 export function activeSpace() {

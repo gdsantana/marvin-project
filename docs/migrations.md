@@ -110,9 +110,17 @@ Acrescenta `purpose` opcional a `investment_positions` e cria `reserve_settings`
 
 `0016_position_opening_cash` adiciona `investment_positions.uses_opening_cash` com padrão falso. Extratos existentes mantêm o comportamento anterior. Novas classificações de abertura acompanham o caixa inicial da conta e suas correções.
 
-### 0017 · Espaços financeiros
+### 0017 · Pluggy Passport
 
-`0017_financial_spaces` cria `financial_spaces`, `space_members` e `space_invitations` e acrescenta `space_id` às 25 tabelas financeiras e da Pluggy. Os registros existentes entram em um espaço chamado "Minhas finanças", administrado pela conta proprietária. Em uma base ainda sem essa conta, `db:provision-owner` assume o espaço.
+`0017_pluggy_passport` adiciona `pluggy_connections.removed_at`, `provider_id`, `removed_at` e `deferred_until` em `pluggy_observations`, todos opcionais. A situação `open_bill` passa a ser aceita. A unicidade de `linked_transaction_id` passa a valer por conta, o que aceita todos os dados existentes. Nenhuma linha é reescrita. Aplique antes de atualizar a Web, que lê as colunas novas.
+
+### 0018 · Correções da revisão Pluggy
+
+`0018_pluggy_review_fixes` adiciona `pluggy_account_links.unreadable`, uma lista vazia por padrão. A unicidade de `linked_transaction_id` passa a valer por conta bancária, para que duas contas possam trocar de vínculo. As prévias passam a aceitar a ação `refund`. Se uma conta bancária tiver duas movimentações com o mesmo lançamento, a mais recente mantém o vínculo e a outra volta para revisão. Aplique antes de atualizar a Web.
+
+### 0019 · Espaços financeiros
+
+`0019_financial_spaces` cria `financial_spaces`, `space_members` e `space_invitations` e acrescenta `space_id` às 25 tabelas financeiras e da Pluggy. Os registros existentes entram em um espaço chamado "Minhas finanças", administrado pela conta proprietária. Em uma base ainda sem essa conta, `db:provision-owner` assume o espaço.
 
 A coluna é preenchida por um valor padrão constante, sem `UPDATE`: triggers de histórico, saldos, vínculos e chaves de idempotência permanecem como estavam. As FKs entre essas tabelas são recriadas com `space_id` e validadas sobre os dados. A migration ativa RLS, troca a unicidade global de idempotência por unicidade por espaço e permite contas além da proprietária.
 

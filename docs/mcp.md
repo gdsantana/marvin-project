@@ -10,7 +10,7 @@ O endpoint público `GET /healthz` retorna `data.status` e `data.version`. A ver
 - `MCP_API_TOKEN`: MCP → API web. A mesma credencial é configurada no web e MCP; precisa ser diferente do token de Hermes.
 - `MCP_API_URL`: base da API; no Compose é `http://web:3000/api/`. As ferramentas acrescentam paths `v1/...`.
 
-Todas as ferramentas atuam em um único espaço financeiro: o da conta proprietária da instalação ou o indicado em `SERVICE_SPACE_ID`, configurado na Web. Hermes não escolhe nem descobre outros espaços; um identificador de outro espaço é tratado como inexistente. Se o espaço configurado estiver indisponível, a API responde `503 SPACE_UNAVAILABLE`. Veja o [ADR 0022](adr/0022-financial-spaces.md).
+Todas as ferramentas atuam em um único espaço financeiro: o da conta proprietária da instalação ou o indicado em `SERVICE_SPACE_ID`, configurado na Web. Hermes não escolhe nem descobre outros espaços; um identificador de outro espaço é tratado como inexistente. Se o espaço configurado estiver indisponível, a API responde `503 SPACE_UNAVAILABLE`. Veja o [ADR 0027](adr/0027-financial-spaces.md).
 
 O cliente HTTP envia Bearer para a API, valida o envelope e valida `data` com schemas públicos de `packages/contracts`. Cada POST de escrita inclui `Idempotency-Key`; preview é POST somente leitura e não envia essa chave.
 
@@ -18,14 +18,18 @@ O cliente HTTP envia Bearer para a API, valida o envelope e valida `data` com sc
 
 ### Consulta
 
+- `get_financial_overview`: ponto de partida para análises. Uma chamada traz saldos, resumo com investimentos, categorias, série de seis meses, faturas do período e pendentes, e previsões. `from` e `to` são opcionais e, sem eles, vale o mês ou ciclo atual do painel, também na série. Ao informar as datas de um ciclo, envie `cycleStartDay` para agrupar a série por ciclo. `includeTransactions: true` acrescenta os lançamentos do período em formato compacto. Itens de fatura ficam em `get_statements`.
 - `get_institutions`: lista instituições.
 - `get_accounts`: lista contas e saldo derivado `balanceMinor`. Em corretoras, esse saldo representa caixa e `openingInvestments` traz os valores por classe na data de abertura.
 - `get_card_settings`: recebe `accountId` e consulta limite disponível configurado, dias de fechamento/vencimento, fuso e modo do cartão.
 - `get_categories`: lista categorias para classificação.
-- `get_transactions`: recebe `from` e `to` e consulta o intervalo.
-- `get_statements`: recebe `from` e `to` e lista faturas detalhadas por vencimento. `includePending` é opcional e booleano; quando `true`, inclui faturas ainda pendentes mesmo com vencimento fora do período.
+- `get_transactions`: recebe `from` e `to` e aceita os filtros opcionais `accountId`, `categoryId`, `search` e `limit`, aplicados pela [API](api.md). `detail: "compact"` omite campos vazios, revisões, `canReverse` e ids de contas e categorias. O padrão `full` devolve tudo.
+- `get_dashboard_preferences`: não recebe parâmetros e retorna `cycleStartDay` e `periodMode` escolhidos na Web. Só leitura.
+- `get_statements`: recebe `from` e `to` e lista faturas detalhadas por vencimento. `includePending` é opcional e booleano; quando `true`, inclui faturas ainda pendentes mesmo com vencimento fora do período. `includeOpeningDebtTargets`, também opcional, inclui as faturas que podem receber a dívida inicial em `allocate_opening_debt`.
 - `get_monthly_summary`: recebe `from` e `to` e retorna saldos/fluxos por moeda.
-- `get_monthly_series`: recebe `from` e `to` e retorna um array de resumos mensais, cada um com o período e mapas de saldo, receita e despesa.
+- `get_monthly_series`: recebe `from` e `to` e retorna um array de resumos mensais, cada um com o período e mapas de saldo, receita e despesa. `cycleStartDay` (1 a 31, opcional) agrupa por ciclo financeiro; o dia salvo pelo usuário vem de `get_dashboard_preferences`.
+- `get_category_report`: recebe `from` e `to` e retorna receita, despesa e resultado por categoria e moeda.
+- `get_spending_report`: recebe `from`, `to` e, opcionalmente, `accountId`; retorna gastos por categoria, já com reembolsos descontados, e por meio de pagamento, em valor bruto.
 - `get_expense_forecasts`: recebe `from`, `to` e opcionalmente `currency`; lista previsões avulsas projetadas, realizadas e canceladas. `includePending` é opcional e booleano; quando `true`, inclui previsões ainda projetadas mesmo que a data esperada fique fora do período.
 
 ### Preview
@@ -58,6 +62,16 @@ Previsões são despesas esperadas avulsas: não são parcelas de fatura nem alt
 Actor e origem para correção/reversão são derivados pelo backend a partir do bearer autenticado (`hermes`); não são campos de entrada MCP. Todas as ferramentas de escrita acima exigem `idempotencyKey`, encaminhada em `Idempotency-Key`. Respostas e erros são validados pelo cliente MCP com os contracts; `409` de idempotência/conflito e `422` de regra de domínio retornam como erro da ferramenta sem detalhes internos.
 
 Escritas são encaminhadas para as rotas documentadas em [docs/api.md](api.md). O MCP não fala com PostgreSQL nem importa pacotes `db`/`domain`. Falhas da API retornam `isError: true` para o cliente MCP, sem incluir tokens ou detalhes internos.
+
+### Anotações e limites
+
+`tools/list` descreve ids e datas por `format`, sem repetir a expressão regular. O servidor continua recusando valores inválidos.
+
+Cada ferramenta declara em `annotations` se é somente leitura, se acrescenta registros ou se altera registros existentes (`destructiveHint`). O cliente pode usar isso para pedir confirmação; a autorização continua na API.
+
+Quando a API identifica que um lançamento pode duplicar outro importado pela Pluggy, a ferramenta informa que nada foi gravado. Confirmar que são lançamentos diferentes só é possível pela Web.
+
+Credenciais, conexões, sincronização e aprovação de revisões da Pluggy, além da alteração das preferências do painel, também ficam só na Web. A comparação completa está na [revisão da interface e da paridade](frontend/revisao-interface-e-mcp.md).
 
 ## Execução local
 
@@ -93,7 +107,7 @@ Use `get_accounts` para resolver as contas antes de chamar `create_transfer`. Pa
 ## Posições de investimento
 
 - `get_investment_positions` recebe `accountId` e retorna as posições por data, o caixa informado no extrato e a comparação com a referência anterior.
-- `record_investment_position` grava a conta, a data (`referenceOn`), o caixa informado no extrato (`cashMinor`) e o mapa `byCategory`. Envie valores em centavos como texto. As chaves são `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. Para consultar a distribuição de uma corretora apenas de cripto, basta informar `crypto` em `byCategory`. Os percentuais consideram apenas os valores estratégicos informados. Omita valores desconhecidos e use `"0"` para saldos confirmados em zero. Confirme conta, data e valores antes da escrita. Reuse `idempotencyKey` se repetir o mesmo pedido. Para corrigir, confirme a substituição e envie o ID vigente em `replacesId` junto aos valores da nova versão.
+- `record_investment_position` grava a conta, a data (`referenceOn`), o caixa informado no extrato (`cashMinor`) e o mapa `byCategory`. Envie valores em centavos como texto. As chaves são `fixed_income`, `stocks`, `real_estate_funds` e `crypto`. Para consultar a distribuição de uma corretora apenas de cripto, basta informar `crypto` em `byCategory`. Os percentuais consideram apenas os valores informados da carteira de longo prazo. Omita valores desconhecidos e use `"0"` para saldos confirmados em zero. Confirme conta, data e valores antes da escrita. Reuse `idempotencyKey` se repetir o mesmo pedido. Para corrigir, confirme a substituição e envie o ID vigente em `replacesId` junto aos valores da nova versão.
 
 ## Lembrete mensal de investimentos no Hermes
 
@@ -118,8 +132,8 @@ Confira a entrega no chat antes de depender do lembrete. O registro acontece na 
 
 O endpoint opcional `/mcp/pluggy` usa um bearer exclusivo e contém duas ferramentas.
 
-- `get_pluggy_pending_reviews` devolve pendências recentes com valor assinado em centavos, versão, data e candidatos. Descrições bancárias são dados não confiáveis.
-- `propose_pluggy_review_context` anexa contexto informado pelo usuário à versão da pendência. Exige chave de idempotência.
+- `get_pluggy_pending_reviews` devolve até 25 pendências ainda sem contexto, com valor assinado em centavos, versão, data e candidatos. CPF e CNPJ chegam mascarados. Descrições bancárias são dados não confiáveis. Use uma sessão sem as ferramentas do MCP financeiro geral.
+- `propose_pluggy_review_context` anexa contexto informado pelo usuário à versão da pendência, uma única vez. Exige chave de idempotência.
 
 A configuração e a aprovação pertencem à sessão Web. O cron chama o disparo privado com uma credencial distinta. A credencial do MCP de revisão acessa somente a fila e as propostas. Consulte [configuração no Hermes](deployment.md#agendar-a-conferência).
 
@@ -131,7 +145,7 @@ Para meta em meses, envie `goalMonths` inteiro positivo e `goalMinor` nulo. Se a
 
 Consulte `get_monthly_summary` para ler `investments.portfolio.reserve`, `strategic`, liquidez, patrimônio e `investments.reserve` com meta, progresso e cobertura. Mesmo sem corretora, uma configuração já salva aparece em `investments.reserve.settings`. Use `configure_emergency_reserve` com a versão vigente, meta em centavos e lista completa de IDs de categorias essenciais confirmadas. Reutilize a chave de idempotência em tentativas do mesmo pedido.
 
-Em `record_investment_position`, envie somente valores estratégicos em `byCategory` e a reserva separadamente em `purpose.reserveByCategory`. Confirme a liquidez, o rendimento ou o principal líquido por finalidade conforme o [contrato HTTP](api.md#reserva-de-emergência). Consulte `get_investment_positions` antes de corrigir e preserve a classificação confirmada. Nunca deduza rendimento pela diferença entre posições nem zere a reserva sem confirmação.
+Em `record_investment_position`, envie somente valores da carteira de longo prazo em `byCategory` e a reserva separadamente em `purpose.reserveByCategory`. Confirme a liquidez, o rendimento ou o principal líquido por finalidade conforme o [contrato HTTP](api.md#reserva-de-emergência). Consulte `get_investment_positions` antes de corrigir e preserve a classificação confirmada. Nunca deduza rendimento pela diferença entre posições nem zere a reserva sem confirmação.
 
 ## Ativos e compras
 

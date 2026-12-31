@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatDate, formatMinor, majorInputFromMinor, parseMajorToMinor, percentChangeBasisPoints } from "../components/finance-format";
+import { formatDate, formatDay, formatMinor, formatPercent, majorInputFromMinor, parseMajorToMinor, percentChangeBasisPoints } from "../components/finance-format";
 
 test("form money conversion accepts decimal comma or period without floating-point math", () => {
   assert.equal(parseMajorToMinor("1.234,50"), null);
@@ -24,6 +24,14 @@ test("civil date labels use Brazilian order without timezone conversion", () => 
   assert.equal(formatDate(""), "");
 });
 
+
+test("day labels name today and yesterday and otherwise the day of the week", () => {
+  assert.equal(formatDay("2026-03-01", "2026-03-01"), "Hoje, 01/03/2026");
+  assert.equal(formatDay("2026-02-28", "2026-03-01"), "Ontem, 28/02/2026");
+  assert.equal(formatDay("2026-02-27", "2026-03-01"), "Sexta, 27/02/2026");
+  assert.equal(formatDay("2026-03-02", "2026-03-01"), "Segunda, 02/03/2026");
+  assert.equal(formatDay("", "2026-03-01"), "");
+});
 
 test("period variation handles zero, negative baselines and large amounts exactly", () => {
   assert.equal(percentChangeBasisPoints(0n, 10n), null);
@@ -57,4 +65,8 @@ test("financial month follows the closing month and changes at the next start in
   assert.deepEqual(financialReportPeriod("month", 21, after), { from: "2026-12-21", to: "2027-01-20" });
   assert.deepEqual(financialReportPeriod("last-month", 21, after), financialReportPeriod("2026-12", 21, after));
   assert.deepEqual(financialReportPeriod("2027-03", 31, after), { from: "2027-02-28", to: "2027-03-30" });
+});
+
+test("percentages round to one decimal place", () => {
+  assert.deepEqual([3396n, 3578n, 1197n, -1044n, -1045n, 10n, 0n, -4n].map(formatPercent), ["34%", "35,8%", "12%", "−10,4%", "−10,5%", "0,1%", "0%", "0%"]);
 });

@@ -111,7 +111,7 @@ export function ReserveComposition({ accounts: initialAccounts, selectedId, csrf
             <label className="grid gap-1">Destino
               <NativeSelect className="w-full" value={adding ? "reserve" : "strategic"} onChange={event => { reset(); setAdding(event.target.value === "reserve"); }}>
                 <option value="reserve">Destinar à reserva</option>
-                <option value="strategic">Devolver à carteira estratégica</option>
+                <option value="strategic">Devolver à carteira de longo prazo</option>
               </NativeSelect>
             </label>
             {choices.length ? <label className="grid gap-1">Classe de investimento
@@ -119,7 +119,7 @@ export function ReserveComposition({ accounts: initialAccounts, selectedId, csrf
                 <option value="">Selecione a classe</option>
                 {choices.map(key => <option key={key} value={key}>{investmentCategoryLabels[key]}</option>)}
               </NativeSelect>
-            </label> : <p>Não há saldo informado na {adding ? "carteira estratégica" : "reserva"} desta conta.</p>}
+            </label> : <p>Não há saldo informado na {adding ? "carteira de longo prazo" : "reserva"} desta conta.</p>}
             {available && <>
               <p className="text-muted-foreground">Disponível em {formatDate(account.referenceOn)} · {formatCurrencyMinor(available, "BRL")}</p>
               <div className="flex items-end gap-2">

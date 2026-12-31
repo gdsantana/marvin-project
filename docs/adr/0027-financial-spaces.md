@@ -1,4 +1,4 @@
-# ADR 0022 — Espaços financeiros pessoais e compartilhados
+# ADR 0027 — Espaços financeiros pessoais e compartilhados
 
 Aceita em 25/12/2026. Implementa a [issue #9](https://github.com/gdsantana/marvin-project/issues/9) e substitui as restrições de conta única dos ADRs 0004 e 0011.
 

@@ -93,6 +93,8 @@ Os relatórios devem nomear claramente sua perspectiva. Não somar os lançament
 
 O mês financeiro da Home aplica um intervalo inclusivo à mesma projeção de receitas e despesas. O dia de início é uma preferência do usuário, independente do fechamento de cada cartão. O resultado do período é receitas menos despesas líquidas. A posição patrimonial usa as movimentações registradas até o fim do intervalo.
 
+As tendências mensais por categoria e os gastos diários usam a mesma projeção de receitas e despesas. O patrimônio de cada mês considera a última posição de investimento registrada até o fim do mês, sem estimar valores entre registros. Aportes e resgates são transferências e ficam separados de receitas, despesas e rendimentos.
+
 O relatório de gastos por conta inclui lançamentos da própria conta e dos cartões vinculados a ela em `credit_card_settings`. Usa o vínculo atual em qualquer período, inclusive para compras anteriores à configuração. O consolidado inclui também cartões sem vínculo. Os totais por categoria são líquidos de estornos. A distribuição percentual por meio de pagamento usa despesas brutas do período e agrupa os demais meios em Outros.
 
 ## 3. Modelo entidade-relacionamento
@@ -606,7 +608,7 @@ Evitar importar código de interface no serviço MCP e evitar lógica financeira
 7. **Previsões avulsas — implementadas no domínio/DB:** despesa não recorrente em conta não cartão, consultada por período/moeda. Projeção não afeta saldo nem relatório realizado; realização atômica reutiliza o fluxo da despesa e concilia uma única transação; cancelamento preserva a linha. Não há recorrência. Ver ADR 0006.
 8. **Correções — implementadas no domínio/DB:** metadados e categorias recebem revisões append-only com motivo, ator, origem e sequência; leitura efetiva aplica a revisão sem substituir a origem. `actor` e `source` são contexto confiável do caller, não campos públicos da requisição. Alterações de valor/conta/data exigem reversão compensatória vinculada, opcionalmente seguida de receita/despesa avulsa/transferência no mesmo commit. Reversões de pagamentos de fatura, qualquer conta de cartão, despesa reembolsada e estorno encadeado são recusadas; crédito de compra usa estorno vinculado, preservando parcelas. Ver ADR 0006.
 9. **Dashboards — definido:** totais em BRL; envelopes por moeda permanecem por compatibilidade, sem suporte a outras moedas.
-10. **Login web — definido:** uma senha local e sessão web, para uma pessoa usuária, sem cadastro multiusuário ou login complexo. Armazenar apenas hash da senha; autenticação MCP separada. Ver ADR 0004. Superada em 25/12/2026 pelo ADR 0022: contas adicionais são criadas pelo operador e os dados são isolados por espaço.
+10. **Login web — definido:** uma senha local e sessão web, para uma pessoa usuária, sem cadastro multiusuário ou login complexo. Armazenar apenas hash da senha; autenticação MCP separada. Ver ADR 0004. Superada em 25/12/2026 pelo ADR 0027: contas adicionais são criadas pelo operador e os dados são isolados por espaço.
 
 ---
 
@@ -622,7 +624,7 @@ O saldo da corretora é o caixa inicial mais as entradas efetivadas até o corte
 
 ### Histórico manual por categoria
 
-`investment_positions` guarda a conta de corretora, data civil de referência, caixa informado no extrato, valores aplicados por categoria, origem e data de registro. Uma posição pode ser registrada desde a abertura até a data atual em São Paulo. Cada categoria aceita zero explícito ou valor positivo em centavos de BRL. Um campo ausente indica valor desconhecido. O patrimônio soma o caixa do extrato e todas as categorias quando a posição está completa. Cada percentual usa como base a soma dos valores estratégicos informados, desde que positiva. Classes omitidas ficam sem percentual.
+`investment_positions` guarda a conta de corretora, data civil de referência, caixa informado no extrato, valores aplicados por categoria, origem e data de registro. Uma posição pode ser registrada desde a abertura até a data atual em São Paulo. Cada categoria aceita zero explícito ou valor positivo em centavos de BRL. Um campo ausente indica valor desconhecido. O patrimônio soma o caixa do extrato e todas as categorias quando a posição está completa. Cada percentual usa como base a soma dos valores informados da carteira de longo prazo, desde que positiva. Classes omitidas ficam sem percentual.
 
 Cada conta tem uma posição vigente por data. Uma correção insere uma nova versão vinculada à anterior, usando o ID vigente para evitar a perda de correções concorrentes. A posição de abertura aparece como referência inicial quando há valores aplicados cadastrados e ainda não existe posição manual na mesma data. A variação em reais usa a referência imediatamente anterior e só é calculada quando o valor da categoria é conhecido nas duas datas. Esse resultado pode incluir compras, vendas e outros fluxos da categoria. A gravação preserva as movimentações, os saldos do livro monetário e os relatórios existentes.
 
@@ -760,17 +762,27 @@ quando a compra e a dívida de abertura pertencem ao mesmo ciclo.
 
 A Visão geral consulta o extrato externo em memória, com origem e cobertura próprias. A configuração por usuário e espaço persiste o client ID, o segredo cifrado, a revisão, a data inicial e a habilitação da conferência. A chave de cifragem pertence ao runtime Web.
 
-A conferência tem tabelas próprias para conexões, vínculos, checkpoints, rodadas, observações e previews. As observações guardam o mínimo para explicar uma diferença e manter a idempotência. O vínculo com um lançamento exige uma decisão Web e um preview versionado. A decisão e a gravação financeira usam a mesma transação PostgreSQL. Reset financeiro remove a conferência e seus vínculos com o ledger, preservando as credenciais e conexões cadastradas.
+A conferência tem tabelas próprias para conexões, vínculos, checkpoints, rodadas, observações e previews. As observações guardam o mínimo para explicar uma diferença e manter a idempotência. O vínculo com um lançamento exige uma decisão Web e um preview versionado. A decisão e a gravação financeira usam a mesma transação PostgreSQL.
+
+- `provider_id` guarda o ID da instituição e reconhece a movimentação quando a Pluggy troca o ID dela.
+- `removed_at` na observação marca o que o banco deixou de informar. Na conexão, marca a remoção pela pessoa. Nenhum dos dois apaga linhas.
+- `linked_transaction_id` pode apontar para um lançamento de outra conta quando a conta bancária foi vinculada a outra conta do Marvin depois da revisão. Ele registra onde a movimentação foi lançada e impede um segundo lançamento até a pessoa decidir.
+- `pluggy_account_links.unreadable` guarda ID, data e descrição mascarada das movimentações que o Marvin não conseguiu interpretar.
+- `deferred_until` tira a pendência da fila até a data. Mudança de valor ou retirada pelo banco cancela o adiamento.
+- `(connection_id, external_account_id, linked_transaction_id)` é único. Em cada conta, um lançamento responde por uma só movimentação. Uma transferência pode ter uma em cada conta.
+- Mudança de valor, estorno do lançamento ou retirada pelo banco reabrem a pergunta. Outros detalhes são atualizados sem reabrir. A tabela completa está no [ADR 0025](adr/0025-pluggy-passport.md).
+
+Reset financeiro remove a conferência e seus vínculos com o ledger, preservando as credenciais e conexões cadastradas.
 
 ## 23. Reserva de emergência
 
-Complemento ao §17 e ao ADR 0001. Em `investment_positions.purpose`, a reserva é declarada à parte em valores positivos por classe, mesmo sem investimento estratégico na mesma classe. O campo `by_category` contém exclusivamente a carteira estratégica. Posições anteriores à migration 0013 e a abertura são estratégicas por padrão. Quando o cadastro especifica uma parcela reservada por classe, a conta guarda os totais originais e uma posição da mesma data separa as finalidades na mesma transação. Para reclassificar a abertura, registre uma posição na mesma data. Correções posteriores preservam a cadeia de versões. Na abertura, classes omitidas são consideradas zeradas quando a soma da carteira e da reserva preserva o saldo inicial de cada classe. Fora dessa condição, uma posição manual incompleta impede a divulgação do patrimônio total. A distribuição consolidada inclui os valores conhecidos de todas as corretoras, mesmo quando uma delas informa uma única classe. A carteira estratégica é a base exclusiva dos percentuais de alocação.
+Complemento ao §17 e ao ADR 0001. Em `investment_positions.purpose`, a reserva é declarada à parte em valores positivos por classe, mesmo sem investimento de longo prazo na mesma classe. O campo `by_category` contém exclusivamente a carteira de longo prazo, identificada como `strategic` na API e no banco. Posições anteriores à migration 0013 e a abertura são de longo prazo por padrão. Quando o cadastro especifica uma parcela reservada por classe, a conta guarda os totais originais e uma posição da mesma data separa as finalidades na mesma transação. Para reclassificar a abertura, registre uma posição na mesma data. Correções posteriores preservam a cadeia de versões. Na abertura, classes omitidas são consideradas zeradas quando a soma da carteira e da reserva preserva o saldo inicial de cada classe. Fora dessa condição, uma posição manual incompleta impede a divulgação do patrimônio total. A distribuição consolidada inclui os valores conhecidos de todas as corretoras, mesmo quando uma delas informa uma única classe. A carteira de longo prazo é a base exclusiva dos percentuais de alocação.
 
 A classificação de abertura usa `investment_positions.uses_opening_cash`. O histórico mostra o caixa inicial vigente. O patrimônio inclui os lançamentos desde a abertura, inclusive no mesmo dia. Somente um extrato com caixa próprio pode gerar diferença de conciliação nos lotes. Cada classe reservada tem um único prazo de liquidez. Atribuir prazo a saldo anterior desconhecido exige confirmação do total da classe.
 
-A composição exibida no painel soma carteira estratégica, reserva e saldo de contas correntes no fim do período. O patrimônio financeiro inclui ainda os demais saldos líquidos, como poupança, caixa das corretoras e dívidas. Com saldo negativo ou total zero, o painel omite as proporções.
+A composição exibida no painel soma carteira de longo prazo, reserva e saldo de contas correntes no fim do período. O patrimônio financeiro inclui ainda os demais saldos líquidos, como poupança, caixa das corretoras e dívidas. Com saldo negativo ou total zero, o painel omite as proporções.
 
-A reclassificação da posição agregada troca a finalidade de um valor positivo na mesma classe, preservando o caixa e a soma aplicada. Exige a data e o ID da última versão (nulo para abertura sem posição). A nova versão mantém os ganhos declarados por finalidade. Confirme a posição completa se houver principal líquido declarado ou se o saldo estratégico de destino for desconhecido. Após o corte use a reclassificação dos lotes do §24. O patrimônio conhecido usa a mesma composição do total, com as parcelas disponíveis. O total completo continua indisponível enquanto houver uma posição parcial.
+A reclassificação da posição agregada troca a finalidade de um valor positivo na mesma classe, preservando o caixa e a soma aplicada. Exige a data e o ID da última versão (nulo para abertura sem posição). A nova versão mantém os ganhos declarados por finalidade. Confirme a posição completa se houver principal líquido declarado ou se o saldo de longo prazo de destino for desconhecido. Após o corte use a reclassificação dos lotes do §24. O patrimônio conhecido usa a mesma composição do total, com as parcelas disponíveis. O total completo continua indisponível enquanto houver uma posição parcial.
 
 A meta e a lista de categorias essenciais são globais e versionadas em `reserve_settings`. A configuração vigente vale inclusive para consultas históricas. A média considera os seis meses civis fechados anteriores ao mês de referência (fim do período limitado a hoje em São Paulo), inclusive meses sem despesa. Usa as alocações econômicas efetivas das categorias exatas escolhidas, com estornos e correções. Sem despesa líquida positiva, média e cobertura ficam indisponíveis. A cobertura é o saldo reservado vezes seis dividido pela despesa líquida dos seis meses, com arredondamento apenas no resultado. A meta pode ser fixa em centavos ou dinâmica em meses inteiros positivos. A meta dinâmica multiplica a soma das despesas essenciais pelo número de meses e divide por seis, arredondando uma única vez para centavos. Sem média positiva ou com alvo arredondado a zero, o alvo dinâmico e o progresso ficam indisponíveis. O progresso pode exceder 100%.
 
@@ -790,7 +802,7 @@ Após o corte, extratos posteriores servem para conferência. As avaliações do
 
 ## 25. Espaços financeiros
 
-Implementados na migration 0017. Papéis, alternativas e consequências estão no [ADR 0022](adr/0022-financial-spaces.md).
+Implementados na migration 0019. Papéis, alternativas e consequências estão no [ADR 0027](adr/0027-financial-spaces.md).
 
 | Entidade | Conteúdo |
 | --- | --- |

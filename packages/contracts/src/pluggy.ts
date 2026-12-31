@@ -26,8 +26,11 @@ export const pluggySettingsInputSchema = z.object({
 export const pluggySettingsPatchSchema = pluggySettingsInputSchema.partial()
   .refine(value => Object.keys(value).length > 0);
 
-export const pluggyConnectionStatusSchema = z.enum(["active", "attention", "expired", "unavailable"]);
+export const pluggyConnectionStatusSchema = z.enum(["active", "attention", "expired", "unauthorized", "unverified", "unavailable"]);
 export const pluggyConnectionInputSchema = z.object({ itemId: idSchema, name: labelSchema }).strict();
+/** A new authorization in Passport can issue another Item ID for the same bank. */
+export const pluggyConnectionReplaceSchema = z.object({ connectionId: idSchema, itemId: idSchema }).strict();
+export const pluggyConnectionRemoveSchema = z.object({ connectionId: idSchema }).strict();
 export const pluggyAccountLinkSchema = z.object({
   connectionId: idSchema,
   externalAccountId: idSchema,
@@ -38,17 +41,26 @@ export const pluggyAccountLinksSchema = z.array(pluggyAccountLinkSchema).min(1).
 );
 
 export const pluggyAccountTypeSchema = z.enum(["bank", "credit_card"]);
+/** A movement the bank reports in a format Marvin cannot read. The person has to check it in the statement. */
+export const pluggyUnreadableMovementSchema = z.object({
+  id: idSchema,
+  bookedOn: dateSchema.nullable(),
+  description: descriptionSchema.nullable(),
+}).strict();
 export const pluggyConnectionAccountSchema = z.object({
   externalAccountId: idSchema,
   name: labelSchema,
   type: pluggyAccountTypeSchema,
   linkedAccountId: idSchema.nullable(),
+  unreadable: z.array(pluggyUnreadableMovementSchema),
 }).strict();
 
 export const pluggyConnectionSchema = pluggyConnectionInputSchema.extend({
   id: idSchema,
   status: pluggyConnectionStatusSchema,
   lastCollectedAt: timestampSchema.nullable(),
+  /** Whether any account is linked, even when the bank accounts could not be listed. */
+  hasLinks: z.boolean(),
   accounts: z.array(pluggyConnectionAccountSchema),
 }).strict();
 
@@ -61,7 +73,8 @@ export const pluggyCoverageSchema = z.enum(["complete", "partial", "unknown", "u
 export const pluggyMovementKindSchema = z.enum([
   "income", "expense", "credit_purchase", "transfer", "statement_payment", "installment", "refund", "unknown",
 ]);
-export const pluggyMovementStatusSchema = z.enum(["posted", "pending", "unknown"]);
+/** `open_bill` is a card movement that already happened and sits in a bill that is not due yet. Pluggy reports it as PENDING. */
+export const pluggyMovementStatusSchema = z.enum(["posted", "open_bill", "pending", "unknown"]);
 
 export const pluggySnapshotTransactionSchema = z.object({
   id: idSchema,
@@ -121,9 +134,19 @@ export const pluggyReconciliationObservationSchema = pluggySnapshotTransactionSc
   version: versionSchema,
   state: z.enum(["unmatched", "possible_duplicate", "divergence", "missing_local", "resolved"]),
   candidates: z.array(pluggyReconciliationCandidateSchema),
+  linkedTransactionId: idSchema.nullable(),
+  /** When the bank stopped reporting this movement. */
+  removedAt: timestampSchema.nullable(),
 }).strict();
 
 export const pluggyCronTriggerSchema = z.object({ requestId: idSchema }).strict();
+
+/** Only a hint that something changed. The data itself is always read from the Pluggy API. */
+export const pluggyWebhookNoticeSchema = z.object({
+  event: z.string().max(100),
+  itemId: idSchema.optional(),
+  clientId: idSchema.optional(),
+});
 
 export const pluggySyncSummarySchema = z.object({
   status: z.enum(["succeeded", "partial", "failed", "paused", "in_progress"]),
@@ -144,6 +167,7 @@ export const pluggyReviewDecisionSchema = z.object({
 
 export type PluggySettings = z.infer<typeof pluggySettingsSchema>;
 export type PluggyConnection = z.infer<typeof pluggyConnectionSchema>;
+export type PluggyUnreadableMovement = z.infer<typeof pluggyUnreadableMovementSchema>;
 export type PluggySnapshot = z.infer<typeof pluggySnapshotSchema>;
 export type PluggySnapshotAccount = z.infer<typeof pluggySnapshotAccountSchema>;
 export type PluggySnapshotTransaction = z.infer<typeof pluggySnapshotTransactionSchema>;
@@ -152,7 +176,7 @@ export type PluggySyncSummary = z.infer<typeof pluggySyncSummarySchema>;
 
 export const pluggyAgentObservationSchema = pluggyReconciliationObservationSchema.pick({
   id: true, version: true, description: true, amountMinor: true, occurredOn: true, bookedOn: true, kind: true,
-  status: true, state: true, candidates: true,
+  status: true, state: true, candidates: true, linkedTransactionId: true, removedAt: true,
 }).extend({ accountName: labelSchema.nullable() }).strict();
 
 export const pluggyAgentProposalResultSchema = z.object({

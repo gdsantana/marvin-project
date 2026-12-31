@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { investmentCategories } from "./panel.ts";
 import { dateSchema, derivedMinorAmountSchema, idSchema, minorAmountSchema, positiveMinorAmountSchema } from "./primitives.ts";
 
-export const investmentCategorySchema = z.enum(["fixed_income", "stocks", "real_estate_funds", "crypto"]);
+export const investmentCategorySchema = z.enum(investmentCategories);
 const uuid = idSchema.toLowerCase();
 const label = z.string().trim().min(1).max(160);
 const nonnegative = z.union([positiveMinorAmountSchema, z.literal("0")]);

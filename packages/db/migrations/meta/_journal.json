@@ -125,7 +125,21 @@
       "idx": 17,
       "version": "7",
       "when": 1797638400000,
-      "tag": "0017_financial_spaces",
+      "tag": "0017_pluggy_passport",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797724800000,
+      "tag": "0018_pluggy_review_fixes",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797811200000,
+      "tag": "0019_financial_spaces",
       "breakpoints": true
     }
   ]

@@ -28,7 +28,7 @@ export function pluggyError(error: unknown) {
     : domainErrorOf(error)
       ? domainErrorResponse(error)
     : error instanceof PluggyClientError
-      ? apiError("PLUGGY_ERROR", error.message, error.code === "unauthorized" || error.code === "unsupported_connector" || error.code === "not_found" ? 422 : 503)
+      ? apiError("PLUGGY_ERROR", error.message, ["unauthorized", "forbidden", "unsupported_connector", "unverified_connector", "not_found"].includes(error.code) ? 422 : 503)
       : apiError("PLUGGY_UNAVAILABLE", "Não foi possível concluir a solicitação à Pluggy.", 503);
   response.headers.set("Cache-Control", "no-store");
   return response;

@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { createRequire } = require("node:module");
 const { resolve, join } = require("node:path");
+const { interceptCombinedRoutes } = require("./combined-routes.cjs");
 const { mkdtemp } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 
@@ -15,7 +16,7 @@ const { tmpdir } = require("node:os");
     for (const width of [320, 390, 1440]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, locale: "pt-BR", reducedMotion: "reduce" });
       const writes = [], previews = [], errors = [];
-      let failCategory = true;
+      let failCategory = true, held = null;
       const expense = "10000000-0000-4000-8000-000000000001";
       const income = "10000000-0000-4000-8000-000000000002";
       await context.route("**/*", async route => {
@@ -34,8 +35,10 @@ const { tmpdir } = require("node:os");
         assert.equal(url.pathname, "/api/v1/categories", "O cadastro não deve gravar a transação");
         writes.push({ body, headers: route.request().headers() });
         if (failCategory) { failCategory = false; return route.fulfill({ status: 503, json: { ok: false, error: { message: "Falha simulada" } } }); }
+        if (held) await held;
         return reply({ id: `20000000-0000-4000-8000-${String(writes.length).padStart(12, "0")}` });
       });
+      await interceptCombinedRoutes(context);
       const page = await context.newPage();
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(new URL("/new", base).href);
@@ -45,8 +48,8 @@ const { tmpdir } = require("node:os");
       await page.getByLabel("Data", { exact: true }).fill("2026-11-01");
       const open = async (button = page.getByRole("button", { name: "Criar categoria", exact: true }).first()) => {
         await button.click();
-        await page.getByRole("dialog", { name: "Criar categoria", exact: true }).waitFor();
-        return page.getByRole("dialog", { name: "Criar categoria", exact: true });
+        await page.getByRole("group", { name: "Criar categoria", exact: true }).waitFor();
+        return page.getByRole("group", { name: "Criar categoria", exact: true });
       };
       let dialog = await open();
       assert.equal(await dialog.getByLabel("Categoria superior").locator("option").count(), 2);
@@ -57,7 +60,15 @@ const { tmpdir } = require("node:os");
       await dialog.getByLabel("Categoria superior").selectOption(expense);
       await dialog.getByRole("button", { name: "Criar e selecionar", exact: true }).click();
       await dialog.getByRole("alert").waitFor();
+      let release;
+      held = new Promise(resolve => { release = resolve; });
+      const previewsBeforeCreation = previews.length;
       await dialog.getByRole("button", { name: "Criar e selecionar", exact: true }).click();
+      await dialog.getByRole("button", { name: "Criando…", exact: true }).waitFor();
+      await page.getByRole("button", { name: "Revisar transação", exact: true }).click();
+      await page.waitForTimeout(300);
+      assert.equal(previews.length, previewsBeforeCreation, "A transação não pode ser enviada durante a criação da categoria");
+      release(); held = null;
       await dialog.waitFor({ state: "hidden" });
       assert.equal(writes.length, 2);
       assert.deepEqual(writes[1].body, { name: "Aluguel", type: "expense", parentId: expense });
@@ -111,7 +122,7 @@ const { tmpdir } = require("node:os");
       assert.equal(await page.getByLabel("Categoria", { exact: true }).locator("option:checked").textContent(), "Taxas do cartão");
       if (width === 1440) {
         await page.goto(new URL("/entries", base).href);
-        await page.getByLabel("Criar novo registro").selectOption("expense");
+        await page.getByRole("combobox", { name: "Outras operações" }).selectOption("expense");
         const outer = page.getByRole("dialog", { name: "Nova transação", exact: true });
         await outer.getByLabel("Descrição", { exact: true }).fill("Mantida no diálogo");
         dialog = await open(outer.getByRole("button", { name: "Criar categoria", exact: true }));

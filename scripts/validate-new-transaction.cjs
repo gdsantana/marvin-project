@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { createRequire } = require("node:module");
 const { resolve, join } = require("node:path");
+const { interceptCombinedRoutes } = require("./combined-routes.cjs");
 const { mkdtemp } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 (async () => {
@@ -38,6 +39,7 @@ const { tmpdir } = require("node:os");
    }
    return reply({id:"saved"});
   });
+  await interceptCombinedRoutes(context);
   const page = await context.newPage();
   page.on("pageerror", e => errors.push(e.message));
   await page.goto(new URL("/new", base).href);
@@ -127,7 +129,7 @@ const { tmpdir } = require("node:os");
   assert.equal(await page.getByLabel("Forma de pagamento",{exact:true}).inputValue(),"debit");
   noAccounts=true;
   await page.reload();
-  await page.getByRole("link",{name:"Adicionar conta",exact:true}).waitFor();
+  await page.getByRole("link",{name:"Ir para configurações",exact:true}).waitFor();
   assert.equal(await page.getByRole("button",{name:"Revisar transação",exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log("PASS",width,"preserved inputs, disclosure, single allocation, review/edit/save, idempotency key, empty accounts, no overflow");

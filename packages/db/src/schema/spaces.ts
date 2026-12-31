@@ -3,9 +3,9 @@ import { check, index, pgTable, primaryKey, text, timestamp, unique, uniqueIndex
 import type { AssignableSpaceRole, SpaceRole } from "@finance/contracts";
 import { authUsers } from "./auth.js";
 
-// Migration 0017 adds `space_id` to every financial and Pluggy table. It is deliberately absent from the
+// Migration 0019 adds `space_id` to every financial and Pluggy table. It is deliberately absent from the
 // Drizzle tables: PostgreSQL fills it from `app.space_id` and row security filters by it, so a repository
-// can neither forget the filter nor choose another space. See ADR 0022.
+// can neither forget the filter nor choose another space. See ADR 0027.
 export const financialSpaces = pgTable("financial_spaces", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),

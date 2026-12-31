@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { createServer as createHttpServer } from "node:http";
-import test from "node:test";
-import { z } from "zod";
+import { createServer } from "node:http";
+import test, { type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WebApiClient } from "./api-client.js";
@@ -9,341 +8,264 @@ import { createMcpApp, serverVersion } from "./server.js";
 
 const token = "hermes-secret-that-is-at-least-32-bytes-long";
 const apiToken = "api-secret-that-is-distinct-and-long-enough";
+const scopedToken = "pluggy-hermes-token-with-at-least-32-bytes";
+const scopedApiToken = "pluggy-api-token-with-at-least-32-bytes";
+const id = "fc67c6e4-714a-4cc6-9a44-577b50a98456", accountId = "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54";
+const period = { from: "2026-10-01", to: "2026-10-31" };
 
-test("Streamable HTTP exposes typed tools and forwards reads/writes to the authenticated API", async () => {
-  const requests: Array<{ url: string; headers: Headers; body: unknown }> = [];
-  const api = new WebApiClient("http://web.test/api/", apiToken, async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    const headers = new Headers(init?.headers);
-    const body = init?.body ? JSON.parse(String(init.body)) : null;
-    requests.push({ url: url.href, headers, body });
-    if (url.pathname === "/api/v1/investments/lots/preview") return Response.json({ ok: true, data: {
-      cashMinor: "0", contributionMinor: "0", releasedMinor: "0", grossResultMinor: "0", realizedMinor: "0", allocations: [],
-    } });
-    if (url.pathname === "/api/v1/investments/lots" || url.pathname === "/api/v1/investments/positions" || url.pathname === "/api/v1/investments/positions/reclassify" || url.pathname === "/api/v1/investments/reserve") return Response.json({
-      ok: true, data: init?.method === "POST" ? { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } : [],
-    });
-    if (url.pathname === "/api/v1/accounts" && init?.method === "POST") return Response.json({ ok: true, data: { id: "fc67c6e4-714a-4cc6-9a44-577b50a98456" } }, { status: 201 });
-    if (url.pathname === "/api/v1/accounts") return Response.json({ ok: true, data: [{
-      id: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", institutionId: null, name: "Corrente", type: "checking",
-      currency: "BRL", openingBalanceMinor: "10000", openingDate: "2026-01-01", isArchived: false, balanceMinor: "10000",
-    }, {
-      id: "66e865b1-4778-4e96-a243-5300a7226f7e", institutionId: null, name: "Cartão", type: "credit_card",
-      currency: "BRL", openingBalanceMinor: "-8000", openingDate: "2026-01-01", isArchived: false, balanceMinor: "-10000",
-      hasUnallocatedOpeningDebt: true,
-    }] });
-    if (url.pathname === "/api/v1/accounts/opening-balance") return Response.json({ ok: true, data: { id: body.accountId } });
-    if (url.pathname === "/api/v1/statements/opening-debt") return Response.json({ ok: true, data: { id: body.statementId } });
-    if (url.pathname === "/api/v1/cards/settings") return Response.json({ ok: true, data: {
-      accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", creditLimitMinor: "500000", closingDay: 20,
-      dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual",
-    } });
-    if (url.pathname === "/api/v1/cards/configuration") return Response.json({ ok: true, data: {
-      accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", creditLimitMinor: "600000", closingDay: 21,
-      dueDay: 29, billingTimezone: "America/Sao_Paulo", billingMode: "automatic",
-    } });
-    const historyTransaction = {
-      id: "c32a74c0-cbbb-4ecc-9fbb-6d0e902c65b6", kind: "expense", occurredOn: "2026-10-01", postedOn: null,
-      description: "Lanche", counterpartyName: null, notes: null, reviewStatus: "confirmed", paymentMethod: "debit",
-      relatedTransactionId: null, source: "hermes", entries: [], allocations: [], revisions: [],
-      reversalOfTransactionId: null, reversedByTransactionIds: [],
-    };
-    if (url.pathname === "/api/v1/statements/adjustment") return Response.json({ ok: true, data: { value: historyTransaction, replayed: false } }, { status: 201 });
-    const expenseForecast = {
-      id: "4e8a0380-a64a-431c-a0b2-8d8f24faab4a", accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54",
-      expectedOn: "2026-10-10", amountMinor: "2500", categoryId: null, description: "Lanche", currency: "BRL",
-      status: "projected", realizedTransactionId: null, createdAt: "2026-10-01T12:00:00.000Z",
-    };
-    if (url.pathname === "/api/v1/expense-forecasts" && init?.method !== "POST") return Response.json({ ok: true, data: [expenseForecast] });
-    if (url.pathname === "/api/v1/expense-forecasts") return Response.json({ ok: true, data: { value: expenseForecast, replayed: false } }, { status: 201 });
-    if (url.pathname.endsWith("/realize")) return Response.json({ ok: true, data: { value: { forecast: { ...expenseForecast, status: "realized", realizedTransactionId: historyTransaction.id }, transaction: historyTransaction }, replayed: false } }, { status: 201 });
-    if (url.pathname.endsWith("/cancel")) return Response.json({ ok: true, data: {
-      value: { ...expenseForecast, status: "cancelled" }, replayed: headers.get("idempotency-key") === "forecast-cancel-replay-1",
-    } });
-    if (url.pathname === "/api/v1/transactions/correct") return Response.json({ ok: true, data: { value: { ...historyTransaction, revisions: [{ id: "3f194c10-21d9-4c28-bf03-11bd00eea323", revisionNumber: 1, reason: "Descrição ajustada", actor: "hermes", source: "hermes", createdAt: "2026-10-01T12:00:00.000Z" }] }, replayed: false } });
-    if (url.pathname === "/api/v1/transactions/reverse") return Response.json({ ok: true, data: { value: { reversal: { ...historyTransaction, id: "c60ddf53-eef2-48fd-8e55-752b9bb2e262", kind: "adjustment", description: "Reversão: Lanche" }, replacement: null }, replayed: false } }, { status: 201 });
-    if (url.pathname === "/api/v1/transactions/income") return Response.json({ ok: true, data: { value: {
-      id: "c32a74c0-cbbb-4ecc-9fbb-6d0e902c65b6", kind: "income", occurredOn: "2026-10-01", postedOn: null,
-      description: "Salário", counterpartyName: null, notes: null, reviewStatus: "confirmed", paymentMethod: null,
-      relatedTransactionId: null, source: "hermes", entries: [], allocations: [],
-    }, replayed: false } }, { status: 201 });
-    if (url.pathname === "/api/v1/transactions/preview") return Response.json({ ok: true, data: {
-      operation: "income", kind: "income", entries: [{ accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", amountMinor: "10000" }],
-      allocations: [{ categoryId: null, amountMinor: "10000" }],
-    } });
-    if (url.pathname === "/api/v1/categories") return Response.json({ ok: true, data: [{
-      id: "e90e4ed7-74e0-43cf-b8cf-b6f155b43093", name: "Salário", type: "income", parentId: null, isArchived: false,
-    }] });
-    if (url.pathname === "/api/v1/reports/summary") return Response.json({ ok: false, error: { code: "NOT_FOUND", message: "Summary unavailable" } }, { status: 503 });
-    if (url.pathname === "/api/v1/reports/monthly-series") return Response.json({ ok: true, data: [{ from: "2026-10-01", to: "2026-10-31", balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "0" }, expenseMinorByCurrency: { BRL: "0" } }] });
-    if (url.pathname === "/api/v1/statements") return Response.json({ ok: true, data: [] });
-    if (url.pathname === "/api/v1/statements/payment") return Response.json({ ok: true, data: { value: {
-      transaction: {
-        id: "c32a74c0-cbbb-4ecc-9fbb-6d0e902c65b6", kind: "transfer", occurredOn: "2026-10-01", postedOn: null,
-        description: "Pagamento fatura", counterpartyName: null, notes: null, reviewStatus: "confirmed", paymentMethod: "bank_transfer",
-        relatedTransactionId: null, source: "hermes", entries: [], allocations: [],
-      },
-      payment: { id: "57f79aee-3d05-43c1-aab4-6bc8a208d8a9", statementId: "1a6ef40c-371d-4ead-a763-b6be838fdd60", transferTransactionId: "c32a74c0-cbbb-4ecc-9fbb-6d0e902c65b6", amountMinor: "10000" },
-    }, replayed: false } }, { status: 201 });
-    return Response.json({ ok: false, error: { code: "NOT_FOUND", message: "Rota não encontrada" } }, { status: 404 });
+const movement = {
+  id, kind: "expense", occurredOn: "2026-10-01", postedOn: null, description: "Lanche", counterpartyName: null, notes: null, reviewStatus: "confirmed",
+  paymentMethod: "debit", relatedTransactionId: null, source: "hermes", entries: [], allocations: [], revisions: [], reversalOfTransactionId: null, reversedByTransactionIds: [],
+};
+const forecast = {
+  id, accountId, expectedOn: "2026-10-10", amountMinor: "2500", categoryId: null, description: "Lanche", currency: "BRL",
+  status: "projected", realizedTransactionId: null, createdAt: "2026-10-01T12:00:00.000Z",
+};
+const settings = { accountId, creditLimitMinor: "500000", closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" };
+const account = { id: accountId, institutionId: null, name: "Cartão", type: "credit_card", currency: "BRL", openingBalanceMinor: "-8000", openingDate: "2026-01-01", isArchived: false, balanceMinor: "-10000", hasUnallocatedOpeningDebt: true };
+const statement = { id, cardAccountId: accountId, cardAccountName: "Cartão", closingOn: "2026-10-20", dueOn: "2026-10-28", status: "open", openingDebtMinor: null, billedMinor: "300", paidMinor: "0", remainingMinor: "300", creditBalanceMinor: "0" };
+const summary = { ...period, balancesByCurrency: { BRL: "0" }, incomeMinorByCurrency: { BRL: "0" }, expenseMinorByCurrency: { BRL: "0" } };
+const saved = (value: unknown) => ({ value, replayed: false });
+
+/** What the API answers on each path, in the format the MCP server validates. */
+const answers: Record<string, unknown> = {
+  "GET v1/accounts": [account], "GET v1/cards/settings": settings, "GET v1/institutions": [{ id, name: "Banco", isArchived: false }],
+  "GET v1/categories": [{ id, name: "Salário", type: "income", parentId: null, isArchived: false }],
+  "GET v1/transactions": [movement], "GET auth/preferences": { cycleStartDay: 11, periodMode: "financial" }, "GET v1/reports/summary": summary,
+  "GET v1/reports/monthly-series": [summary], "GET v1/reports/categories": [], "GET v1/reports/spending": { categories: [], paymentMethods: [] },
+  "GET v1/statements": [], "GET v1/expense-forecasts": [forecast], "GET v1/investments/assets": [], "GET v1/investments/positions": [],
+  "POST v1/investments/lots/preview": { cashMinor: "0", contributionMinor: "0", releasedMinor: "0", grossResultMinor: "0", realizedMinor: "0", allocations: [] },
+  "POST v1/transactions/preview": { operation: "income", kind: "income", entries: [], allocations: [] }, "POST v1/cards/configuration": settings,
+  "POST v1/transactions/reverse": saved({ reversal: movement, replacement: null }), "POST v1/expense-forecasts": saved(forecast),
+  [`POST v1/expense-forecasts/${id}/realize`]: saved({ forecast, transaction: movement }), [`POST v1/expense-forecasts/${id}/cancel`]: saved(forecast),
+  "POST v1/statements/payment": saved({ transaction: movement, payment: { id, statementId: id, transferTransactionId: id, amountMinor: "100" } }),
+  "POST v1/statements/close": saved({ id, cardAccountId: accountId, cycleStartOn: "2026-09-20", closingOn: "2026-10-20", dueOn: "2026-10-28", status: "closed", openingDebtMinor: null }),
+  "POST v1/transactions/credit-purchase": saved({ transaction: movement, plan: { id, purchaseTransactionId: id, totalAmountMinor: "100", installmentCount: 2 }, items: [] }),
+};
+for (const path of ["accounts", "accounts/opening-balance", "categories", "institutions", "statements/opening-debt", "investments/assets", "investments/lots",
+  "investments/positions", "investments/positions/reclassify", "investments/reserve"]) answers[`POST v1/${path}`] = { id };
+for (const path of ["transactions/income", "transactions/expense", "transactions/transfer", "transactions/cashback", "transactions/refund", "transactions/correct", "statements/adjustment"]) {
+  answers[`POST v1/${path}`] = saved(movement);
+}
+
+type Sent = { call: string; query: Record<string, string>; authorization: string | null; key: string | null; body: unknown };
+
+/** Connects a real MCP client over HTTP and records what reaches the API. */
+async function connect(t: TestContext, overrides: Record<string, unknown> = {}, path = "/mcp") {
+  const sent: Sent[] = [];
+  const api = (secret: string) => new WebApiClient("http://web.test/api/", secret, async (input, init) => {
+    const url = new URL(String(input)), headers = new Headers(init?.headers), call = `${init?.method} ${url.pathname.replace("/api/", "")}`;
+    sent.push({ call, query: Object.fromEntries(url.searchParams), authorization: headers.get("authorization"), key: headers.get("idempotency-key"), body: init?.body ? JSON.parse(String(init.body)) : null });
+    const answer = overrides[call] ?? answers[call];
+    if (answer instanceof Response) return answer;
+    return answer === undefined ? Response.json({ ok: false, error: { code: "NOT_FOUND", message: call } }, { status: 404 }) : Response.json({ ok: true, data: answer });
   });
-  const httpServer = createHttpServer(createMcpApp(token, api));
-  await new Promise<void>(resolve => httpServer.listen(0, "127.0.0.1", resolve));
-  const address = httpServer.address();
-  assert.ok(address && typeof address !== "string");
-  const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${address.port}/mcp`), {
-    requestInit: { headers: { authorization: `Bearer ${token}` } },
-  });
+  const http = createServer(createMcpApp(token, api(apiToken), { token: scopedToken, api: api(scopedApiToken) }));
+  await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
+  const { port } = http.address() as { port: number }, url = `http://127.0.0.1:${port}`;
   const client = new Client({ name: "test-hermes", version: "1.0.0" });
-
-  try {
-    const health = await fetch(`http://127.0.0.1:${address.port}/healthz`);
-    assert.deepEqual(await health.json(), { ok: true, data: { status: "ok", version: serverVersion } });
-    const unauthorized = await fetch(`http://127.0.0.1:${address.port}/mcp`, { method: "POST" });
-    assert.equal(unauthorized.status, 401);
-    assert.doesNotMatch(await unauthorized.text(), /api-secret|hermes-secret/);
-    await client.connect(transport);
-    const { tools } = await client.listTools();
-    const accountId = "fc67c6e4-714a-4cc6-9a44-577b50a98456";
-    assert.equal(client.getServerVersion()?.version, serverVersion);
-    const properties = (name: string) => tools.find(tool => tool.name === name)!.inputSchema.properties!;
-    const purpose = properties("record_investment_position").purpose;
-    const fields = z.object({ properties: z.record(z.string(), z.unknown()) });
-    const reserveMap = fields.parse(fields.parse(purpose).properties.reserveByCategory);
-    assert.deepEqual(Object.keys(reserveMap.properties).sort(), ["crypto", "fixed_income", "real_estate_funds", "stocks"]);
-    assert.deepEqual(z.object({ type: z.string() }).parse(reserveMap.properties.fixed_income), { type: "string" });
-    assert.ok(properties("create_account").openingReserveByCategory);
-    assert.ok(properties("configure_emergency_reserve").goalMonths);
-    assert.ok(properties("reclassify_investment_position").expectedPositionId);
-    const position = { accountId, referenceOn: "2026-01-31", cashMinor: "0", byCategory: { stocks: "0" },
-      purpose: { reserveByCategory: { fixed_income: "1696187" } } };
-    const history = await client.callTool({ name: "get_investment_positions", arguments: { accountId } });
-    assert.ok(!history.isError);
-    assert.equal(requests.at(-1)?.url, `http://web.test/api/v1/investments/positions?accountId=${accountId}`);
-    const command = { accountId, version: 1, on: "2025-01-01", reference: "Extrato", action: {
-      kind: "valuation", lotId: accountId, basis: "market", rate: "7.15", unitPrice: "1020", useForWealth: false, net: false, executable: false,
-    } };
-    const previewLot = await client.callTool({ name: "preview_investment_operation", arguments: command });
-    assert.ok(!previewLot.isError);
-    assert.deepEqual(requests.at(-1)?.body, command);
-    const lot = await client.callTool({ name: "record_investment_operation", arguments: { ...command, idempotencyKey: "lot-key" } });
-    assert.ok(!lot.isError);
-    assert.deepEqual(requests.at(-1)?.body, command);
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "lot-key");
-    const settings = { goalMinor: "4000000", version: null, essentialCategoryIds: [] };
-    const configured = await client.callTool({ name: "configure_emergency_reserve", arguments: { ...settings, idempotencyKey: "goal" } });
-    assert.ok(!configured.isError);
-    assert.deepEqual(requests.at(-1)?.body, settings);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/investments/reserve");
-    const recorded = await client.callTool({ name: "record_investment_position", arguments: { ...position, idempotencyKey: "portfolio-test" } });
-    assert.ok(!recorded.isError);
-    assert.deepEqual(requests.at(-1)?.body, position);
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "portfolio-test");
-    assert.equal(requests.at(-1)?.headers.get("authorization"), `Bearer ${apiToken}`);
-    const move = { accountId, referenceOn: "2026-01-31", expectedPositionId: null, category: "fixed_income",
-      amountMinor: "1696187", fromPurpose: "strategic", toPurpose: "reserve" };
-    const moved = await client.callTool({ name: "reclassify_investment_position", arguments: { ...move, idempotencyKey: "move-reserve" } });
-    assert.ok(!moved.isError);
-    assert.deepEqual(requests.at(-1)?.body, move);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/investments/positions/reclassify");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "move-reserve");
-    assert.ok(tools.some(tool => tool.name === "get_accounts"));
-    assert.ok(tools.some(tool => tool.name === "get_card_settings"));
-    assert.ok(tools.some(tool => tool.name === "configure_card"));
-    assert.ok(tools.some(tool => tool.name === "get_categories"));
-    assert.ok(tools.some(tool => tool.name === "create_income"));
-    assert.ok(tools.some(tool => tool.name === "preview_transaction"));
-    assert.ok(tools.some(tool => tool.name === "pay_statement"));
-    assert.ok(tools.some(tool => tool.name === "adjust_statement"));
-    for (const name of ["get_expense_forecasts", "create_expense_forecast", "realize_expense_forecast", "cancel_expense_forecast", "correct_transaction", "reverse_transaction"]) {
-      assert.ok(tools.some(tool => tool.name === name), `missing ${name}`);
-    }
-
-    const correction = { accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", expectedOpeningBalanceMinor: "10000", openingBalanceMinor: "-10000", reason: "Corrigir sinal", idempotencyKey: "opening-correction-1" };
-    const correctedOpening = await client.callTool({ name: "correct_opening_balance", arguments: correction });
-    assert.equal(correctedOpening.isError, undefined);
-    const forwarded = requests.find(item => item.url.endsWith("/accounts/opening-balance"))!;
-    assert.equal(forwarded.headers.get("idempotency-key"), correction.idempotencyKey);
-    const { idempotencyKey: _key, ...correctionBody } = correction;
-    assert.deepEqual(forwarded.body, correctionBody);
-    const allocation = { cardAccountId: correction.accountId, statementId: "3f194c10-21d9-4c28-bf03-11bd00eea323", amountMinor: "8000", confirmsOutstandingDebt: true };
-    const allocated = await client.callTool({ name: "allocate_opening_debt", arguments: { ...allocation, idempotencyKey: "allocate-opening-1" } });
-    assert.equal(allocated.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/statements/opening-debt");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "allocate-opening-1");
-    assert.deepEqual(requests.at(-1)?.body, allocation);
-    const accountResult = await client.callTool({ name: "get_accounts", arguments: {} });
-    assert.equal(accountResult.isError, undefined);
-    const accounts = JSON.parse((accountResult.content as Array<{ text: string }>)[0]!.text);
-    assert.equal(accounts[0].balanceMinor, "10000");
-    assert.equal(accounts[1].balanceMinor, "-10000");
-    assert.equal(accounts[1].hasUnallocatedOpeningDebt, true);
-    const broker = { name: "Corretora", type: "investment", institutionId: "e90e4ed7-74e0-43cf-b8cf-b6f155b43093",
-      currency: "BRL", openingDate: "2026-10-01", openingBalanceMinor: "1000", openingInvestments: { stocks: "12345" } };
-    const createdBroker = await client.callTool({ name: "create_account", arguments: { ...broker, idempotencyKey: "broker-snapshot" } });
-    assert.equal(createdBroker.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/accounts");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "broker-snapshot");
-    assert.deepEqual(requests.at(-1)?.body, broker);
-
-    const cardSettings = await client.callTool({ name: "get_card_settings", arguments: { accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54" } });
-    assert.equal(cardSettings.isError, undefined);
-    assert.match((cardSettings.content as Array<{ text?: string }>)[0]?.text ?? "", /"creditLimitMinor":"500000"/);
-    const configuredCard = await client.callTool({ name: "configure_card", arguments: {
-      accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", creditLimitMinor: "600000", closingDay: 21,
-      dueDay: 29, billingTimezone: "America/Sao_Paulo", billingMode: "automatic", idempotencyKey: "card-config-1",
-    } });
-    assert.equal(configuredCard.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/cards/configuration");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "card-config-1");
-    const categories = await client.callTool({ name: "get_categories", arguments: {} });
-    assert.equal(categories.isError, undefined);
-    assert.match((categories.content as Array<{ text?: string }>)[0]?.text ?? "", /Salário/);
-
-    const writeResult = await client.callTool({ name: "create_income", arguments: {
-      idempotencyKey: "income-1", accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", amountMinor: "10000",
-      categoryId: null, occurredOn: "2026-10-01", description: "Salário",
-    } });
-    assert.equal(writeResult.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/transactions/income");
-    assert.equal(requests.at(-1)?.headers.get("authorization"), `Bearer ${apiToken}`);
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "income-1");
-    assert.equal((requests.at(-1)?.body as { source: string }).source, "hermes");
-
-    const payment = await client.callTool({ name: "pay_statement", arguments: {
-      idempotencyKey: "statement-payment-1", statementId: "1a6ef40c-371d-4ead-a763-b6be838fdd60",
-      fromAccountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", amountMinor: "10000",
-      occurredOn: "2026-10-01", description: "Pagamento fatura",
-    } });
-    assert.equal(payment.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/statements/payment");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "statement-payment-1");
-    assert.equal((requests.at(-1)?.body as { source: string }).source, "hermes");
-
-    const adjustment = await client.callTool({ name: "adjust_statement", arguments: {
-      idempotencyKey: "statement-adjustment-1", cardAccountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54",
-      amountMinor: "30000", confirmsUnrecordedDebt: true, occurredOn: "2026-10-01", description: "Diferença da fatura",
-    } });
-    assert.equal(adjustment.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/statements/adjustment");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "statement-adjustment-1");
-    assert.equal((requests.at(-1)?.body as { source: string }).source, "hermes");
-
-    const preview = await client.callTool({ name: "preview_transaction", arguments: { transaction: {
-      operation: "income", accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", amountMinor: "10000",
-      categoryId: null, occurredOn: "2026-10-01", description: "Prévia",
-    } } });
-    assert.equal(preview.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/transactions/preview");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), null);
-    assert.equal((requests.at(-1)?.body as { source: string }).source, "hermes");
-
-    const forecasts = await client.callTool({ name: "get_expense_forecasts", arguments: { from: "2026-10-01", to: "2026-10-31", currency: "BRL", includePending: true } });
-    assert.equal(forecasts.isError, undefined);
-    assert.match(requests.at(-1)?.url ?? "", /expense-forecasts\?from=2026-10-01&to=2026-10-31&currency=BRL&includePending=true/);
-    const monthlySeries = await client.callTool({ name: "get_monthly_series", arguments: { from: "2026-10-01", to: "2026-10-31" } });
-    assert.equal(monthlySeries.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/reports/monthly-series?from=2026-10-01&to=2026-10-31");
-    const statements = await client.callTool({ name: "get_statements", arguments: { from: "2026-10-01", to: "2026-10-31", includePending: true } });
-    assert.equal(statements.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/statements?from=2026-10-01&to=2026-10-31&includePending=true");
-    const forecastWrite = await client.callTool({ name: "create_expense_forecast", arguments: {
-      idempotencyKey: "forecast-1", accountId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", expectedOn: "2026-10-10",
-      amountMinor: "2500", categoryId: null, description: "Lanche",
-    } });
-    assert.equal(forecastWrite.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/expense-forecasts");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "forecast-1");
-
-    const realized = await client.callTool({ name: "realize_expense_forecast", arguments: {
-      forecastId: "4e8a0380-a64a-431c-a0b2-8d8f24faab4a", idempotencyKey: "forecast-realize-1",
-      occurredOn: "2026-10-10", paymentMethod: "debit",
-    } });
-    assert.equal(realized.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/expense-forecasts/4e8a0380-a64a-431c-a0b2-8d8f24faab4a/realize");
-    assert.equal((requests.at(-1)?.body as { source: string }).source, "hermes");
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "forecast-realize-1");
-
-    const cancelled = await client.callTool({ name: "cancel_expense_forecast", arguments: {
-      forecastId: "4e8a0380-a64a-431c-a0b2-8d8f24faab4a", idempotencyKey: "forecast-cancel-1",
-    } });
-    assert.notEqual(cancelled.isError, true);
-    assert.deepEqual(requests.at(-1)?.body, {});
-    assert.match((cancelled.content as Array<{ text?: string }>)[0]?.text ?? "", /"replayed":false/);
-    const cancelledReplay = await client.callTool({ name: "cancel_expense_forecast", arguments: {
-      forecastId: "4e8a0380-a64a-431c-a0b2-8d8f24faab4a", idempotencyKey: "forecast-cancel-replay-1",
-    } });
-    assert.notEqual(cancelledReplay.isError, true);
-    assert.match((cancelledReplay.content as Array<{ text?: string }>)[0]?.text ?? "", /"replayed":true/);
-
-    const corrected = await client.callTool({ name: "correct_transaction", arguments: {
-      idempotencyKey: "correct-1", transactionId: "c32a74c0-cbbb-4ecc-9fbb-6d0e902c65b6",
-      reason: "Descrição ajustada", metadata: { description: "Lanche da tarde" }, actor: "forged",
-    } });
-    assert.equal(corrected.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/transactions/correct");
-    assert.equal(Object.hasOwn(requests.at(-1)?.body as object, "actor"), false);
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "correct-1");
-
-    const reversed = await client.callTool({ name: "reverse_transaction", arguments: {
-      idempotencyKey: "reverse-1", transactionId: "c32a74c0-cbbb-4ecc-9fbb-6d0e902c65b6",
-      occurredOn: "2026-10-02", reason: "Lançamento duplicado", actor: "forged",
-    } });
-    assert.equal(reversed.isError, undefined);
-    assert.equal(requests.at(-1)?.url, "http://web.test/api/v1/transactions/reverse");
-    assert.equal(Object.hasOwn(requests.at(-1)?.body as object, "actor"), false);
-    assert.equal(requests.at(-1)?.headers.get("idempotency-key"), "reverse-1");
-
-    const apiError = await client.callTool({ name: "get_monthly_summary", arguments: { from: "2026-10-01", to: "2026-10-31" } });
-    assert.equal(apiError.isError, true);
-    assert.match((apiError.content as Array<{ text?: string }>)[0]?.text ?? "", /NOT_FOUND/);
-    assert.doesNotMatch(JSON.stringify(apiError), /api-secret/);
-
-    const invalidJson = await fetch(`http://127.0.0.1:${address.port}/mcp`, {
-      method: "POST", headers: { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream", "content-type": "application/json" }, body: "{",
-    });
-    assert.equal(invalidJson.status, 400);
-    const tooLarge = await fetch(`http://127.0.0.1:${address.port}/mcp`, {
-      method: "POST", headers: { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream", "content-type": "application/json" }, body: JSON.stringify({ data: "x".repeat(65_536) }),
-    });
-    assert.equal(tooLarge.status, 413);
-  } finally {
+  t.after(async () => {
     await client.close().catch(() => undefined);
-    await new Promise<void>((resolve, reject) => httpServer.close(error => error ? reject(error) : resolve()));
+    await new Promise<void>((resolve, reject) => http.close(error => error ? reject(error) : resolve()));
+  });
+  await client.connect(new StreamableHTTPClientTransport(new URL(url + path), { requestInit: { headers: { authorization: `Bearer ${path === "/mcp" ? token : scopedToken}` } } }));
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const { isError = false, content } = await client.callTool({ name, arguments: args });
+    const { text } = (content as Array<{ text: string }>)[0]!;
+    return { isError, text, data: isError ? undefined : JSON.parse(text) };
+  };
+  return { client, url, sent, call };
+}
+
+const entered = { occurredOn: "2026-10-01", description: "Lanche" };
+const allocations = [{ categoryId: null, amountMinor: "100" }];
+const position = { accountId, referenceOn: "2026-01-31", cashMinor: "0", byCategory: { stocks: "0" }, purpose: { reserveByCategory: { fixed_income: "1696187" } } };
+const operation = { accountId, version: 1, on: "2025-01-01", reference: "Extrato", action: {
+  kind: "valuation", lotId: id, basis: "market", rate: "7.15", unitPrice: "1020", useForWealth: false, net: false, executable: false,
+} };
+
+// [tool, API path, input, whether the server signs the record as coming from Hermes]
+const writes: Array<[tool: string, path: string, input: Record<string, unknown>, signed?: boolean]> = [
+  ["create_income", "transactions/income", { ...entered, accountId, amountMinor: "100", categoryId: null }, true],
+  ["create_expense", "transactions/expense", { ...entered, accountId, amountMinor: "100", paymentMethod: "pix", allocations }, true],
+  ["create_transfer", "transactions/transfer", { ...entered, fromAccountId: accountId, toAccountId: id, amountMinor: "100" }, true],
+  ["create_credit_purchase", "transactions/credit-purchase", { ...entered, cardAccountId: accountId, totalAmountMinor: "100", installmentCount: 2, allocations }, true],
+  ["create_cashback", "transactions/cashback", { ...entered, accountId, amountMinor: "100", categoryId: null }, true],
+  ["create_refund", "transactions/refund", { ...entered, originalTransactionId: id, accountId, amountMinor: "100" }, true],
+  ["pay_statement", "statements/payment", { ...entered, statementId: id, fromAccountId: accountId, amountMinor: "100" }, true],
+  ["adjust_statement", "statements/adjustment", { ...entered, cardAccountId: accountId, amountMinor: "100", confirmsUnrecordedDebt: true }, true],
+  ["close_statement", "statements/close", { statementId: id }],
+  ["correct_transaction", "transactions/correct", { transactionId: id, reason: "Ajuste", metadata: { description: "Lanche da tarde" } }],
+  ["reverse_transaction", "transactions/reverse", { transactionId: id, occurredOn: "2026-10-02", reason: "Duplicado" }],
+  ["create_expense_forecast", "expense-forecasts", { accountId, expectedOn: "2026-10-10", amountMinor: "2500", categoryId: null, description: "Lanche" }],
+  ["configure_card", "cards/configuration", settings],
+  ["correct_opening_balance", "accounts/opening-balance", { accountId, expectedOpeningBalanceMinor: "10000", openingBalanceMinor: "-10000", reason: "Corrigir sinal" }],
+  ["allocate_opening_debt", "statements/opening-debt", { cardAccountId: accountId, statementId: id, amountMinor: "8000", confirmsOutstandingDebt: true }],
+  ["create_account", "accounts", { name: "Corretora", type: "investment", institutionId: id, currency: "BRL", openingDate: "2026-10-01", openingBalanceMinor: "1000", openingInvestments: { stocks: "12345" } }],
+  ["create_institution", "institutions", { name: "Banco" }],
+  ["create_category", "categories", { name: "Mercado", type: "expense", parentId: null }],
+  ["create_investment_asset", "investments/assets", { name: "CDB", type: "CDB", category: "fixed_income", issuerId: id }],
+  ["record_investment_operation", "investments/lots", operation],
+  ["record_investment_position", "investments/positions", position],
+  ["reclassify_investment_position", "investments/positions/reclassify", { accountId, referenceOn: "2026-01-31", expectedPositionId: null, category: "fixed_income", amountMinor: "1696187", fromPurpose: "strategic", toPurpose: "reserve" }],
+  ["configure_emergency_reserve", "investments/reserve", { goalMinor: "4000000", version: null, essentialCategoryIds: [] }],
+];
+
+test("cada escrita chega à rota certa com o conteúdo, a chave de idempotência e a origem Hermes", async t => {
+  const { client, sent, call } = await connect(t);
+  for (const [tool, path, input, signed] of writes) {
+    const { isError, text } = await call(tool, { ...input, idempotencyKey: `key-${tool}`, source: "manual", actor: "forged" });
+    assert.equal(isError, false, `${tool}: ${text}`);
+    const { call: route, key, authorization, body } = sent.at(-1)!;
+    assert.deepEqual([route, key, authorization], [`POST v1/${path}`, `key-${tool}`, `Bearer ${apiToken}`], tool);
+    const { source, actor, reviewStatus: _defaulted, ...content } = body as Record<string, unknown>;
+    assert.deepEqual([source, actor], [signed ? "hermes" : undefined, undefined], tool);
+    assert.deepEqual(content, input, tool);
   }
+  // These two carry the forecast id in the path.
+  await call("realize_expense_forecast", { forecastId: id, idempotencyKey: "realize", occurredOn: "2026-10-10", paymentMethod: "debit" });
+  assert.deepEqual([sent.at(-1)!.call, sent.at(-1)!.key, (sent.at(-1)!.body as { source: string }).source], [`POST v1/expense-forecasts/${id}/realize`, "realize", "hermes"]);
+  assert.equal((await call("cancel_expense_forecast", { forecastId: id, idempotencyKey: "cancel" })).data.replayed, false);
+  assert.deepEqual([sent.at(-1)!.call, sent.at(-1)!.key, sent.at(-1)!.body], [`POST v1/expense-forecasts/${id}/cancel`, "cancel", {}]);
+
+  const covered = new Set([...writes.map(([tool]) => tool), "realize_expense_forecast", "cancel_expense_forecast"]);
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.filter(tool => !tool.annotations?.readOnlyHint).map(tool => tool.name).sort(), [...covered].sort(), "toda ferramenta de escrita precisa de um caso acima");
+  const before = sent.length;
+  for (const [tool, , input] of writes) assert.equal((await call(tool, input)).isError, true, `${tool} sem chave`);
+  assert.equal(sent.length, before);
 });
 
-test("Pluggy MCP authenticates separately and exposes only review tools", async () => {
-  const scopedToken = "pluggy-hermes-token-with-at-least-32-bytes";
-  const scopedApiToken = "pluggy-api-token-with-at-least-32-bytes";
-  const financeApi = new WebApiClient("http://web.test/api/", apiToken, async () => { throw new Error("finance API called"); });
-  const requests: string[] = [];
-  const pluggyApi = new WebApiClient("http://web.test/api/", scopedApiToken, async (input, init) => {
-    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${scopedApiToken}`);
-    requests.push(String(input));
-    return Response.json({ ok: true, data: [] });
-  });
-  const server = createHttpServer(createMcpApp(token, financeApi, { token: scopedToken, api: pluggyApi }));
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const baseUrl = `http://127.0.0.1:${address.port}`;
-  const client = new Client({ name: "pluggy-review-test", version: "0.0.0" });
-  try {
-    const forbidden = await fetch(baseUrl + "/mcp", { headers: { authorization: `Bearer ${scopedToken}` } });
-    assert.equal(forbidden.status, 401);
-    const legacy = await fetch(baseUrl + "/mcp/pluggy", { headers: { authorization: `Bearer ${token}` } });
-    assert.equal(legacy.status, 401);
-    await client.connect(new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp/pluggy"), {
-      requestInit: { headers: { authorization: `Bearer ${scopedToken}` } },
-    }));
-    const tools = await client.listTools();
-    assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ["get_pluggy_pending_reviews", "propose_pluggy_review_context"]);
-    const result = await client.callTool({ name: "get_pluggy_pending_reviews", arguments: {} });
-    assert.ok(!result.isError);
-    assert.deepEqual(requests, ["http://web.test/api/v1/pluggy/agent"]);
-  } finally {
-    await client.close();
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+test("cada leitura monta a consulta esperada, sem chave de idempotência", async t => {
+  const { client, sent, call } = await connect(t, { "GET v1/investments/lots": {
+    accountId, version: 0, cashMinor: "0", immediateMinor: "0", lots: [], undisclosed: [], transfers: [], history: [],
+  } });
+  const text = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).map(([key, item]) => [key, String(item)]));
+  const reads: Array<[tool: string, path: string, input: Record<string, unknown>, query?: Record<string, unknown>]> = [
+    ["get_accounts", "v1/accounts", {}],
+    ["get_institutions", "v1/institutions", {}],
+    ["get_categories", "v1/categories", {}],
+    ["get_dashboard_preferences", "auth/preferences", {}],
+    ["get_card_settings", "v1/cards/settings", { accountId }],
+    ["get_investment_assets", "v1/investments/assets", {}],
+    ["get_investment_lots", "v1/investments/lots", { accountId }],
+    ["get_investment_positions", "v1/investments/positions", { accountId }],
+    ["get_transactions", "v1/transactions", period],
+    ["get_transactions", "v1/transactions", { ...period, accountId, categoryId: id, search: "pão & café", limit: 20 }],
+    ["get_monthly_summary", "v1/reports/summary", period],
+    ["get_monthly_series", "v1/reports/monthly-series", period],
+    ["get_monthly_series", "v1/reports/monthly-series", { ...period, cycleStartDay: 11 }],
+    ["get_category_report", "v1/reports/categories", period],
+    ["get_spending_report", "v1/reports/spending", period],
+    ["get_spending_report", "v1/reports/spending", { ...period, accountId }],
+    ["get_statements", "v1/statements", period, { ...period, includePending: false }],
+    ["get_statements", "v1/statements", { ...period, includePending: true, includeOpeningDebtTargets: true }],
+    ["get_expense_forecasts", "v1/expense-forecasts", period, { ...period, includePending: false }],
+    ["get_expense_forecasts", "v1/expense-forecasts", { ...period, currency: "BRL", includePending: true }],
+  ];
+  for (const [tool, path, input, query = input] of reads) {
+    const result = await call(tool, input);
+    assert.equal(result.isError, false, `${tool}: ${result.text}`);
+    assert.deepEqual(sent.at(-1), { call: `GET ${path}`, query: text(query), authorization: `Bearer ${apiToken}`, key: null, body: null }, tool);
   }
+  assert.deepEqual((await call("get_accounts")).data, [account], "saldos e avisos chegam sem alteração");
+
+  // Previews are POST requests that never write, so they carry no key.
+  await call("preview_investment_operation", operation);
+  assert.deepEqual([sent.at(-1)!.call, sent.at(-1)!.key, sent.at(-1)!.body], ["POST v1/investments/lots/preview", null, operation]);
+  await call("preview_transaction", { transaction: { ...entered, operation: "income", accountId, amountMinor: "100", categoryId: null } });
+  assert.deepEqual([sent.at(-1)!.call, sent.at(-1)!.key, (sent.at(-1)!.body as { source: string }).source], ["POST v1/transactions/preview", null, "hermes"]);
+
+  const covered = new Set([...reads.map(([tool]) => tool), "preview_investment_operation", "preview_transaction", "get_financial_overview"]);
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.filter(tool => tool.annotations?.readOnlyHint).map(tool => tool.name).sort(), [...covered].sort(), "toda ferramenta de leitura precisa de um caso acima");
+});
+
+test("a visão geral usa uma única chamada e só traz lançamentos compactos quando pedidos", async t => {
+  const overview = { accounts: [], categories: [], series: [], forecasts: [], summary, statements: [statement] };
+  const { sent, call } = await connect(t, { "GET v1/overview": overview });
+  const { data } = await call("get_financial_overview");
+  assert.deepEqual(sent.map(({ call: route, query }) => [route, query]), [["GET v1/overview", {}]]);
+  assert.equal(data.statements[0].remainingMinor, "300");
+  assert.equal("transactions" in data, false);
+  await call("get_financial_overview", { ...period, cycleStartDay: 11 });
+  assert.deepEqual(sent.at(-1)!.query, { ...period, cycleStartDay: "11" });
+  assert.equal((await call("get_financial_overview", { from: period.from })).isError, true);
+  assert.equal(sent.length, 2);
+
+  const complete = await connect(t, { "GET v1/overview": { ...overview, transactions: [movement] } });
+  const compact = [{ id, kind: "expense", occurredOn: "2026-10-01", description: "Lanche", paymentMethod: "debit" }];
+  assert.deepEqual((await complete.call("get_financial_overview", { includeTransactions: true })).data.transactions, compact);
+  assert.deepEqual(complete.sent.at(-1)!.query, { includeTransactions: "true" });
+  assert.deepEqual((await complete.call("get_transactions", { ...period, detail: "compact" })).data, compact);
+});
+
+test("entrada inválida não chega à API e falhas da API não expõem detalhes privados", async t => {
+  const { sent, call } = await connect(t, {
+    "GET v1/reports/summary": Response.json({ ok: false, error: { code: "NOT_FOUND", message: "Resumo indisponível" } }, { status: 503 }),
+    "GET v1/categories": Response.json([{ secret: "private-row" }]),
+    "POST v1/transactions/expense": Response.json({ ok: false, error: { code: "PLUGGY_POSSIBLE_DUPLICATE", message: "Lançamento semelhante.", details: { matches: ["private-match"] } } }, { status: 409 }),
+  });
+  for (const [tool, input] of [
+    ["get_card_settings", { accountId: "cartao" }], ["get_category_report", { from: "2026-13-01", to: "2026-13-31" }], ["get_spending_report", { from: "2026-10-31", to: "2026-10-01" }],
+  ] as const) assert.equal((await call(tool, input)).isError, true, tool);
+  assert.equal(sent.length, 0);
+
+  assert.deepEqual(await call("get_monthly_summary", period), { isError: true, text: "NOT_FOUND: Resumo indisponível", data: undefined });
+  assert.deepEqual(await call("get_categories"), { isError: true, text: "API_ERROR: A API retornou uma resposta inválida", data: undefined });
+  const duplicate = await call("create_expense", { ...entered, accountId, amountMinor: "100", paymentMethod: "pix", allocations, idempotencyKey: "duplicate" });
+  assert.match(duplicate.text, /^PLUGGY_POSSIBLE_DUPLICATE.*Nada foi gravado.*pela Web/);
+  assert.doesNotMatch(duplicate.text, /private-match/);
+});
+
+test("o catálogo avisa quais ferramentas alteram registros e descreve campos aninhados sem repetir padrões", async t => {
+  const { client } = await connect(t);
+  assert.equal(client.getServerVersion()?.version, serverVersion);
+  const { tools } = await client.listTools();
+  assert.deepEqual((await client.listTools()).tools, tools);
+  for (const { name, annotations } of tools) {
+    assert.equal(annotations?.readOnlyHint, /^(get|preview)_/.test(name), name);
+    assert.equal(annotations?.openWorldHint, false, name);
+  }
+  assert.deepEqual(tools.filter(tool => tool.annotations?.destructiveHint).map(tool => tool.name).sort(), [
+    "allocate_opening_debt", "cancel_expense_forecast", "close_statement", "configure_card", "configure_emergency_reserve", "correct_opening_balance",
+    "correct_transaction", "reclassify_investment_position", "record_investment_position", "reverse_transaction",
+  ]);
+  type Schema = { type?: string; format?: string; pattern?: string; properties?: Record<string, Schema> };
+  const properties = (name: string) => (tools.find(tool => tool.name === name)!.inputSchema as Schema).properties!;
+  const reserve = properties("record_investment_position").purpose!.properties!.reserveByCategory!.properties!;
+  assert.deepEqual(Object.keys(reserve).sort(), ["crypto", "fixed_income", "real_estate_funds", "stocks"]);
+  assert.equal(reserve.fixed_income!.type, "string");
+  const cardId = properties("get_card_settings").accountId!;
+  assert.deepEqual([cardId.format, cardId.pattern], ["uuid", undefined]);
+});
+
+test("a porta HTTP separa as credenciais, limita o corpo e só oferece revisão no acesso Pluggy", async t => {
+  const { client, url, sent, call } = await connect(t, { "GET v1/pluggy/agent": [] }, "/mcp/pluggy");
+  assert.deepEqual(await (await fetch(`${url}/healthz`)).json(), { ok: true, data: { status: "ok", version: serverVersion } });
+  const post = (path: string, secret: string | null, body = "{}") => fetch(url + path, { method: "POST", body, headers: {
+    accept: "application/json, text/event-stream", "content-type": "application/json", ...(secret && { authorization: `Bearer ${secret}` }),
+  } });
+  for (const [path, secret] of [["/mcp", null], ["/mcp", scopedToken], ["/mcp", apiToken], ["/mcp/pluggy", token], ["/MCP/Pluggy/", token]] as const) {
+    const response = await post(path, secret);
+    assert.deepEqual([response.status, response.headers.get("www-authenticate")], [401, "Bearer"], path);
+    assert.doesNotMatch(await response.text(), /secret|token/);
+  }
+  assert.equal((await post("/mcp", token, "{")).status, 400);
+  assert.equal((await post("/mcp", token, JSON.stringify({ data: "x".repeat(65_536) }))).status, 413);
+  assert.equal(sent.length, 0);
+
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ["get_pluggy_pending_reviews", "propose_pluggy_review_context"]);
+  assert.equal((await call("get_pluggy_pending_reviews")).isError, false);
+  const proposal = { observationId: id, observationVersion: 1, context: "Compra existente" };
+  await call("propose_pluggy_review_context", { ...proposal, idempotencyKey: "proposal" });
+  assert.deepEqual(sent.map(row => [row.call, row.authorization, row.key, row.body]), [
+    ["GET v1/pluggy/agent", `Bearer ${scopedApiToken}`, null, null],
+    ["POST v1/pluggy/agent", `Bearer ${scopedApiToken}`, "proposal", proposal],
+  ]);
+
+  const api = new WebApiClient("http://web.test/api/", apiToken);
+  assert.throws(() => createMcpApp("x".repeat(31), api), /32 bytes/);
+  assert.throws(() => createMcpApp(token, api, { token, api }), /distinta/);
+  assert.throws(() => createMcpApp(token, api, { token: "x".repeat(31), api }), /32 bytes/);
 });

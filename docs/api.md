@@ -60,9 +60,13 @@ JSON: `{"username":"owner","password":"senha local"}`. Valida credenciais no ban
 
 Retorna `{"ok":true,"data":{"authenticated":true,"csrfToken":"...","user":{"id":"UUID","username":"owner"},"dashboardPreferences":{"cycleStartDay":1,"periodMode":"calendar"}}}` quando a sessão é válida. Sem sessão, `authenticated` é `false` e os demais campos são `null`. Indisponibilidade do banco retorna `503 AUTH_UNAVAILABLE`. Respostas de sessão não são armazenáveis em cache.
 
+### `GET /auth/preferences`
+
+Devolve `cycleStartDay` e `periodMode` da única pessoa usuária, no mesmo formato do `PATCH`. Aceita sessão web ou bearer MCP. Sem usuário ativo, retorna `404 NOT_FOUND`.
+
 ### `PATCH /auth/preferences`
 
-Atualiza a preferência da conta autenticada no navegador e devolve `{ "ok": true, "data": { "cycleStartDay": 21, "periodMode": "financial" } }`. Cada requisição aceita um campo, `cycleStartDay` com inteiro de 1 a 31 ou `periodMode` com `calendar` ou `financial`. Exige sessão web, origem válida e CSRF.
+Atualiza a preferência da conta autenticada no navegador e devolve `{ "ok": true, "data": { "cycleStartDay": 21, "periodMode": "financial" } }`. Cada requisição aceita um campo, `cycleStartDay` com inteiro de 1 a 31 ou `periodMode` com `calendar` ou `financial`. Exige sessão web, origem válida e CSRF; o bearer MCP recebe `403 FORBIDDEN`.
 
 ### `DELETE /auth/session`
 
@@ -88,6 +92,15 @@ Lista nome, tipo, categoria superior e status de arquivamento.
 
 ### `GET /v1/transactions?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
+Filtros opcionais, combinados com "e":
+
+- `accountId`: lançamentos que movimentam a conta ou o cartão, inclusive em qualquer lado de uma transferência.
+- `categoryId`: lançamentos com ao menos uma alocação nessa categoria exata, sem incluir subcategorias.
+- `search`: trecho de 1 a 100 caracteres da descrição, contraparte ou notas, sem diferenciar acentos nem maiúsculas.
+- `limit`: quantidade máxima, de 1 a 500, a partir do mais recente. É aplicado depois dos outros filtros.
+
+Os filtros consideram os dados já corrigidos e devolvem o lançamento inteiro. `canReverse` continua calculado pelo histórico completo. Filtro inválido retorna `400 VALIDATION_ERROR`; conta ou categoria inexistente, `404 NOT_FOUND`.
+
 Consulta o intervalo inclusivo por data econômica e retorna `id`, tipo, data econômica e de postagem, descrição, contraparte, notas, forma de pagamento, origem, estado de revisão, lançamentos por conta/moeda e alocações por categoria. Valores das entradas/alocações são strings em unidades mínimas; transferências preservam suas duas pontas. A ordenação é decrescente pela data econômica e, no mesmo dia, pelo instante de criação do registro; empates usam o ID como critério estável.
 
 ### `GET /v1/statements?from=YYYY-MM-DD&to=YYYY-MM-DD`
@@ -109,6 +122,30 @@ de um cartão ativo.
 ### `GET /v1/cards/settings?accountId=<uuid>`
 
 Retorna as configurações atuais do cartão: `accountId`, `creditLimitMinor`, dias de fechamento/vencimento, fuso horário, modo manual/automático e `reportingAccountId` (UUID ou `null`). `accountId` precisa apontar para uma conta de cartão.
+
+### Leituras combinadas
+
+Cada rota lê um único snapshot e devolve, sob as chaves indicadas, o mesmo conteúdo das rotas individuais. Parâmetro inválido retorna `400 VALIDATION_ERROR`. Ver [ADR 0023](adr/0023-bulk-reads-and-combined-endpoints.md).
+
+#### `GET /v1/workspace?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Dados de apoio das telas: `accounts`, `categories`, `institutions`, `transactions`, `statements` e `forecasts`. Faturas e previsões incluem pendências fora do período, e faturas incluem os destinos possíveis da dívida inicial.
+
+- `statementsTo`: data final das faturas. Sem valor, usa `to`.
+- `includeTransactions=true`: lista os lançamentos do período. Sem este parâmetro e sem `latestTransactions`, `transactions` vem vazio.
+- `latestTransactions`: de 1 a 500. Lista os mais recentes até hoje, qualquer que seja o período, sem os cancelados.
+
+#### `GET /v1/reports/dashboard?from=YYYY-MM-DD&to=YYYY-MM-DD&seriesFrom=YYYY-MM-DD`
+
+`summary`, `categories` e `series`. A série vai de `seriesFrom` a `to` e aceita `cycleStartDay`.
+
+#### `GET /v1/reports/details?from=YYYY-MM-DD&to=YYYY-MM-DD&trendsFrom=YYYY-MM-DD`
+
+`trends`, de `trendsFrom` a `to`, com até 24 meses, e `days`, as despesas por dia. Com `previousFrom` e `previousTo`, anteriores a `from`, `previous` traz `categories` e `days` desse período. Sem eles, é `null`.
+
+#### `GET /v1/overview?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Resposta curta para análise: `accounts` com saldo e limite, `summary`, `categories`, `series` dos últimos seis meses, `statements` do período e pendentes, sem itens nem pagamentos, e `forecasts`. Sem `from` e `to`, usa o mês ou ciclo atual do painel. Com `cycleStartDay` (1 a 31), a série é agrupada por ciclo; sem datas, ele vem da preferência do painel. Com `includeTransactions=true`, traz também `transactions` do período em formato compacto. É a rota de `get_financial_overview` no MCP.
 
 ### `GET /v1/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
@@ -139,6 +176,20 @@ Relatório de gastos em BRL para o intervalo inclusivo pela data da transação.
 - `paymentMethods` contém `method` (`credit`, `debit`, `pix` ou `other`) e `amountMinor` bruto de despesas. A UI divide cada valor pela soma para exibir percentuais.
 
 Valores são strings em centavos. Compras parceladas entram uma vez pelo valor integral. Transferências, pagamentos de fatura e transações canceladas ficam fora das despesas.
+
+### `GET /v1/reports/trends?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Um item por mês civil no intervalo inclusivo, com limite de 24 meses. Intervalos maiores ou datas inválidas retornam `400`.
+
+- `from` e `to` são os limites do mês dentro do intervalo solicitado.
+- `categories` tem o mesmo formato e as mesmas regras de `GET /v1/reports/categories`, aplicadas ao mês.
+- `investments` aparece quando há contas de investimento. `knownFinancialWealthMinor` é o patrimônio conhecido em `to` e `investedMinor` soma as aplicações estratégicas e da reserva pela última posição registrada até essa data. `incomplete` indica posições ausentes ou parciais. `contributionMinor` e `cashReturnMinor` são as transferências para corretoras e de volta ao banco no mês. `realizedMinor` é o resultado realizado e já contém os rendimentos de `incomeMinor`.
+
+### `GET /v1/reports/daily-spending?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Despesas líquidas em BRL por data da transação no intervalo inclusivo. Cada item tem `date` e `expenseMinor`. Dias sem despesas são omitidos e um dia com mais estornos do que gastos tem valor negativo. A soma dos dias é igual à despesa de `GET /v1/reports/summary` no mesmo intervalo.
+
+Os dois endpoints são somente leitura e ainda não têm ferramenta MCP correspondente.
 
 ## Escritas e preview
 
@@ -384,7 +435,7 @@ de fatura. Dívida de cartão usa valor negativo. Ver ADR 0015.
 
 ### Atualização da interface por SSE
 
-`GET /api/events?space=<uuid>` abre um fluxo `text/event-stream` para uma sessão Web válida, com avisos de um único espaço. Sem `space`, vale o espaço próprio; quem não participa recebe `403`. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Comentários periódicos mantêm a conexão ativa e revalidam a sessão e a participação. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
+`GET /api/events?space=<uuid>` abre um fluxo `text/event-stream` para uma sessão Web válida, com avisos de um único espaço. Sem `space`, vale o espaço próprio; quem não participa recebe `403`. O evento `finance-changed` contém somente `{}` e indica que a interface deve consultar novamente os dados; ele não contém detalhes financeiros e não garante entrega. Ao conectar, o evento `revision` informa a versão atual dos dados do espaço, um valor opaco que muda a cada escrita e a cada reinício da Web. Comentários periódicos mantêm a conexão ativa e revalidam a sessão e a participação. Ao conectar novamente, o cliente deve recarregar os dados, pois não há histórico de eventos. A distribuição é local a um processo Web e não atende múltiplas réplicas sem transporte compartilhado.
 
 ## Histórico manual da carteira
 
@@ -399,16 +450,25 @@ Rotas Web autenticadas em `/api/integrations/pluggy`. Configuração, conexões 
 | Método e caminho relativo | Operação |
 | --- | --- |
 | `GET /settings` e `PATCH /settings` | Consultar a configuração, cadastrar ou substituir a credencial, selecionar a data inicial e ativar ou pausar a conferência. A leitura retorna o Client ID e se há uma chave cadastrada. |
-| `GET /connections`, `POST /connections`, `PATCH /connections` | Consultar estado da autorização e contas, cadastrar o item do Meu Pluggy e salvar vínculos em uma transação. |
+| `GET /connections`, `POST /connections`, `PATCH /connections` | Consultar estado da autorização e contas, cadastrar o Item ID copiado do Pluggy Passport e salvar vínculos em uma transação. |
+| `PUT /connections`, `DELETE /connections` | Trocar o Item ID (`connectionId`, `itemId`) ou remover a conexão (`connectionId`). Os vínculos de contas são desfeitos. Movimentações e decisões são mantidas. |
 | `GET /dashboard?from=…&to=…` | Consultar o extrato da fonte Pluggy, com cobertura, data da fonte e resumo identificado. O servidor usa cache efêmero. |
 | `POST /sync` | Disparar a conferência manual, com `requestId` UUID. |
 | `GET /review`, `POST /review/preview`, `POST /review` | Consultar pendências, criar preview e confirmar o preview por ID. A confirmação requer `Idempotency-Key`. |
 
 O `PATCH /connections` aceita uma lista de alterações com `connectionId`, `externalAccountId` e `accountId`, ou um único objeto com os mesmos campos. Use `accountId: null` para desassociar. Se houver conflito de vínculo, nenhuma alteração do lote é aplicada.
 
-O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
+O estado da conexão é `active`, `attention` (atualização em andamento ou incompleta), `expired`, `unauthorized` (Client Secret inválido ou vencido), `unverified` (a Pluggy não confirmou que é um banco real) ou `unavailable`. `hasLinks` informa se a conexão tem contas vinculadas, mesmo quando as contas não puderam ser lidas. Cada conta traz em `unreadable` as movimentações que o Marvin não conseguiu interpretar.
+
+Para uma compra no cartão que não corresponde ao banco, use `action: "refund"` com o `transactionId` vinculado ou candidato. O preview mostra o estorno integral. Se a compra já corresponde a outra movimentação, `impact` é `null` e só o vínculo é desfeito. Uma compra que já tem estorno no Marvin é recusada. A confirmação grava o estorno e devolve a movimentação para revisão, ou a encerra se o banco a retirou.
+
+Cada pendência traz `linkedTransactionId`, quando já há lançamento vinculado, e `removedAt`, quando o banco deixou de informar a movimentação. A situação `open_bill` indica compra em fatura aberta. No preview, `action: "create"` retorna `409` se houver lançamento correspondente livre. Depois que a pessoa confirmar que é outra movimentação, envie em `separateFrom` os IDs dos lançamentos que ela viu. Qualquer outro lançamento correspondente continua bloqueando.
+
+O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, inclusive compras em fatura aberta, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
 
 As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas e atuam no espaço do serviço. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.
+
+`POST /api/webhooks/pluggy` recebe avisos da Pluggy e é a única rota que pode ficar pública. Exige a chave em `?token=` e corpo de até 64 KB. As respostas não têm conteúdo: `200` para aviso aceito ou ignorado, `400` ou `413` para corpo inválido, `401` para chave recusada, `404` sem `PLUGGY_WEBHOOK_TOKEN` válido e `503` em falha temporária. Só `item/updated` de uma conexão cadastrada no espaço das integrações, com a conciliação ativa, inicia a conferência, com no mínimo cinco minutos entre duas. Consulte [Webhook da Pluggy](pluggy-webhook.md).
 
 ### Reserva de emergência
 
@@ -420,7 +480,7 @@ As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/a
 
 - `GET /api/v1/reports/summary` inclui em `investments` o patrimônio `financialWealthMinor`, o consolidado `portfolio` e `accounts[].portfolio` por conta na última posição até `to`. Filtre por `strategic` ou `reserve` para consultar `amountMinor`, `byCategory` e `gainMinor`. Se já existir configuração da reserva, o resumo inclui `investments.reserve.settings` mesmo sem corretoras cadastradas. Confira `incomplete`, `liquidity` e a data `accounts[].referenceOn`. O campo `investments.reserve` contém `settings`, `progressBasisPoints` (7500 = 75%), `monthlyEssentialMinor`, `coverageHundredths` (600 = 6 meses) e intervalo de despesas com fim exclusivo. Indicadores indisponíveis usam null.
 - `POST /api/v1/investments/reserve` substitui a configuração com `{"goalMinor":"4000000","essentialCategoryIds":[],"version":null}`. Envie o UUID da versão vigente após a primeira gravação. Para meta dinâmica use `"goalMinor":null,"goalMonths":6`. Meta nula sem meses remove o alvo. O resumo traz `reserve.targetMinor` em centavos ou nulo sem alvo calculável. Requer Idempotency-Key e retorna 201 com o novo id.
-- `POST /api/v1/investments/positions` aceita, por exemplo, `"purpose":{"reserveByCategory":{"fixed_income":"3000000"},"liquidity":{"fixed_income":"diária"},"reserveGainMinor":"50000"}`. Informe em `byCategory` apenas a carteira estratégica. A reserva é adicional e pode ter uma classe própria. Para zerar, envie `reserveByCategory` vazio. Após classificação, confirme a finalidade nas próximas posições. Informe ganhos acumulados assinados em `reserveGainMinor` e `strategicGainMinor` ou principal líquido em `reserveNetPrincipalMinor` e `strategicNetPrincipalMinor` com todas as classes preenchidas. No histórico, `sharesInTenthsOfPercent` usa a soma positiva das classes estratégicas informadas mesmo quando `totalMinor` é nulo e `changeByCategory` continua medindo a variação estratégica por classe.
+- `POST /api/v1/investments/positions` aceita, por exemplo, `"purpose":{"reserveByCategory":{"fixed_income":"3000000"},"liquidity":{"fixed_income":"diária"},"reserveGainMinor":"50000"}`. Informe em `byCategory` apenas a carteira de longo prazo, identificada como `strategic` nos campos. A reserva é adicional e pode ter uma classe própria. Para zerar, envie `reserveByCategory` vazio. Após classificação, confirme a finalidade nas próximas posições. Informe ganhos acumulados assinados em `reserveGainMinor` e `strategicGainMinor` ou principal líquido em `reserveNetPrincipalMinor` e `strategicNetPrincipalMinor` com todas as classes preenchidas. No histórico, `sharesInTenthsOfPercent` usa a soma positiva das classes informadas da carteira de longo prazo mesmo quando `totalMinor` é nulo e `changeByCategory` continua medindo a variação da carteira de longo prazo por classe.
 
 ## Ativos e lotes
 
@@ -450,7 +510,7 @@ Use `bankId` para novo aporte ou `transferId` para vincular um existente. Para a
 
 ## Espaços financeiros
 
-Rotas exclusivas da sessão Web em `/api/spaces`. Bearers recebem `403`. Escritas validam origem e CSRF e não usam `Idempotency-Key`. As respostas não são armazenáveis em cache. Contratos em `packages/contracts/src/spaces.ts`; papéis e regras no [ADR 0022](adr/0022-financial-spaces.md).
+Rotas exclusivas da sessão Web em `/api/spaces`. Bearers recebem `403`. Escritas validam origem e CSRF e não usam `Idempotency-Key`. As respostas não são armazenáveis em cache. Contratos em `packages/contracts/src/spaces.ts`; papéis e regras no [ADR 0027](adr/0027-financial-spaces.md).
 
 | Método e caminho | Quem pode | Operação |
 | --- | --- | --- |

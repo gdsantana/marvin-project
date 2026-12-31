@@ -193,7 +193,7 @@ Inicie o servidor isolado antes do roteiro, com `DATABASE_URL` apontando para ba
 
 O shell e as regiões finais são renderizados desde a consulta de sessão. A estrutura genérica de tela foi substituída por placeholders dentro dos próprios cartões: patrimônio/receitas/despesas, gráficos, distribuição/legendas, últimas movimentações, contas, próximas faturas, filtros/extrato, grupos de previsões, indicadores, resumo, comparação, totais e detalhamento de gastos. Configurações mostra os controles conhecidos desabilitados; o formulário inline mantém os campos reais desabilitados e aplica aparência de skeleton, sem trocar o grid ao receber referências.
 
-`ChartSkeleton` compartilha alturas com os gráficos reais: mensal 256/288 px, donut 224 px com margens de 16 px e horizontal mínimo de 160 px. Regiões de listas e categorias têm alturas mínimas; os registros continuam podendo crescer conforme a quantidade e o tamanho do conteúdo, sem clipping. Estados vazios de gráficos também preservam a área. Status de atualização não inserem parágrafos visuais acima do conteúdo.
+Atualização de 25/12/2026: cada skeleton repete o desenho do conteúdo que substitui. `SeriesChartSkeleton` ocupa 256/288 px mais a legenda, que quebra linha como a real, e tem quatro formas para os gráficos do Início e de Relatórios (resultado, linhas acumuladas, barras empilhadas e barras com a linha do total), além das barras sem linha da visão Pluggy; `MoneyFlowSkeleton` segue o fluxo do dinheiro; `TableSkeleton` reserva as linhas do detalhamento mensal; `CategorySkeleton` repete as linhas com barra de `CategorySpendingList`; `DonutSkeleton` segue o anel dos gráficos de meio de pagamento e da carteira; Investimentos reserva os mesmos cartões da tela carregada. A troca usa opacidade em 200 ms, desativada com `prefers-reduced-motion`. Regiões de listas e categorias têm alturas mínimas; os registros continuam podendo crescer conforme a quantidade e o tamanho do conteúdo, sem clipping. Estados vazios de gráficos também preservam a área. Status de atualização não inserem parágrafos visuais acima do conteúdo.
 
 Validação local: lint Web e 49 testes aprovados, com um teste de integração PostgreSQL ignorado. Build e `tsc --noEmit` passaram em cópia temporária isolada da Web, com o mesmo código e dependências, para não disputar `.next` com o servidor de desenvolvimento ativo. Tentativas no diretório original encontraram manifests inconsistentes durante essa concorrência; não eram erros TypeScript da mudança.
 
@@ -204,3 +204,43 @@ VISUAL_ISOLATED=1 PLAYWRIGHT_MODULE=/caminho/node_modules/playwright/package.jso
 ```
 
 O servidor deve estar isolado, sem credenciais de banco pessoal, como no roteiro de transições acima.
+
+## Relatórios da issue #32 — 2026-12-25
+
+Dados fictícios da demonstração e APIs sintéticas, em Chromium.
+
+- Tela mensal em 390, 1024 e 1440 px e anual em 390 e 1440 px, sem rolagem horizontal nem erro de página. Capturas em [screenshots/issue-32](screenshots/issue-32).
+- Em 390 e 1440 px, a categoria abre por teclado, o total do diálogo coincide com o relatório, Escape devolve o foco à categoria e o link abre Transações com categoria e período filtrados. Em 1440 px, também foram acionados o fluxo do dinheiro e uma célula do detalhamento mensal.
+- Os itens abaixo foram repetidos em 25/12/2026 sobre a revisão da interface, com os tokens e textos dela aplicados a Relatórios. As capturas são dessa versão.
+- `scripts/validate-visual.ts`: todos os cenários passaram em 390 e 1440 px.
+- `scripts/validate-demo.mjs`: a primeira execução, em paralelo com o roteiro visual, excedeu o tempo em Configurações. As três seguintes passaram em 390 e 1440 px.
+- `scripts/validate-loading-layout.cjs`: não aprovado. Contas, Cartões e Faturas ficam estáveis; as outras seis rotas falham nas duas larguras, inclusive Relatórios, que ainda desloca blocos quando a quantidade de categorias difere da reserva.
+
+Não houve teste em dispositivo físico nem com leitor de tela.
+
+## Gráfico compartilhado entre Início e Relatórios — 2026-12-25
+
+Dados fictícios da demonstração e APIs sintéticas, em Chromium, sobre a versão de Relatórios acima.
+
+- Evolução mensal no Início em 390 e 1440 px, nos modos mês, ciclo e ano, sem rolagem horizontal nem erro de página. Capturas em [screenshots/grafico-compartilhado](screenshots/grafico-compartilhado).
+- Visão Pluggy com resposta simulada de 25 dias, incluindo um dia de reembolso líquido, nas mesmas larguras. Não houve teste com uma conexão real.
+- `pnpm test` com PostgreSQL 17 descartável: 201 testes aprovados, nenhum ignorado.
+- `scripts/validate-visual.ts` passou em 390 e 1440 px. `scripts/validate-demo.mjs` passou em três execuções seguidas.
+- `scripts/validate-loading-layout.cjs`: não aprovado, com as mesmas falhas nas mesmas seis rotas da versão anterior.
+
+Não houve teste em dispositivo físico nem com leitor de tela.
+
+## Uso no celular — 2026-12-27
+
+Dados fictícios da demonstração e APIs interceptadas, em Chromium. Comparações antes e depois em [screenshots/mobile](screenshots/mobile). Decisão sobre diálogos no [ADR 0024](adr/0024-mobile-dialogs.md).
+
+- Telas e diálogos da demonstração em 360 e 390 px, sem rolagem horizontal. Login e painel do Pluggy com respostas simuladas nas mesmas larguras. Conferência das telas principais em 1440 px.
+- `scripts/validate-visual.ts`: 184 de 184 verificações, além de `--audit`, `--entries` e `--statements`. Inclui o novo cenário de Voltar e descarte. O contador de filtros passou a ser lido com o painel fechado, porque o painel é modal no celular.
+- `scripts/validate-inline-category.cjs`: passou em 320, 390 e 1440 px, atualizado para a criação de categoria dentro do formulário. Também verifica que a transação não é enviada enquanto a categoria está sendo criada.
+- `scripts/validate-demo.mjs` e `scripts/validate-route-transitions.cjs`: passaram em 390 e 1440 px.
+- 40 fechamentos seguidos de `/new`, com esperas aleatórias, terminaram no endereço correto. Antes da correção, a navegação às vezes era desfeita.
+- `scripts/validate-loading-layout.cjs`: não aprovado, com o mesmo resultado da versão anterior em cada rota, nas duas larguras. Uma execução a frio falhou também no Início e não se repetiu.
+- `scripts/validate-new-transaction.cjs`: não aprovado, com a mesma falha da versão anterior, ao esperar "Confirmar e salvar".
+- `pnpm perf:check`: a primeira execução falhou em `/reports`, com 73 consultas SQL para o limite de 60. As duas seguintes passaram com 52, igual à versão anterior. A mudança não altera consultas.
+
+Não houve teste em dispositivo físico. Falta conferir em iPhone e Android o teclado virtual, as áreas seguras, o gesto de voltar e a pergunta antes de descartar.

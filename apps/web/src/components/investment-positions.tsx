@@ -3,9 +3,10 @@
 import { useWorkspaceClient, useWorkspaceMutation } from "./workspace-client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import {
-  createdIdResponseSchemaEnvelope, investmentCategorySchema, investmentPositionHistoryResponseSchema,
-  investmentPositionInputSchema, type InvestmentPosition,
+import { investmentCategories as categories } from "@finance/contracts/panel";
+import { loadContracts, readAnswer } from "@/lib/contract-schemas";
+import type {
+  InvestmentPosition,
 } from "@finance/contracts";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -18,7 +19,6 @@ import { formatCurrencyMinor, formatDate, majorInputFromMinor, parseMajorToMinor
 import { investmentCategoryLabels } from "./investment-categories";
 
 const path = "/api/v1/investments/positions";
-const categories = investmentCategorySchema.options;
 const formatShare = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 const money = (value?: string | null) => value == null ? "Não informado" : formatCurrencyMinor(value, "BRL");
 
@@ -47,7 +47,7 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
         const response = await request(`${path}?accountId=${encodeURIComponent(account.accountId)}`, {
           cache: "no-store", signal: controller.signal,
         });
-        const result = investmentPositionHistoryResponseSchema.parse(await response.json());
+        const result = await readAnswer(response, contracts => contracts.investmentPositionHistoryResponseSchema);
         if (!result.ok) throw new Error(result.error.message);
         if (!controller.signal.aborted) setHistory(result.data);
       } catch (error) {
@@ -88,21 +88,21 @@ export function InvestmentPositions({ account, csrf, reloadToken, refreshReport 
           {position.locked ? <p className="text-sm text-muted-foreground">Somente leitura desde a abertura dos lotes.</p> :
             <Button type="button" variant="outline" disabled={!canWrite || loading || Boolean(loadError)} onClick={() => setDraft({ correction: position })}>{position.id ? "Corrigir posição" : "Classificar abertura"}</Button>}
         </div>
-        <dl className="grid gap-3 sm:grid-cols-2">
-          <div><dt className="text-sm text-muted-foreground">{position.usesOpeningCash ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
-          <div><dt className="text-sm text-muted-foreground">{position.totalMinor === null ? "Patrimônio conhecido (parcial)" : "Patrimônio na data"}</dt><dd className="font-mono [overflow-wrap:anywhere]">{money(position.knownTotalMinor)}</dd></div>
+        <dl className="grid grid-cols-2 gap-3">
+          <div><dt className="text-sm text-muted-foreground">{position.usesOpeningCash ? "Caixa inicial" : "Caixa no extrato"}</dt><dd className="[overflow-wrap:anywhere]">{money(position.cashMinor)}</dd></div>
+          <div><dt className="text-sm text-muted-foreground">{position.totalMinor === null ? "Patrimônio conhecido (parcial)" : "Patrimônio na data"}</dt><dd className="[overflow-wrap:anywhere]">{money(position.knownTotalMinor)}</dd></div>
         </dl>
-        {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação considera apenas a carteira estratégica e inclui movimentações.</p>}
+        {previous && <p className="text-sm text-muted-foreground">Comparação com {formatDate(previous.referenceOn)}. A variação considera apenas a carteira de longo prazo e inclui movimentações.</p>}
         <ul className="divide-y divide-border border-t">
           {categories.map(category => {
             const share = position.sharesInTenthsOfPercent[category];
             const change = position.changeByCategory[category];
             return <li key={category} className="grid gap-1 py-3 text-sm sm:grid-cols-[1fr_1fr_1.3fr] sm:gap-3">
               <span className="font-medium">{investmentCategoryLabels[category]}</span>
-              <span className="font-mono tabular-nums [overflow-wrap:anywhere]">
-                Estratégico {money(position.byCategory[category])}
+              <span className="tabular-nums [overflow-wrap:anywhere]">
+                Longo prazo {money(position.byCategory[category])}
                 {position.purpose?.reserveByCategory[category] && <span className="block">Reserva {money(position.purpose.reserveByCategory[category])}</span>}
-                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)} {position.totalMinor === null ? "do valor estratégico informado" : "da carteira estratégica"}</span>}
+                {share !== undefined && <span className="ml-2 text-muted-foreground">{formatShare.format(share / 1000)} {position.totalMinor === null ? "do valor informado" : "da carteira de longo prazo"}</span>}
               </span>
               {previous && <span className="text-muted-foreground [overflow-wrap:anywhere]">
                 Anterior {money(previous.byCategory[category])}
@@ -162,7 +162,11 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
       const terms = read("terms-" + category);
       return terms ? [[category, terms]] : [];
     }));
-    const parsed = investmentPositionInputSchema.safeParse({
+    setBusy(true);
+    const contracts = await loadContracts().catch(() => null);
+    setBusy(false);
+    if (!contracts) return setError("Não foi possível confirmar o registro. Tente novamente.");
+    const parsed = contracts.investmentPositionInputSchema.safeParse({
       purpose: { reserveByCategory, liquidity, ...(principal
         ? { strategicNetPrincipalMinor: gain("strategicGain"), reserveNetPrincipalMinor: gain("reserveGain") }
         : { strategicGainMinor: gain("strategicGain"), reserveGainMinor: gain("reserveGain") }) },
@@ -187,7 +191,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
       const response = await request(path, { method: "POST", body, headers: {
         "content-type": "application/json", ...(csrf && { "x-csrf-token": csrf }), "idempotency-key": pending.current.key,
       } });
-      const result = createdIdResponseSchemaEnvelope.parse(await response.json());
+      const result = contracts.createdIdResponseSchemaEnvelope.parse(await response.json());
       if (!result.ok) { setError(result.error.message); return; }
       onSaved(parsed.data.referenceOn);
     } catch {
@@ -198,7 +202,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent className="sm:max-w-lg" finalFocus={returnFocus} showCloseButton={!busy}>
+    <DialogContent mobile="full" className="sm:max-w-lg" finalFocus={returnFocus} showCloseButton={!busy}>
       <DialogHeader>
         <DialogTitle>{correction ? "Corrigir posição" : "Registrar posição"}</DialogTitle>
         <DialogDescription className="[overflow-wrap:anywhere]">{account.name}. Use o extrato da data escolhida. Informe zero para saldo zerado e deixe em branco valores desconhecidos.</DialogDescription>
@@ -215,7 +219,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
             <input type="checkbox" checked={!opening} onChange={event => setOpening(!event.target.checked)} />
             Substituir a abertura por um extrato com caixa de fim do dia
           </label>}
-          <h3 className="col-span-2 font-medium">Carteira estratégica</h3>
+          <h3 className="col-span-2 font-medium">Carteira de longo prazo</h3>
           <p className="col-span-2 text-muted-foreground">Exclua a reserva destes valores. Use zero nas classes sem saldo para calcular o patrimônio.</p>
           {categories.map(category => <Field key={category} className="min-w-0">
             <FieldLabel htmlFor={`position-${category}`}>{investmentCategoryLabels[category]} (R$)</FieldLabel>
@@ -234,7 +238,7 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
               <Input id={"terms-" + category} name={"terms-" + category} placeholder="Ex. diária, D+1" maxLength={80} defaultValue={purpose?.liquidity?.[category]} />
             </Field>
           </fieldset>)}
-          <label className="col-span-2">Rentabilidade acumulada
+          <label className="col-span-2 grid gap-2">Rentabilidade acumulada
             <NativeSelect className="w-full" value={principal ? "principal" : "gain"} onChange={event => setPrincipal(event.target.value === "principal")}>
               <option value="gain">Informar rendimento do extrato</option>
               <option value="principal">Calcular pelo principal líquido</option>
@@ -243,8 +247,8 @@ function PositionDialog({ account, csrf, history, correction, returnFocus, close
           <p className="col-span-2 text-muted-foreground">{principal
             ? "Informe o principal líquido por finalidade em reais (aplicações menos retiradas, ajustado por reclassificações). Preencha todas as classes."
             : "Informe o rendimento em reais já incluído no saldo de cada finalidade."}</p>
-          <label key={"strategic" + principal}>Estratégico<Input name="strategicGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.strategicNetPrincipalMinor : purpose?.strategicGainMinor) ?? null)} /></label>
-          <label key={"reserve" + principal}>Reserva<Input name="reserveGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.reserveNetPrincipalMinor : purpose?.reserveGainMinor) ?? null)} /></label>
+          <label key={"strategic" + principal} className="grid gap-2">Longo prazo<Input name="strategicGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.strategicNetPrincipalMinor : purpose?.strategicGainMinor) ?? null)} /></label>
+          <label key={"reserve" + principal} className="grid gap-2">Reserva<Input name="reserveGain" inputMode="decimal" defaultValue={majorInputFromMinor((principal ? purpose?.reserveNetPrincipalMinor : purpose?.reserveGainMinor) ?? null)} /></label>
         </fieldset>
         {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
         <DialogFooter>

@@ -103,9 +103,6 @@ ALTER TABLE pluggy_connections DROP CONSTRAINT pluggy_connections_user_item_uniq
 -- A local account follows a single external account, whoever linked it.
 ALTER TABLE pluggy_account_links DROP CONSTRAINT pluggy_account_links_local_unique,
   ADD CONSTRAINT pluggy_account_links_local_unique UNIQUE (space_id, account_id);
--- Another participant may follow the account later and reconcile the same history again.
-ALTER TABLE pluggy_observations DROP CONSTRAINT pluggy_observations_linked_transaction_id_unique,
-  ADD CONSTRAINT pluggy_observations_linked_transaction_id_unique UNIQUE (space_id, user_id, linked_transaction_id);
 ALTER TABLE pluggy_runs DROP CONSTRAINT pluggy_runs_user_request_unique,
   ADD CONSTRAINT pluggy_runs_user_request_unique UNIQUE (space_id, user_id, request_id);
 DROP INDEX pluggy_runs_user_day_unique;

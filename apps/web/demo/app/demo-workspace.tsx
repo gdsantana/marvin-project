@@ -41,7 +41,7 @@ export function DemoWorkspace() {
   if (!route) return null;
   if (!demo) return <p role="status" className="p-6">Preparando a demonstração…</p>;
   return <WorkspaceClientContext.Provider value={demo.client}>
-    <div className="sticky top-0 z-40 flex h-14 items-center gap-1 border-b border-primary/20 bg-[#0b211c] px-3 sm:gap-3 sm:px-6">
+    <div className="sticky top-0 z-40 flex h-14 items-center gap-1 border-b border-border bg-surface px-3 sm:gap-3 sm:px-6">
       <FlaskConicalIcon className="hidden size-4 text-primary sm:block" />
       <div className="mr-auto text-xs sm:flex sm:items-center sm:gap-3 sm:text-sm">
         <strong className="font-medium text-primary">Demonstração</strong>

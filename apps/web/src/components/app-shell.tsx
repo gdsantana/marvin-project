@@ -57,15 +57,18 @@ export function AppShell({ section, accountName, headerControl, accountControl, 
     </aside>
     <div className="min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-0">
       <header className="sticky top-0 z-20 bg-sidebar/95 backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-sidebar-border">
-        <div className={cn("mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-6", accountControl && "flex-wrap gap-y-1 py-2 xl:flex-nowrap")}>
-          <Link href="/" aria-label="Marvin, início" className="flex min-w-0 items-center gap-2 md:hidden">
-            <Brand />
-            <span className="grid min-w-0 text-sm font-semibold">Marvin Finanças{shared && <span className="truncate text-xs font-normal text-muted-foreground"><span className="sr-only">Espaço: </span>{spaceLabel(shared)}</span>}</span>
-          </Link>
+        <div className={cn("mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-x-2 gap-y-3 px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-6", accountControl && "flex-wrap gap-y-1 py-2 xl:flex-nowrap")}>
+          <div className="flex min-w-0 items-center gap-1 md:hidden">
+            <Link href="/" aria-label="Marvin, início" className="-ml-1.5 flex size-11 shrink-0 items-center justify-center rounded-lg"><Brand /></Link>
+            {(section !== "overview" || shared) && <span className="grid min-w-0">
+              {section !== "overview" && <span aria-hidden="true" className="truncate text-sm font-semibold min-[380px]:text-base">{title}</span>}
+              {shared && <span className="truncate text-xs text-muted-foreground"><span className="sr-only">Espaço: </span>{spaceLabel(shared)}</span>}
+            </span>}
+          </div>
           {headerControl}
           <div className={cn("ml-auto min-w-0 items-center gap-2", accountControl ? "flex w-full lg:w-auto" : "hidden md:flex")}>
             {accountControl}
-            {showOperations && <NativeSelect disabled={createDisabled} aria-label="Outras operações" value="" onChange={event => { if (event.target.value) onCreate(event.target.value as Action); }} className="w-40 max-[360px]:w-36 max-[360px]:[&>select]:pl-1.5 max-[360px]:[&>select]:text-xs [&>select]:border-sidebar-border [&>select]:bg-transparent [&>select]:text-sm [&>select:hover]:bg-muted">
+            {showOperations && <NativeSelect disabled={createDisabled} aria-label="Outras operações" value="" onChange={event => { if (event.target.value) onCreate(event.target.value as Action); }} className="w-44 max-[379px]:w-40 max-[379px]:[&>select]:pr-6 max-[379px]:[&>select]:pl-1.5 max-[379px]:[&>svg]:right-1.5 lg:pointer-fine:w-40 [&>select]:border-sidebar-border [&>select]:bg-transparent [&>select:hover]:bg-muted">
               <NativeSelectOption value="" disabled>Outras operações</NativeSelectOption>
               {accountControl && <NativeSelectOptGroup label="Investimentos">
                 <NativeSelectOption value="account">Cadastrar conta</NativeSelectOption>
@@ -128,7 +131,7 @@ function MobileNavigation({ section, onSignOut, onNew, createDisabled, spaces, c
       <nav aria-label="Mais opções" className="grid grid-cols-2 gap-2">
         {moreNavigation.map(item => <Link key={item.id} href={item.href} aria-current={section === item.id ? "page" : undefined} onClick={() => { setMoreOpen(false); trigger.current?.focus(); }} className={cn("flex min-h-12 items-center gap-2 rounded-lg px-2 text-sm hover:bg-accent", section === item.id && "bg-accent text-primary")}><item.icon className="size-4 shrink-0" aria-hidden="true" />{item.label}</Link>)}
       </nav>
-      <Button variant="ghost" className="mt-2 w-full" onClick={onSignOut}><LogOutIcon aria-hidden="true" />Sair</Button>
+      <Button variant="ghost" className="mt-2 w-full justify-start gap-2 px-2 text-sm font-normal" onClick={onSignOut}><LogOutIcon className="size-4" aria-hidden="true" />Sair</Button>
     </div>
   </div>;
 }

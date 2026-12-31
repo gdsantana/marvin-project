@@ -1,3 +1,4 @@
+import type { LotCommand } from "@finance/contracts";
 import { addMonths, type FinanceService } from "@finance/domain";
 
 export async function seed(service: FinanceService, today: string) {
@@ -45,6 +46,19 @@ export async function seed(service: FinanceService, today: string) {
         paymentMethod: categoryId === home ? "pix" : "debit", allocations: [{ categoryId, amountMinor }] }, description + month);
     }
     await service.createTransfer({ ...metadata, occurredOn: date(10), description: "Aporte mensal", fromAccountId: checking, toAccountId: investment, amountMinor: "150000" }, "investment" + month);
+  }
+  // Recorded lots lock the aggregate position, so the income example has its own account.
+  const fundAccount = await service.createAccount({ ...base, name: "Fundos XP", type: "investment", institutionId: broker, openingBalanceMinor: 155000n }, "funds");
+  const asset = await service.createInvestmentAsset({ name: "Fundo imobiliário fictício", category: "real_estate_funds", type: "FII", code: "DEMO11" }, "fund", "manual");
+  const operation = (version: number, on: string, reference: string, action: LotCommand["action"]) =>
+    service.recordLot({ accountId: fundAccount, version, on, reference, action }, reference, "manual");
+  const bought = addMonths(today, -4, 11);
+  const lotId = await operation(0, bought, "Compra de cotas", { kind: "buy", assetId: asset, purpose: "strategic", contractedOn: bought,
+    quantity: "150", amountMinor: "150000", feeMinor: "0", liquidity: "Negociação em bolsa", immediate: false });
+  let version = 1;
+  for (const [index, amount] of ["1240", "1310", "1285", "1360"].entries()) {
+    const month = index - 3, on = addMonths(today, month, month ? 14 : Math.min(14, day));
+    await operation(version++, on, `Rendimento ${index + 1}`, { kind: "payment", lotId, tradedOn: on, grossMinor: amount, feeMinor: "0", taxMinor: "0", principalMinor: "0", balanceAfterMinor: "150000" });
   }
   const purchase = (cardAccountId: string, description: string, categoryId: string, totalAmountMinor: string, installmentCount: number) =>
     service.createCreditPurchase({ ...metadata, occurredOn: today, cardAccountId, description, totalAmountMinor, installmentCount,
