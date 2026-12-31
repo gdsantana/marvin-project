@@ -7,10 +7,11 @@ import { GET as readPreferences, PATCH as savePreferences } from "../app/api/aut
 import { GET as events } from "../app/api/events/route";
 import { originIsAllowed, readSession } from "./auth";
 import { notifyFinanceChanges } from "./finance-events";
+import { testAccess, testRuntime } from "./test-runtime";
 
 function openAuth(t: TestContext, methods: Record<string, (...input: never[]) => unknown> = {}) {
   setForTest(t, process.env, { APP_ORIGIN: origin, MCP_API_TOKEN: apiToken });
-  setForTest(t, globalThis, { marvinAuth: { readSession: async (token: string) => token === sessionToken ? session : null, ...methods } });
+  setForTest(t, globalThis, { marvinFinanceRuntime: testRuntime({}), marvinAuth: { readSession: async (token: string) => token === sessionToken ? session : null, ...methods } });
 }
 const cookiesOf = (headers: Headers) => Object.fromEntries(headers.getSetCookie().map(cookie => { const [pair, ...rest] = cookie.split("; "); const [name, value] = pair!.split("="); return [name, { value, options: rest.join("; ") }]; }));
 
@@ -76,7 +77,7 @@ test("a sessão expõe só o necessário e sair revoga o acesso, apaga os cookie
 test("só a interface altera as preferências do painel, e o Hermes apenas consulta", async t => {
   const updates: unknown[][] = [];
   let preferences: unknown = session.dashboardPreferences;
-  openAuth(t, { readOwnerPreferences: async () => preferences, updateDashboardPreferences: async (...input) => { updates.push(input); return preferences; } });
+  openAuth(t, { readDashboardPreferences: async () => preferences, updateDashboardPreferences: async (...input) => { updates.push(input); return preferences; } });
   const read = await send(readPreferences, "/api/auth/preferences", { as: "mcp" });
   assert.deepEqual([read.status, read.headers.get("cache-control"), read.body.data], [200, "no-store", preferences]);
   const save = (body: unknown, options: object = {}) => send(savePreferences, "/api/auth/preferences", { method: "PATCH", body, ...options });
@@ -101,7 +102,7 @@ test("o canal de eventos só abre com sessão e avisa quando os dados mudam", as
   assert.deepEqual([status, headers.get("content-type")], [200, "text/event-stream; charset=utf-8"]);
   const reader = response.body!.getReader(), read = async () => new TextDecoder().decode((await reader.read()).value);
   assert.match(await read(), /^: connected\n\nevent: revision\ndata: /);
-  notifyFinanceChanges();
+  notifyFinanceChanges(testAccess.spaceId);
   assert.equal(await read(), "event: finance-changed\ndata: {}\n\n");
   page.abort();
   assert.equal((await reader.read()).done, true);

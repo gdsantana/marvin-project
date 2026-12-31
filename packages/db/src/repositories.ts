@@ -3,6 +3,7 @@ import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, lt, lte, n
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
 import { DomainError, type ExpenseForecast, type FinanceRepository, type TransactionContext, type TransactionRevision } from "@finance/domain";
 import type { Database } from "./client.js";
+import { runInFinanceSpace, type FinanceScope } from "./scope.js";
 import {
   accounts,
   accountEntries,
@@ -66,26 +67,30 @@ const isRetryable = (error: unknown): boolean => {
   return false;
 };
 
-export async function serializableFinanceTransaction<T>(db: Database, work: (executor: Database) => Promise<T>, maxRetries = 3): Promise<T> {
+export async function serializableFinanceTransaction<T>(db: Database, scope: FinanceScope, work: (executor: Database) => Promise<T>, maxRetries = 12): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await db.transaction(work, { isolationLevel: "serializable" });
+      return await runInFinanceSpace(db, scope, work, { isolationLevel: "serializable" });
     } catch (error) {
       if (!isRetryable(error) || attempt >= maxRetries) throw error;
+      // Writes that collided would collide again if they all restarted together. An almost empty database collides most, since small tables are read whole.
+      await new Promise(resolve => setTimeout(resolve, Math.random() * 10 * 2 ** Math.min(attempt, 7)));
     }
   }
 }
 
-export function createFinanceRepository(db: Database, maxRetries = 3): FinanceRepository {
+export function createFinanceRepository(db: Database, scope: FinanceScope, maxRetries?: number): FinanceRepository {
   return {
     transaction<T>(work: (tx: TransactionContext) => Promise<T>, options: { readOnly?: boolean } = {}): Promise<T> {
+      const run = (executor: Database) => work(createFinanceTransactionContext(executor));
       // A read-only snapshot is just as consistent and never makes a concurrent write retry.
-      if (options.readOnly) return db.transaction(executor => work(createFinanceTransactionContext(executor)), { isolationLevel: "repeatable read", accessMode: "read only" });
-      return serializableFinanceTransaction(db, executor => work(createFinanceTransactionContext(executor)), maxRetries);
+      if (options.readOnly) return runInFinanceSpace(db, scope, run, { isolationLevel: "repeatable read", accessMode: "read only" });
+      return serializableFinanceTransaction(db, scope, run, maxRetries);
     },
   };
 }
 
+/** Expects a transaction already bound to a space by `serializableFinanceTransaction`. */
 export function createFinanceTransactionContext(db: Database): TransactionContext {
   let activePayloadHash: string | undefined;
   return {

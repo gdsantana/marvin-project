@@ -12,7 +12,7 @@ const input = previewTransactionSchema.parse({
   operation: "expense", occurredOn: "2026-12-04", description: "Nova compra", accountId: account,
   amountMinor: "2000", paymentMethod: "debit", allocations: [{ categoryId: null, amountMinor: "2000" }],
 });
-const web = { client: "web" as const, userId: "owner" };
+const web = { client: "web" as const };
 const service = {} as FinanceService;
 
 function request(csrf?: string, token?: string, key: string | null = "manual-write") {
@@ -26,7 +26,7 @@ function request(csrf?: string, token?: string, key: string | null = "manual-wri
 function harness() {
   let revision = 1;
   const evidence: PluggyManualEvidence = {
-    userId: web.userId,
+    userId: "another-participant",
     revision,
     matches: [{ transactionId: transaction, occurredOn: "2026-12-04", amountMinor: "-2000" }],
     observationVersions: [{ id: "observation", version: 1 }],
@@ -65,7 +65,7 @@ test("Web can confirm an unchanged duplicate warning from preview when committin
   assert.equal(committed, true);
   assert.equal(result, "written");
   assert.deepEqual(inputs[1], {
-    accountId: account, amountMinor: -2000n, kind: "expense", occurredOn: "2026-12-04", idempotencyKey: "manual-write", userId: web.userId,
+    accountId: account, amountMinor: -2000n, kind: "expense", occurredOn: "2026-12-04", idempotencyKey: "manual-write",
   });
 });
 
@@ -104,7 +104,7 @@ test("a preview without idempotency key exposes matches without a confirmation",
 
 test("the generic MCP write route returns a typed conflict without exposing an override", async t => {
   const refuse = () => { throw new Error("must not reach the ledger"); };
-  const { post } = openApi(t, { marvinPluggyManualGuard: harness().guard, marvinFinance: { createExpense: refuse, transactionsById: refuse } });
+  const { post } = openApi(t, { pluggyManualGuard: harness().guard, service: { createExpense: refuse, transactionsById: refuse } });
   const { status, body } = await post("transactions/expense", input, { as: "mcp" });
   assert.deepEqual([status, body.error.code], [409, "PLUGGY_POSSIBLE_DUPLICATE"]);
   assert.deepEqual(body.error.details, { matches: [{ transactionId: transaction, occurredOn: "2026-12-04", amountMinor: "-2000" }] });

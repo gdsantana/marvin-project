@@ -25,6 +25,8 @@ import { cycleStartDayFor, reportPath, sessionPath, workspacePath } from "./work
 import { initialWorkspaceState, splitWorkspaceData, type WorkspaceData } from "./workspace-initial";
 import { DashboardPeriodSelect } from "./dashboard-period-select";
 import { useWorkspacePluggy } from "./workspace-pluggy";
+import { forgetSpace, takeLostSpaceNotice } from "./active-space";
+import { useWorkspaceSpaces } from "./workspace-spaces";
 import { InvestmentAccountFilter } from "./investment-accounts";
 import { readCategoryAllocations } from "./transaction-form-data";
 import type { DateRange } from "./date-range-select";
@@ -48,6 +50,7 @@ const ExpenseDonutChart = dynamic(() => import("./finance-charts").then(module =
 const ActionDialog = dynamic(() => import("./action-dialog").then(module => module.ActionDialog));
 const PluggyDashboard = dynamic(() => import("./pluggy-dashboard").then(module => module.PluggyDashboard), { loading: () => <ListSkeleton /> });
 const PluggyReview = dynamic(() => import("./pluggy-review").then(module => module.PluggyReview), { loading: () => <ListSkeleton /> });
+const SpaceSettings = dynamic(() => import("./space-settings").then(module => module.SpaceSettings), { loading: () => <ListSkeleton /> });
 const ReportsScreen = dynamic(() => import("./reports-screen").then(module => module.ReportsScreen), { loading: () => <ListSkeleton rows={6} /> });
 
 class AccessDeniedError extends Error {}
@@ -105,6 +108,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     financial: boolean;
   } | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const { overview: spacesOverview, spaces, current: currentSpace, readOnly, failed: spacesFailed, unconfirmed: unconfirmedSpace, refresh: refreshSpaces } = useWorkspaceSpaces(authenticated, reloadToken);
+  const [lostSpace, setLostSpace] = useState(false);
   const [pendingRequest, setPendingRequest] = useState<{ signature: string; key: string } | null>(null);
   const [duplicate, setDuplicate] = useState<{
     signature: string; token: string; matches: PluggyDuplicateMatch[]; confirmed: boolean;
@@ -143,6 +148,8 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   useEffect(() => {
     if (openNew) setForm("expense");
   }, [openNew]);
+
+  useEffect(() => { if (takeLostSpaceNotice()) setLostSpace(true); }, []);
 
   useEffect(() => {
     if (takeInitial?.(sessionPath)) return;
@@ -480,7 +487,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
   const historyLoading = historyPending && !dataError;
   const historyUnavailable = historyPending && Boolean(dataError);
 
-  return <AppShell createDisabled={!authenticated || showingPluggy || dataLoading || Boolean(dataError)} newTransactionDisabled={!authenticated || showingPluggy || !hasData || Boolean(dataError)} section={section} accountName={selectedAccount?.name} showOperations={!accountId}
+  return <AppShell spaces={spaces} currentSpace={currentSpace} createDisabled={!authenticated || readOnly || showingPluggy || dataLoading || Boolean(dataError)} newTransactionDisabled={!authenticated || readOnly || showingPluggy || !hasData || Boolean(dataError)} section={section} accountName={selectedAccount?.name} showOperations={!accountId}
     accountControl={section === "investments" && <InvestmentAccountFilter investment={currentReport?.investments}
       references={references} value={investmentId} onChange={setInvestmentId} />}
     beforeTitle={accountId ? <Link href="/accounts" className="inline-flex min-h-11 w-fit items-center gap-1.5 rounded-sm text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
@@ -508,6 +515,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
       try {
         const response = await request("/api/auth/session", { method: "DELETE", headers: { "x-csrf-token": csrf } });
         if (!response.ok) { setMessage("Não foi possível sair agora. Tente novamente."); return; }
+        forgetSpace();
         router.replace("/login");
       } catch { setMessage("Não foi possível conectar para sair. Tente novamente."); }
     }}>
@@ -516,31 +524,43 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           { label: "os gráficos", error: showAnalytics ? analyticsError : null, stale: !!dashboardAnalytics && !dashboardBlocked },
           { label: "o relatório", error: showReport ? reportError : null, stale: !!dashboardReport && !dashboardBlocked },
         ]} onRetry={() => dataError === "failed" ? setReloadToken(value => value + 1) : setReportReload(value => value + 1)} />}
+        {lostSpace && <Alert role="status" className="mb-5"><AlertDescription>Você não participa mais do espaço que estava usando. Estes são os dados do seu próprio espaço.</AlertDescription></Alert>}
+        {spacesFailed && <Alert className="mb-5"><AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+          <span>{unconfirmedSpace ? "Não foi possível confirmar qual espaço financeiro está aberto. Você pode consultar os dados, mas os lançamentos ficam bloqueados até a confirmação."
+            : "Não foi possível carregar os espaços financeiros. Estes são os dados do seu próprio espaço."}</span>
+          <Button variant="outline" onClick={refreshSpaces}>Tentar novamente</Button>
+        </AlertDescription></Alert>}
+        {section === "overview" && !!spacesOverview?.invitations.length && <Alert role="status" className="mb-4"><AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+          <span>{spacesOverview.invitations.length === 1 ? `Você recebeu um convite para o espaço ${spacesOverview.invitations[0]!.spaceName}.` : `Você recebeu ${spacesOverview.invitations.length} convites para espaços financeiros.`}</span>
+          <Link href="/settings#espacos" className={buttonVariants({ variant: "outline" })}>Ver convites</Link>
+        </AlertDescription></Alert>}
         {message && !form && <Alert role="status" className="mb-5"><AlertDescription>{message}</AlertDescription></Alert>}
         {!showingPluggy && showReport && reportLoading && <p role="status" className="sr-only">{report ? "Atualizando relatório…" : "Carregando relatório…"}</p>}
         {section === "investments" && authenticated && (!reportError || currentReport) && <Suspense fallback={<ListSkeleton rows={6} />}><InvestmentOverview
           refreshReport={() => setReportReload(value => value + 1)}
           investment={currentReport?.investments} references={references} csrf={csrf} reloadToken={reloadToken} to={currentReport?.to ?? reportPeriod(range).to}
-          loading={!currentReport} createDisabled={!hasData || dataLoading || Boolean(dataError)}
+          loading={!currentReport} createDisabled={readOnly || !hasData || dataLoading || Boolean(dataError)}
           accountId={investmentId} from={currentReport?.from ?? reportPeriod(range).from}
         /></Suspense>}
         {section === "settings" && <FinancialCycleSettings key={preferences.cycleStartDay} startDay={preferences.cycleStartDay} accounts={references.accounts}
           disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
-        {section === "settings" && authenticated && !localDemo && <PluggySettingsPanel
+        {section === "settings" && authenticated && spacesOverview && currentSpace && <SpaceSettings overview={spacesOverview} current={currentSpace}
+          csrf={csrf} reloadToken={reloadToken} onChanged={refreshSpaces} />}
+        {section === "settings" && authenticated && !localDemo && !readOnly && <PluggySettingsPanel
           settings={pluggy.settings} connections={pluggy.connections} accounts={references.accounts}
           loading={pluggy.settingsLoading} error={pluggy.settingsError} connectionsError={pluggy.connectionsError} onRetry={pluggy.refreshSettings}
           onSaveSettings={pluggy.saveSettings} onAddConnection={pluggy.addConnection}
           onReplaceConnection={pluggy.replaceConnection} onRemoveConnection={pluggy.removeConnection}
           onSaveLinks={pluggy.saveLinks} onRun={pluggy.run}
         />}
-        {section === "settings" && authenticated && pluggy.settings?.reconciliationEnabled && <PluggyReview
+        {section === "settings" && authenticated && !readOnly && pluggy.settings?.reconciliationEnabled && <PluggyReview
           csrf={csrf} authenticated={authenticated} accounts={references.accounts} categories={references.categories}
           observationId={pluggyReviewId} revision={pluggy.configurationRevision} onApplied={() => setReloadToken(value => value + 1)}
         />}
         {showingPluggy && <PluggyDashboard from={reportFrom} to={reportTo} snapshot={pluggy.snapshot}
           loading={pluggy.snapshotLoading} error={pluggy.snapshotError} onRetry={pluggy.refreshSnapshot} />}
         {showingPluggy || (dataError && !hasData) ? null : <>
-          {(section === "overview" || section === "statements") && openingDebtCards(references).length > 0 &&
+          {!readOnly && (section === "overview" || section === "statements") && openingDebtCards(references).length > 0 &&
             <Alert className="mb-4">
               <AlertDescription className="flex flex-wrap items-center gap-2">
                 <span>Vincule a dívida inicial ou corrija a fatura associada.</span>
@@ -548,14 +568,14 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
               </AlertDescription>
             </Alert>}
           {section === "overview" && <DashboardOverview referencesLoading={referencesLoading} transactionsLoading={historyLoading} transactionsUnavailable={historyUnavailable} newTransactionIds={newTransactionIds}
-            csrf={authenticated && hasData && !dataLoading && !dataError && !dashboardStale && !reportError ? csrf : undefined}
+            csrf={authenticated && !readOnly && hasData && !dataLoading && !dataError && !dashboardStale && !reportError ? csrf : undefined}
             refreshReport={() => setReportReload(value => value + 1)}
             series={dashboardAnalytics?.series ?? []} categories={dashboardAnalytics?.categories ?? []}
             analyticsLoading={!dashboardAnalytics && (analyticsLoading || !analyticsError)} analyticsUnavailable={Boolean(analyticsError && !dashboardAnalytics)}
             period={dashboardReport ?? { from: reportFrom, to: reportTo }} financial={dashboardFallback?.financial ?? financial}
             periodStatus={dashboardStale ? dashboardPeriodStatus : undefined}
             references={references} report={dashboardReport} reportError={Boolean(reportError && !dashboardReport)} />}
-          {section === "settings" && <Card><CardHeader><CardTitle><h2>Cadastros e configurações</h2></CardTitle><CardDescription>Crie os cadastros usados nos lançamentos e ajuste o fechamento dos cartões.</CardDescription></CardHeader><CardContent><div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">{settingsActions.filter(action => !["correctOpeningBalance", "allocateOpeningDebt"].includes(action)).map(action => <Button key={action} variant="outline" disabled={referencesLoading} onClick={() => setForm(action)}>{actionLabels[action]}</Button>)}</div><div className="mt-6 border-t pt-5"><h3 className="font-medium">Ajustes de abertura</h3><p className="mt-1 text-sm text-muted-foreground">Corrija o saldo cadastrado ou vincule a dívida inicial de um cartão à fatura.</p><div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap">{settingsActions.filter(action => ["correctOpeningBalance", "allocateOpeningDebt"].includes(action)).map(action => <Button key={action} variant="outline" disabled={referencesLoading} onClick={() => setForm(action)}>{actionLabels[action]}</Button>)}</div></div></CardContent></Card>}
+          {section === "settings" && !readOnly && <Card><CardHeader><CardTitle><h2>Cadastros e configurações</h2></CardTitle><CardDescription>Crie os cadastros usados nos lançamentos e ajuste o fechamento dos cartões.</CardDescription></CardHeader><CardContent><div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">{settingsActions.filter(action => !["correctOpeningBalance", "allocateOpeningDebt"].includes(action)).map(action => <Button key={action} variant="outline" disabled={referencesLoading} onClick={() => setForm(action)}>{actionLabels[action]}</Button>)}</div><div className="mt-6 border-t pt-5"><h3 className="font-medium">Ajustes de abertura</h3><p className="mt-1 text-sm text-muted-foreground">Corrija o saldo cadastrado ou vincule a dívida inicial de um cartão à fatura.</p><div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap">{settingsActions.filter(action => ["correctOpeningBalance", "allocateOpeningDebt"].includes(action)).map(action => <Button key={action} variant="outline" disabled={referencesLoading} onClick={() => setForm(action)}>{actionLabels[action]}</Button>)}</div></div></CardContent></Card>}
           {section === "accounts" && (accountId ? <div className="grid gap-3 sm:gap-4">
             {selectedAccount || referencesLoading ? <>
               <div className="grid min-w-0 gap-0.5">
@@ -570,10 +590,10 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           </div> : <AccountSection loading={referencesLoading} references={references} />)}
           {section === "cards" && <CardSection loading={referencesLoading} references={references} />}
           {section === "entries" && <>
-            <TransactionList key={entryCategory} initialCategoryId={entryCategory} loading={historyLoading} newTransactionIds={newTransactionIds} rows={historyUnavailable ? [] : references.transactions} unavailable={historyUnavailable} transactionActions={{ correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
-            <ExpenseForecasts loading={historyLoading} forecasts={forecasts} references={references} setForm={setForm} onRealize={forecast => openForecastAction("realizeForecast", forecast)} onCancel={forecast => openForecastAction("cancelForecast", forecast)} />
+            <TransactionList key={entryCategory} initialCategoryId={entryCategory} loading={historyLoading} newTransactionIds={newTransactionIds} rows={historyUnavailable ? [] : references.transactions} unavailable={historyUnavailable} transactionActions={readOnly ? undefined : { correct: transaction => openTransactionAction("correct", transaction), reverse: transaction => openTransactionAction("reverse", transaction) }} />
+            <ExpenseForecasts readOnly={readOnly} loading={historyLoading} forecasts={forecasts} references={references} setForm={setForm} onRealize={forecast => openForecastAction("realizeForecast", forecast)} onCancel={forecast => openForecastAction("cancelForecast", forecast)} />
           </>}
-          {section === "statements" && <StatementSection loading={historyLoading} rows={references.statements} period={historyPeriod} onStatementAction={openStatementAction} onAdjust={() => { setMessage(""); setForm("statementAdjustment"); }} />}
+          {section === "statements" && <StatementSection readOnly={readOnly} loading={historyLoading} rows={references.statements} period={historyPeriod} onStatementAction={openStatementAction} onAdjust={() => { setMessage(""); setForm("statementAdjustment"); }} />}
           {section === "reports" && <div className="grid gap-3 sm:gap-4">
             {(!reportError || currentReport) && <ReportsScreen
               spending={{ period: reportPeriod(range), reloadToken }}
@@ -584,7 +604,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
             />}
           </div>}
         </>}
-    {form && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading || (choosingPurchase && !purchaseHistory)} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={formReferences} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
+    {form && !readOnly && (!dataError || hasData) && <CategoryCreationContext value={createInlineCategory}><ActionDialog investment={section === "investments"} loading={referencesLoading || (choosingPurchase && !purchaseHistory)} action={form} busy={busy} message={message} close={closeDialog} submit={submit} references={formReferences} selectedTransaction={selectedTransaction} selectedForecast={selectedForecast} initialStatementId={initialStatementId} setAction={action => { setSelectedForecast(null); setSelectedTransaction(null); setForm(action); }} pendingPreview={pendingPreview} pendingReverseReview={pendingReverseReview} pluggyDuplicate={duplicate && !duplicate.confirmed ? duplicate.matches : undefined} clearPreview={() => { setDuplicate(null); setPendingPreview(null); setPendingReverseReview(null); }} /></CategoryCreationContext>}
   </AppShell>;
 }
 
@@ -592,10 +612,11 @@ function EmptyInline({ text }: { text: string }) { return <Empty><EmptyDescripti
 
 type StatementRowAction = (action: "close" | "payment", statementId: string) => void;
 
-function StatementSection({ rows, period, loading, onStatementAction, onAdjust }: {
+function StatementSection({ rows, period, loading, readOnly, onStatementAction, onAdjust }: {
   rows: StatementOption[];
   period: DateRange;
   loading: boolean;
+  readOnly: boolean;
   onStatementAction: StatementRowAction;
   onAdjust: () => void;
 }) {
@@ -608,7 +629,7 @@ function StatementSection({ rows, period, loading, onStatementAction, onAdjust }
   return <Card className="gap-1">
     <CardHeader className="flex flex-wrap items-center justify-between gap-2">
       <CardTitle><h2>Faturas dos cartões</h2></CardTitle>
-      <Button variant="outline" disabled={loading} onClick={onAdjust}>Ajustar fatura</Button>
+      {!readOnly && <Button variant="outline" disabled={loading} onClick={onAdjust}>Ajustar fatura</Button>}
     </CardHeader>
     <CardContent aria-busy={loading}>
       {loading ? <ListSkeleton rows={2} rowClassName="min-h-16" /> : !rows.length
@@ -616,7 +637,7 @@ function StatementSection({ rows, period, loading, onStatementAction, onAdjust }
         : groups.map(({ title, items }) => <section key={title} aria-label={title} className="not-first:mt-4">
           {groups.length > 1 && <h3 className="text-sm text-muted-foreground">{title}</h3>}
           <ul className="divide-y divide-border">{items.map(row => {
-          const action = row.status === "open" ? due.includes(row) ? "close" : null : canPayStatement(row) ? "payment" : null;
+          const action = readOnly ? null : row.status === "open" ? due.includes(row) ? "close" : null : canPayStatement(row) ? "payment" : null;
           const amount = row.creditBalanceMinor && BigInt(row.creditBalanceMinor) > 0n
             ? { label: "Crédito", minor: row.creditBalanceMinor }
             : row.remainingMinor !== undefined && BigInt(row.remainingMinor) > 0n
@@ -713,14 +734,14 @@ function EmptyRegistration({ text, action }: { text: string; action: string }) {
   return <Empty><EmptyDescription>{text}</EmptyDescription><Link href="/settings" className={buttonVariants({ variant: "outline", className: "mt-3" })}>{action}</Link></Empty>;
 }
 
-function ExpenseForecasts({ forecasts, references, setForm, onRealize, onCancel, loading = false }: { loading?: boolean; forecasts: ExpenseForecastOption[]; references: References; setForm: (action: Action) => void; onRealize: (forecast: ExpenseForecastOption) => void; onCancel: (forecast: ExpenseForecastOption) => void }) {
+function ExpenseForecasts({ readOnly, forecasts, references, setForm, onRealize, onCancel, loading = false }: { readOnly: boolean; loading?: boolean; forecasts: ExpenseForecastOption[]; references: References; setForm: (action: Action) => void; onRealize: (forecast: ExpenseForecastOption) => void; onCancel: (forecast: ExpenseForecastOption) => void }) {
   const groups = ([["projected", "Pendentes"], ["realized", "Pagas"], ["cancelled", "Canceladas"]] as const).map(([status, title]) => ({
     status, title, items: forecasts.filter(forecast => forecast.status === status).sort((a, b) => a.expectedOn.localeCompare(b.expectedOn)),
   })).filter(group => group.items.length > 0);
   return <Card id="previsoes" className="mt-6 scroll-mt-20">
     <CardHeader className="flex flex-wrap items-start justify-between gap-4">
       <div className="grid gap-1"><CardTitle><h2>Despesas previstas</h2></CardTitle><CardDescription>Entram no saldo quando você marcar como paga.</CardDescription></div>
-      <Button variant="outline" disabled={loading} onClick={() => setForm("forecast")}>Nova despesa prevista</Button>
+      {!readOnly && <Button variant="outline" disabled={loading} onClick={() => setForm("forecast")}>Nova despesa prevista</Button>}
     </CardHeader>
     <CardContent className="grid gap-5" aria-busy={loading}>
       {loading ? <ListSkeleton rows={1} /> : !groups.length ? <p className="text-sm text-muted-foreground">Nenhuma despesa prevista neste período.</p> : groups.map(({ status, title, items }) => <section key={status} aria-labelledby={`forecast-${status}`}>
@@ -736,7 +757,7 @@ function ExpenseForecasts({ forecasts, references, setForm, onRealize, onCancel,
             </div>
             <div className="flex max-w-full flex-wrap items-center gap-3">
               <span className="break-words text-sm font-medium tabular-nums">{formatCurrencyMinor(forecast.amountMinor, forecast.currency)}</span>
-              {status === "projected" && <div className="flex gap-2"><Button variant="outline" onClick={() => onRealize(forecast)}>{actionLabels.realizeForecast}</Button><Button variant="ghost" onClick={() => onCancel(forecast)}>Cancelar</Button></div>}
+              {status === "projected" && !readOnly && <div className="flex gap-2"><Button variant="outline" onClick={() => onRealize(forecast)}>{actionLabels.realizeForecast}</Button><Button variant="ghost" onClick={() => onCancel(forecast)}>Cancelar</Button></div>}
             </div>
           </li>;
         })}</ul>

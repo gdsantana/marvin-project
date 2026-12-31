@@ -1,9 +1,9 @@
 import { dashboardPreferencesSchema, defaultDashboardPreferences, type MonthlySummary } from "@finance/contracts";
-import { initialPaths, investmentAssetsPath, investmentLotsPath, revisionKey, sessionPath } from "@/components/workspace-queries";
+import { initialPaths, investmentAssetsPath, investmentLotsPath, revisionKey, sessionPath, spaceEntryKey, spacesPath } from "@/components/workspace-queries";
 import { workspaceRoute } from "@/components/workspace-route-data";
 import { financeQuery } from "@/lib/finance-api";
 import { readSession, sessionResponse } from "./auth";
-import { financeApplication } from "./finance";
+import { financeApplication, spaceApplication } from "./finance";
 import { financeRevision } from "./finance-events";
 
 /** Answers by path. The page uses them as its first load instead of asking the API again. */
@@ -23,14 +23,18 @@ async function loadPage(target: string | null, token: string | undefined): Promi
     const { pathname, search } = new URL(target, "http://local");
     const route = workspaceRoute(pathname);
     if (!route) return null;
-    // Taken before the reads, so a change made during them is noticed.
-    const revision = financeRevision();
     const session = await readSession(token);
     if (!session) return null;
+    // The chosen space lives in the browser tab, so the server only answers for a person who takes part in a single one.
+    const overview = await spaceApplication().overview(session.userId);
+    if (overview.spaces.length !== 1) return null;
+    const spaceId = overview.spaces[0]!.id;
+    // Taken before the reads, so a change made during them is noticed.
+    const revision = financeRevision(spaceId);
     const preferences = dashboardPreferencesSchema.safeParse(session.dashboardPreferences);
     // A link to Transações chooses its own period, which the page then asks for.
     const paths = route.section === "entries" && search ? [] : initialPaths(route.section, preferences.success ? preferences.data : defaultDashboardPreferences, route.accountId);
-    const { service } = financeApplication();
+    const { service } = financeApplication({ spaceId, actor: { userId: session.userId } });
     const read = async (path: string) => {
       const url = new URL(path, "http://local");
       const response = await financeQuery(service, url.pathname.slice("/api/v1/".length), url);
@@ -41,6 +45,6 @@ async function loadPage(target: string | null, token: string | undefined): Promi
     // The report tells which accounts have lots to show.
     const investments = route.section === "investments" ? (answers.find(([path]) => path === paths[1])?.[1]?.data as MonthlySummary | undefined)?.investments : undefined;
     if (investments?.accounts.length) answers.push(...await load([investmentAssetsPath, ...investments.accounts.map(account => investmentLotsPath(account.accountId))]));
-    return Object.fromEntries([[revisionKey, revision], [sessionPath, { ok: true, data: sessionResponse(session) }], ...answers]);
+    return Object.fromEntries([[spaceEntryKey, spaceId], [revisionKey, revision], [sessionPath, { ok: true, data: sessionResponse(session) }], [spacesPath, { ok: true, data: overview }], ...answers]);
   } catch { return null; }
 }

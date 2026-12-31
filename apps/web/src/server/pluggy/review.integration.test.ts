@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after, before, beforeEach, describe, type TestContext } from "node:test";
 import { send, session, setForTest, openApi, type Send } from "../test-api";
-import { createFinanceRepository, createPluggyManualGuard, createPluggyRepository } from "@finance/db";
+import { createFinanceRepository, createPluggyManualGuard, createPluggyRepository, type FinanceScope } from "@finance/db";
 import { createTestSchema, testDatabaseUrl } from "@finance/db/testing";
 import { FinanceService } from "@finance/domain";
 import { PATCH as saveSettings, GET as readSettings } from "../../app/api/integrations/pluggy/settings/route";
@@ -13,6 +13,7 @@ import { POST as manualSync } from "../../app/api/integrations/pluggy/sync/route
 import { POST as webhook } from "../../app/api/webhooks/pluggy/route";
 import { GET as agentList, POST as agentPropose } from "../../app/api/v1/pluggy/agent/route";
 import { financeRevision } from "../finance-events";
+import { testAccess } from "../test-runtime";
 import { pluggyClient, type PluggyTransaction, type PluggyTransactionFilter } from "./client";
 
 const clientId = "45b69850-aded-442f-a8b9-0000000000aa", itemId = "45b69850-aded-442f-a8b9-000000000001", externalAccountId = "45b69850-aded-442f-a8b9-00000000000b";
@@ -20,7 +21,12 @@ const syncToken = "s".repeat(48), agentToken = "p".repeat(48), day = "2026-12-04
 
 describe("Pluggy review through the routes, on PostgreSQL", { skip: !testDatabaseUrl }, () => {
   let database: Awaited<ReturnType<typeof createTestSchema>>;
-  before(async () => { database = await createTestSchema(); });
+  let scope: FinanceScope;
+  before(async () => {
+    database = await createTestSchema();
+    const { rows: [space] } = await database.pool.query("SELECT id FROM financial_spaces");
+    scope = { spaceId: space.id, actor: "maintenance" };
+  });
   after(() => database.close());
   beforeEach(async () => {
     await database.pool.query("TRUNCATE auth_users, accounts, transactions, idempotency_claims CASCADE");
@@ -30,8 +36,8 @@ describe("Pluggy review through the routes, on PostgreSQL", { skip: !testDatabas
   /** Connects a bank account whose statement holds one purchase, and collects it. Only the provider is simulated. */
   async function collect(t: TestContext, change: Partial<PluggyTransaction> = {}, card = false) {
     t.mock.timers.enable({ apis: ["Date"], now: new Date(`${day}T15:00:00Z`) });
-    const repository = createFinanceRepository(database.db), service = new FinanceService(repository);
-    const api = openApi(t, { marvinRepository: repository, marvinFinance: service, marvinPluggyRepository: createPluggyRepository(database.db), marvinPluggyManualGuard: createPluggyManualGuard(database.db) });
+    const service = new FinanceService(createFinanceRepository(database.db, scope));
+    const api = openApi(t, { service, pluggyRepository: createPluggyRepository(database.db, scope), pluggyManualGuard: createPluggyManualGuard(database.db, scope) });
     setForTest(t, process.env, { PLUGGY_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64url"), PLUGGY_ENCRYPTION_KEY_VERSION: "1", PLUGGY_SYNC_TOKEN: syncToken, PLUGGY_AGENT_API_TOKEN: agentToken });
     const transaction: PluggyTransaction = {
       id: "45b69850-aded-442f-a8b9-000000000016", externalAccountId, bookedOn: day, occurredOn: day, occurredAt: null, description: "Padaria", amountMinor: "-2000", kind: "expense", status: "posted",
@@ -80,9 +86,9 @@ describe("Pluggy review through the routes, on PostgreSQL", { skip: !testDatabas
     assert.deepEqual(impact.entries, [{ accountId, amountMinor: "-2000" }]);
     assert.equal((await history()).length, 0, "a prévia não grava");
     assert.equal((await confirm(previewId, { key: "" })).status, 400);
-    const revision = financeRevision(), results = await Promise.all([confirm(previewId), confirm(previewId)]);
+    const revision = financeRevision(testAccess.spaceId), results = await Promise.all([confirm(previewId), confirm(previewId)]);
     assert.deepEqual(results.map(row => row.status), [200, 200], results.map(row => row.text).join());
-    assert.notEqual(financeRevision(), revision);
+    assert.notEqual(financeRevision(testAccess.spaceId), revision);
     const [created, ...others] = await history();
     assert.deepEqual([others.length, created!.source, created!.reviewStatus, results.map(row => row.body.data.transactionId)], [0, "import", "confirmed", [created!.id, created!.id]]);
     assert.equal(await service.accountBalance(accountId), 98000n);

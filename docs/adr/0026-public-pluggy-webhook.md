@@ -30,7 +30,7 @@ O Cloudflare Access foi descartado porque exige uma credencial em cabeçalho.
 
 **Falha fechada.** Sem uma chave válida no ambiente, a rota responde 404.
 
-**Resposta rápida e leitura limitada.** A conferência começa depois da resposta, porque a Pluggy espera no máximo dez segundos. O primeiro aviso inicia a leitura na hora. Os seguintes são atendidos juntos por outra, cinco minutos depois. Uma leitura incompleta é repetida até três vezes, com o mesmo intervalo.
+**Resposta rápida e leitura limitada.** A conferência começa depois da resposta, porque a Pluggy espera no máximo dez segundos. Cada pessoa tem a própria fila (ver [ADR 0027](0027-financial-spaces.md)). O primeiro aviso inicia a leitura na hora. Os seguintes são atendidos juntos por outra, cinco minutos depois. Uma leitura incompleta é repetida até três vezes, com o mesmo intervalo.
 
 ## Consequências
 

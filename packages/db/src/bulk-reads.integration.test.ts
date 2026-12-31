@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { FinanceService } from "@finance/domain";
 import { createFinanceRepository } from "./repositories.js";
+import type { FinanceScope } from "./scope.js";
 import { applyMigrations, createTestSchema, testDatabaseUrl } from "./test-database.js";
+import { bindMigratedSpace } from "./test-space.js";
 
 const february = { from: "2026-02-01", to: "2026-02-28" }, march = { from: "2026-03-01", to: "2026-03-31" };
 const category = (name: string) => ({ id: randomUUID(), name, type: "expense" as const, parentId: null, isArchived: false });
@@ -13,6 +15,7 @@ describe("bulk reads", { skip: !testDatabaseUrl }, () => {
   let repository: ReturnType<typeof createFinanceRepository>;
   let service: FinanceService;
   let bank: string;
+  let scope: FinanceScope;
   let queries = 0;
 
   before(async () => {
@@ -22,7 +25,8 @@ describe("bulk reads", { skip: !testDatabaseUrl }, () => {
       Object.assign(client, { query: (...input: unknown[]) => { queries++; return run(...input); } });
     });
     await applyMigrations(database.pool);
-    repository = createFinanceRepository(database.db); service = new FinanceService(repository);
+    scope = await bindMigratedSpace(database.pool);
+    repository = createFinanceRepository(database.db, scope); service = new FinanceService(repository);
     const account = { currency: "BRL", openingDate: "2026-01-01", institutionId: null };
     bank = await service.createAccount({ ...account, name: "Banco", type: "checking", openingBalanceMinor: 100000n }, "bulk-bank");
     const card = await service.createAccount({ ...account, name: "Cartão", type: "credit_card", openingBalanceMinor: 0n,
@@ -96,7 +100,7 @@ describe("bulk reads", { skip: !testDatabaseUrl }, () => {
   test("a failed read undoes the transaction and gives the only connection back in working order", async () => {
     const single = database.connect({ max: 1 });
     try {
-      const lone = createFinanceRepository(single.db);
+      const lone = createFinanceRepository(single.db, scope);
       await assert.rejects(lone.transaction(tx => Promise.all([tx.accounts.list(), tx.accounts.get("invalid" as never), tx.categories.list()]), { readOnly: true }));
       assert.deepEqual(await lone.transaction(tx => Promise.all([tx.accounts.list(), tx.categories.list()])), [await lone.transaction(tx => tx.accounts.list()), await lone.transaction(tx => tx.categories.list())]);
       await assert.rejects(lone.transaction(async tx => { await tx.categories.save(category("Desfeita")); await tx.accounts.get("invalid" as never); }));

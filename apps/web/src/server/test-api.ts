@@ -8,12 +8,14 @@ import { FinanceService } from "@finance/domain";
 import { MemoryRepository } from "@finance/domain/memory";
 import { GET, POST } from "../app/api/v1/[...path]/route";
 import { CSRF_COOKIE, SESSION_COOKIE } from "./auth";
+import type { FinanceRuntime } from "./finance";
+import { testAccess, testRuntime, type TestApplication } from "./test-runtime";
 
 export const origin = "https://marvin.test";
 export const apiToken = "test-api-token-with-at-least-32-bytes-long";
 export const sessionToken = "a".repeat(43);
 export const session = {
-  userId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", username: "owner", csrfToken: "csrf", expiresAt: new Date("2999-01-01"),
+  userId: testAccess.userId, username: "owner", csrfToken: "csrf", expiresAt: new Date("2999-01-01"),
   dashboardPreferences: { cycleStartDay: 11, periodMode: "financial" as const },
 };
 
@@ -54,11 +56,11 @@ export async function send<R extends Request>(handler: (request: R, context: nev
 }
 
 /** The finance API over the real rules, kept in memory. Pass `service` to replace it. */
-export function openApi(t: TestContext, globals: Record<string, unknown> = {}) {
+export function openApi(t: TestContext, { auth, spaces, ...application }: TestApplication & { auth?: Record<string, unknown>; spaces?: Partial<FinanceRuntime["spaces"]> } = {}) {
   const repository = new MemoryRepository(), service = new FinanceService(repository);
   setForTest(t, globalThis, {
-    marvinRepository: repository, marvinFinance: service, marvinPluggyManualGuard: undefined,
-    marvinAuth: { readSession: async (token: string) => token === sessionToken ? session : null, readOwnerPreferences: async () => session.dashboardPreferences }, ...globals,
+    marvinFinanceRuntime: testRuntime({ service, ...application }, spaces),
+    marvinAuth: { readSession: async (token: string) => token === sessionToken ? session : null, readDashboardPreferences: async () => session.dashboardPreferences, ...auth },
   });
   setForTest(t, process.env, { MCP_API_TOKEN: apiToken, APP_ORIGIN: origin });
   const params = (path: string) => ({ path: path.split("?")[0]!.split("/") });

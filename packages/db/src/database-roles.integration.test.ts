@@ -15,6 +15,8 @@ import { migrateDatabase } from "./migrate-database.js";
 import { createPluggyManualGuard } from "./pluggy-manual.js";
 import { createPluggyRepository } from "./pluggy.js";
 import { createFinanceRepository } from "./repositories.js";
+import type { FinanceScope } from "./scope.js";
+import { createSpaceRepository } from "./spaces.js";
 import { applyMigrations, testDatabaseUrl } from "./test-database.js";
 import { wipeFinancialData } from "./wipe.js";
 
@@ -52,6 +54,7 @@ describe("runtime role on a migrated database", { skip: !testDatabaseUrl }, () =
   let service: FinanceService;
   let auth: ReturnType<typeof createAuthRepository>;
   let pluggy: ReturnType<typeof createPluggyRepository>;
+  let scope: FinanceScope;
   let ownerId: string, category: string, provisioningOutput: string;
   const connection = (user: string, password: string) => {
     const result = new URL(database.url);
@@ -74,8 +77,11 @@ describe("runtime role on a migrated database", { skip: !testDatabaseUrl }, () =
     migrator = createDatabase(connection("marvin_migrator", migrationPassword));
     await provisionOwner(migrator.db, "owner", ownerPassword);
     ownerId = (await migrator.pool.query("SELECT id FROM auth_users")).rows[0].id;
-    auth = createAuthRepository(app.db); pluggy = createPluggyRepository(app.db);
-    service = new FinanceService(createFinanceRepository(app.db));
+    const access = (await createSpaceRepository(app.db).access(ownerId))!;
+    assert.equal(access.role, "owner");
+    scope = { spaceId: access.spaceId, actor: { userId: ownerId } };
+    auth = createAuthRepository(app.db); pluggy = createPluggyRepository(app.db, scope);
+    service = new FinanceService(createFinanceRepository(app.db, scope));
     category = await service.createCategory({ name: "General", type: "expense", parentId: null }, "category");
     assert.equal((await pluggy.saveSettings(ownerId, null, pluggySettings))?.revision, 1);
   });
@@ -318,8 +324,8 @@ describe("runtime role on a migrated database", { skip: !testDatabaseUrl }, () =
     const fixture = await pendingObservation(), { commit } = await expensePreview(fixture);
     const { transactionId } = await commit() as { transactionId: string };
     const candidates = [{ transactionId, occurredOn: "2026-01-05", amountMinor: "-125", description: "Synthetic expense", score: 65, reasons: ["Valor exato"] }];
-    const guard = createPluggyManualGuard(app.db);
-    const manual = { userId: ownerId, accountId: fixture.accountId, kind: "expense", amountMinor: -125n, occurredOn: "2026-01-05" } as const;
+    const guard = createPluggyManualGuard(app.db, scope);
+    const manual = { accountId: fixture.accountId, kind: "expense", amountMinor: -125n, occurredOn: "2026-01-05" } as const;
     const duplicate = await guard(manual, () => false, () => { throw new Error("unexpected write"); });
     assert.ok(duplicate.type === "duplicate");
     assert.deepEqual(duplicate.evidence.matches.map(match => match.transactionId), [transactionId]);
@@ -352,7 +358,7 @@ describe("runtime role on a migrated database", { skip: !testDatabaseUrl }, () =
     assert.deepEqual(await service.transactionHistory("2026-01-01", "2026-01-31"), []);
     assert.equal((await migrator.pool.query("SELECT id FROM investment_positions")).rowCount, 0);
     assert.deepEqual(await pluggy.listAccountLinks(ownerId), []);
-    assert.equal(await pluggy.lastRun(ownerId), null);
+    assert.equal((await pluggy.getStatus(ownerId))?.lastRunAt ?? null, null);
     assert.deepEqual(await preserved(), kept);
     assert.equal((await pluggy.getSettings(ownerId))?.encryptedSecret, pluggySettings.encryptedSecret);
     assert.ok((await pluggy.listConnections(ownerId)).some(row => row.id === connection.id));
@@ -368,7 +374,7 @@ test("legacy ownership adoption is explicit, atomic and preserves financial rows
     await applyMigrations(legacy);
     await legacy.query("CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations (id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)");
     const id = randomUUID();
-    await legacy.query("INSERT INTO institutions(id, name) VALUES ($1, 'Existing institution')", [id]);
+    await legacy.query("INSERT INTO institutions(id, name, space_id) SELECT $1, 'Existing institution', id FROM financial_spaces", [id]);
     const passwords = { appPassword: "a".repeat(64), migrationPassword: "b".repeat(64) };
     await assert.rejects(provisionDatabaseRoles(legacy, passwords), /adopt-existing/);
     assert.equal((await roles()).rowCount, 0);

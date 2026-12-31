@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, ne, not, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, max, ne, not, or, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { createFinanceTransactionContext, serializableFinanceTransaction } from "./repositories.js";
-import { authUsers, pluggyAccountLinks, pluggyConnections, pluggyObservations, pluggyReviewPreviews, pluggyRuns, pluggySettings } from "./schema/index.js";
+import { runInFinanceSpace, type FinanceScope } from "./scope.js";
+import { accounts, pluggyAccountLinks, pluggyConnections, pluggyObservations, pluggyReviewPreviews, pluggyRuns, pluggySettings } from "./schema/index.js";
 
 type SettingsInput = Pick<typeof pluggySettings.$inferInsert, "clientId" | "encryptedSecret" | "reconciliationEnabled" | "fromOn">;
 type ConnectionInput = Pick<typeof pluggyConnections.$inferInsert, "itemId" | "name">;
@@ -73,13 +74,6 @@ function createPluggyContext(db: Database) {
       return row ?? null;
     },
 
-    async getActiveSettings() {
-      const [row] = await db.select({ settings: pluggySettings }).from(pluggySettings)
-        .innerJoin(authUsers, eq(authUsers.id, pluggySettings.userId))
-        .where(and(eq(authUsers.isActive, true), eq(authUsers.owner, true)));
-      return row?.settings ?? null;
-    },
-
     async saveSettings(userId: string, expectedRevision: number | null, input: SettingsInput) {
       if (expectedRevision === null) {
         const [row] = await db.insert(pluggySettings).values({ userId, ...input }).onConflictDoNothing().returning();
@@ -108,10 +102,10 @@ function createPluggyContext(db: Database) {
     async addConnection(userId: string, revision: number, input: ConnectionInput) {
       return db.transaction(async tx => {
         if ((await lockSettings(tx, userId))?.revision !== revision) return null;
-        const [row] = await tx.insert(pluggyConnections).values({ userId, ...input }).onConflictDoUpdate({
-          target: [pluggyConnections.userId, pluggyConnections.itemId], set: { name: input.name, removedAt: null },
-          setWhere: isNotNull(pluggyConnections.removedAt),
-        }).returning();
+        // The settings lock serializes this. The unique key includes `space_id`, which Drizzle does not know as a conflict target.
+        const [restored] = await tx.update(pluggyConnections).set({ name: input.name, removedAt: null })
+          .where(and(eq(pluggyConnections.userId, userId), eq(pluggyConnections.itemId, input.itemId), isNotNull(pluggyConnections.removedAt))).returning();
+        const [row] = restored ? [restored] : await tx.insert(pluggyConnections).values({ userId, ...input }).onConflictDoNothing().returning();
         if (!row) return null;
         await tx.update(pluggySettings).set({ revision: nextRevision }).where(settingsRevision(userId, revision));
         return row;
@@ -161,6 +155,15 @@ function createPluggyContext(db: Database) {
           ...inserts.map(link => link.accountId),
         ];
         if (new Set(finalAccountIds).size !== finalAccountIds.length) return false;
+        if (inserts.length > 0) {
+          // Participants lock only their own settings, so the shared account is what serializes them.
+          await tx.select({ id: accounts.id }).from(accounts)
+            .where(inArray(accounts.id, inserts.map(link => link.accountId))).orderBy(accounts.id).for("update");
+          const followedByOthers = await tx.select({ id: pluggyAccountLinks.id }).from(pluggyAccountLinks).where(and(
+            ne(pluggyAccountLinks.userId, userId), inArray(pluggyAccountLinks.accountId, inserts.map(link => link.accountId)),
+          )).limit(1);
+          if (followedByOthers.length > 0) return false;
+        }
 
         // Remove all replaced links first so accounts can be swapped under the unique constraint.
         if (replaced.length > 0) {
@@ -175,11 +178,12 @@ function createPluggyContext(db: Database) {
       });
     },
 
-    async lastRun(userId: string) {
-      const [row] = await db.select({
-        status: pluggyRuns.status, finishedAt: pluggyRuns.finishedAt, retrieved: pluggyRuns.retrieved, pending: pluggyRuns.pending,
-      }).from(pluggyRuns).where(and(eq(pluggyRuns.userId, userId), ne(pluggyRuns.status, "in_progress")))
-        .orderBy(desc(pluggyRuns.finishedAt)).limit(1);
+    /** What the main screen asks for whenever it opens, in one query. */
+    async getStatus(userId: string) {
+      const { clientId, reconciliationEnabled, fromOn } = pluggySettings;
+      const [row] = await db.select({ clientId, reconciliationEnabled, fromOn, lastRunAt: max(pluggyRuns.finishedAt) }).from(pluggySettings)
+        .leftJoin(pluggyRuns, and(eq(pluggyRuns.userId, pluggySettings.userId), ne(pluggyRuns.status, "in_progress")))
+        .where(eq(pluggySettings.userId, userId)).groupBy(clientId, reconciliationEnabled, fromOn);
       return row ?? null;
     },
 
@@ -339,16 +343,27 @@ function createPluggyContext(db: Database) {
   };
 }
 
-export function createPluggyRepository(db: Database) {
+type PluggyContext = ReturnType<typeof createPluggyContext>;
+
+/** Runs every operation of the context inside its own transaction, bound to the space. */
+function scopedPluggyContext(db: Database, scope: FinanceScope): PluggyContext {
+  const names = Object.keys(createPluggyContext(db)) as (keyof PluggyContext)[];
+  return Object.fromEntries(names.map(name => [name, (...args: unknown[]) => runInFinanceSpace(db, scope, async tx => {
+    const operation = createPluggyContext(tx)[name] as (...args: unknown[]) => Promise<unknown>;
+    return operation(...args);
+  })])) as unknown as PluggyContext;
+}
+
+export function createPluggyRepository(db: Database, scope: FinanceScope) {
   return {
-    ...createPluggyContext(db),
+    ...scopedPluggyContext(db, scope),
     async commitPreview<T>(
       userId: string,
       previewId: string,
       apply: (preview: typeof pluggyReviewPreviews.$inferSelect, observation: typeof pluggyObservations.$inferSelect,
         finance: ReturnType<typeof createFinanceTransactionContext>, linkedElsewhere: ReadonlySet<string>) => Promise<{ value: T; transactionId?: string; /** Entry that no longer answers this movement. */ releasedId?: string }>,
     ) {
-      return serializableFinanceTransaction(db, async tx => {
+      return serializableFinanceTransaction(db, scope, async tx => {
         const settings = await lockSettings(tx, userId);
         const [preview] = await tx.select().from(pluggyReviewPreviews).where(and(
           previewScope(userId, previewId), or(gt(pluggyReviewPreviews.expiresAt, sql`now()`), isNotNull(pluggyReviewPreviews.consumedAt)),

@@ -17,6 +17,7 @@ A demo usa dados fictícios e permite testar o painel e cinco ações do Hermes 
 - Compras parceladas, faturas, previsões e relatórios.
 - API HTTP autenticada e servidor MCP separado.
 - Persistência PostgreSQL com regras financeiras centralizadas.
+- Espaços financeiros pessoais e compartilhados, com permissões de administração, edição ou somente leitura.
 
 ## Instalação no homelab
 
@@ -62,7 +63,7 @@ Em **Investimentos → Outras operações**, cadastre uma conta vinculada à cor
 
 Em **Posições**, expanda uma classe para ver os lotes atuais e o saldo sem detalhamento. Selecione a conta e cadastre o ativo com classe, tipo e emissor. Selecione **Registrar compra** para uma aplicação nova ou **Detalhar saldo anterior** para identificar parte do extrato sem movimentar caixa. A primeira operação fixa a data de corte da conta. Complete as classes antes de confirmar. Se o caixa contábil incluir aportes já aplicados, confira a diferença com o extrato em **Detalhar saldo anterior**. Confirme o débito somente se toda a diferença corresponder a aplicações anteriores da conta. A partir daí, atualize os valores nos lotes. Novos extratos agregados servem para conferência. Veja o [exemplo de renda fixa](specs/investimentos/design.md).
 
-A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runtime-and-migration-roles.md): a Web usa `marvin_app`; migrations e manutenção usam `marvin_migrator`; o provisionamento de roles usa a conexão administrativa. Isso não cria perfis de usuário na interface. Para bases existentes, siga o procedimento explícito `--adopt-existing` no [guia de deploy](docs/deployment.md#separação-de-privilégios-postgresql); não altere ownership de uma base real sem backup e revisão.
+A separação técnica do banco está no [ADR 0012](docs/adr/0012-database-runtime-and-migration-roles.md): a Web usa `marvin_app`; migrations e manutenção usam `marvin_migrator`; o provisionamento de roles usa a conexão administrativa. Isso não cria usuários da interface: outras contas e o compartilhamento seguem o [guia de espaços financeiros](docs/deployment.md#espaços-financeiros-e-outras-contas). Para bases existentes, siga o procedimento explícito `--adopt-existing` no [guia de deploy](docs/deployment.md#separação-de-privilégios-postgresql); não altere ownership de uma base real sem backup e revisão.
 
 ## Documentação
 

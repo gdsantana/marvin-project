@@ -22,7 +22,7 @@ type Method = (...input: never[]) => unknown;
 /** Any repository method a test does not provide fails, so reaching storage by mistake is noticed. */
 function openPluggy(t: TestContext, methods: Record<string, Method> = {}) {
   const repository = new Proxy(methods, { get: (target, name: string) => target[name] ?? (() => { throw new Error(`secret storage error: ${name}`); }) });
-  const api = openApi(t, { marvinPluggyRepository: repository });
+  const api = openApi(t, { pluggyRepository: repository });
   setForTest(t, process.env, { ...env, PLUGGY_SYNC_TOKEN: syncToken, PLUGGY_AGENT_API_TOKEN: agentToken });
   return api;
 }
@@ -47,7 +47,7 @@ test("as rotas da Pluggy exigem a sessão do dono e nunca aceitam a credencial d
 });
 
 test("a coleta agendada e o agente usam credenciais próprias, distintas e longas", async t => {
-  openPluggy(t, { getActiveSettings: async () => null });
+  openPluggy(t, { getSettings: async () => null });
   const body = { requestId: id("1") };
   const call = (handler: (request: Request) => Promise<Response>, token: string) => send(handler, "/", { method: "POST", body, as: "anonymous", headers: { authorization: `Bearer ${token}` } });
   for (const [handler, refused] of [[cronSync.POST, [apiToken, agentToken, ""]], [agent.POST, [apiToken, syncToken, ""]]] as const) {
@@ -70,7 +70,7 @@ test("a chave da Pluggy é validada, cifrada e trocada só junto com o Client ID
   let current: typeof saved | null = null, conflict = false;
   const writes: Array<[revision: number | null, input: typeof saved]> = [];
   openPluggy(t, {
-    getSettings: async () => current, lastRun: async () => null, listConnections: async () => [{ id: id("1"), itemId: id("2"), name: "Banco" }],
+    getSettings: async () => current, getStatus: async () => current && { ...current, lastRunAt: null }, listConnections: async () => [{ id: id("1"), itemId: id("2"), name: "Banco" }],
     saveSettings: async (_user: string, revision: number | null, input: typeof saved) => { if (conflict) return null; writes.push([revision, input]); return current = { ...saved, ...input }; },
   });
   const validated = t.mock.method(pluggyClient, "validateCredentials", async () => undefined);

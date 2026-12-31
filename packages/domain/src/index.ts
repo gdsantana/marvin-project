@@ -1,5 +1,6 @@
 import { DomainError } from "./domain-error.ts";
 export { DomainError } from "./domain-error.ts";
+export * from "./spaces.ts";
 import { applyLot, initialBook, projectLots } from "./investment-lots.ts";
 
 import { assetInputSchema, lotCommandSchema, type InvestmentAsset, type LotCommand, type LotEvent } from "@finance/contracts";

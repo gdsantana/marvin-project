@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bootstrapCategories } from "./bootstrap-categories.js";
+import { bindMigratedSpace } from "./test-space.js";
 import { applyMigrations, createTestSchema, testDatabaseUrl } from "./test-database.js";
 
 test("category bootstrap preserves existing data and supports concurrent replays atomically", { skip: !testDatabaseUrl }, async () => {
   const { db, pool, close } = await createTestSchema();
   try {
+    await bindMigratedSpace(pool);
     await applyMigrations(pool, file => file === "0004_statement_adjustment_category.sql");
     assert.equal((await pool.query("SELECT count(*)::int AS count FROM categories WHERE name = 'Ajuste de fatura' AND type = 'expense' AND parent_id IS NULL")).rows[0].count, 1);
     await pool.query("INSERT INTO institutions (name) VALUES ('Banco existente')");

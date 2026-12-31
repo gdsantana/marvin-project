@@ -3,11 +3,12 @@ import { test } from "node:test";
 import { FinanceService, type FinanceRepository } from "@finance/domain";
 import { createFinanceRepository } from "./repositories.js";
 import { createTestSchema, testDatabaseUrl } from "./test-database.js";
+import { bindMigratedSpace } from "./test-space.js";
 
 test("summary retains one PostgreSQL snapshot while a concurrent income commits", { skip: !testDatabaseUrl }, async () => {
-  const { db, close } = await createTestSchema();
+  const { db, pool, close } = await createTestSchema();
   try {
-    const repository = createFinanceRepository(db);
+    const repository = createFinanceRepository(db, await bindMigratedSpace(pool));
     const writer = new FinanceService(repository);
     const accountId = await writer.createAccount({ name: "Snapshot", type: "checking", currency: "BRL", openingBalanceMinor: 1000n, openingDate: "2026-10-01", institutionId: null }, "snapshot-account");
     const income = { accountId, occurredOn: "2026-10-10", description: "Snapshot income", source: "manual" as const, reviewStatus: "confirmed" as const, categoryId: null };

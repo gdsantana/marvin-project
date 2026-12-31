@@ -4,14 +4,15 @@ Como manter o carregamento do painel e do MCP no nível do [ADR 0023](adr/0023-b
 
 ## Regras para novas telas, rotas e ferramentas
 
-1. **A tela abre com os dados.** Inclua o que ela precisa em `initialPaths` (`workspace-queries.ts`). O componente começa com `initial(path)` e só pede de novo se `takeInitial(path)` for falso. Meta: nenhuma chamada na abertura.
+1. **A tela abre com os dados.** Inclua o que ela precisa em `initialPaths` (`workspace-queries.ts`). O componente começa com `initial(path)` e só pede de novo se `takeInitial(path)` for falso. Meta: nenhuma chamada na abertura. O servidor só prepara dados para quem participa de um único espaço, porque a escolha do espaço fica na aba do navegador.
 2. **Uma tela ou análise, uma rota.** Combine leituras em uma rota que use um único snapshot, em vez de somar requisições.
 3. **O número de consultas SQL não depende da quantidade de linhas.** Use portas em lote (`history.load`, `reporting.load`, `statements.details`). Não consulte o banco dentro de um laço sobre lançamentos, contas ou faturas.
 4. **Limite a leitura ao período.** Só carregue o histórico completo quando a pessoa pedir algo que dependa dele.
 5. **Leituras independentes vão juntas.** Use `Promise.all` dentro da mesma transação somente leitura.
 6. **JavaScript por tela.** Use `next/dynamic` por tela, não por gráfico. Se a tela que vem pronta do servidor usa `useId` (abas e diálogos do Base UI, por exemplo), use `React.lazy` com `Suspense`: com `next/dynamic`, os ids podem mudar na hidratação. Para abrir, importe de `@finance/contracts/panel`; carregue os schemas por `lib/contract-schemas.ts`.
 7. **MCP com poucas chamadas.** Prefira ampliar `get_financial_overview` com uma opção a criar uma ferramenta que o agente precise chamar em sequência. Descrições também contam: `tools/list` vai inteiro para o agente.
-8. **Nada de dados antigos.** Datas na tela têm fuso explícito, e respostas iniciais são descartadas quando os dados mudam.
+8. **Sem consulta só para autorizar uma leitura.** Rotas que apenas leem finanças usam `authorizeRead`; a participação é conferida dentro da transação da leitura.
+9. **Nada de dados antigos.** Datas na tela têm fuso explícito, e respostas iniciais são descartadas quando os dados mudam.
 
 ## Verificação
 

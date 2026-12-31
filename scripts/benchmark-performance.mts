@@ -69,7 +69,8 @@ async function seed(months: number) {
   const { db, pool } = createDatabase(connection());
   try {
     await provisionOwner(db, "owner", ownerPassword);
-    const service = new FinanceService(createFinanceRepository(db));
+    const { rows: [space] } = await pool.query("SELECT id FROM financial_spaces");
+    const service = new FinanceService(createFinanceRepository(db, { spaceId: space.id, actor: "maintenance" }));
     let sequence = 0;
     const key = () => `benchmark-${sequence++}`;
     const openingDate = addMonths(today, -months, 1);

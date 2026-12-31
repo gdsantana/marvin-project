@@ -1,20 +1,25 @@
 import assert from "node:assert/strict";
 import test, { after, before, describe, type TestContext } from "node:test";
 import { openApi } from "./test-api";
-import { createFinanceRepository } from "@finance/db";
+import { createFinanceRepository, type FinanceScope } from "@finance/db";
 import { createTestSchema, testDatabaseUrl } from "@finance/db/testing";
 import { FinanceService } from "@finance/domain";
 
 describe("credit card API on PostgreSQL", { skip: !testDatabaseUrl }, () => {
   let database: Awaited<ReturnType<typeof createTestSchema>>;
   let sequence = 0;
-  before(async () => { database = await createTestSchema(); });
+  let scope: FinanceScope;
+  before(async () => {
+    database = await createTestSchema();
+    const { rows: [space] } = await database.pool.query("SELECT id FROM financial_spaces");
+    scope = { spaceId: space.id, actor: "maintenance" };
+  });
   after(() => database.close());
 
   /** The API over PostgreSQL, a checking account and a card. A negative `legacyDebt` arrives later, so no statement holds it. */
   async function openCard(t: TestContext, { openingDate = "2026-10-01", openingBalanceMinor = 0n, legacyDebt }: { openingDate?: string; openingBalanceMinor?: bigint; legacyDebt?: string } = {}) {
-    const repository = createFinanceRepository(database.db), service = new FinanceService(repository), prefix = `card-${++sequence}`;
-    const { post } = openApi(t, { marvinRepository: repository, marvinFinance: service });
+    const service = new FinanceService(createFinanceRepository(database.db, scope)), prefix = `card-${++sequence}`;
+    const { post } = openApi(t, { service });
     const bank = await service.createAccount({ name: "Conta", type: "checking", currency: "BRL", openingBalanceMinor: 100000n, openingDate: "2026-01-01", institutionId: null }, `${prefix}-bank`);
     const card = await service.createAccount({ name: "Cartão", type: "credit_card", currency: "BRL", openingBalanceMinor, openingDate, institutionId: null,
       cardSettings: { creditLimitMinor: null, closingDay: 20, dueDay: 28, billingTimezone: "America/Sao_Paulo", billingMode: "manual" } }, `${prefix}-card`);

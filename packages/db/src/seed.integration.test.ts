@@ -5,6 +5,7 @@ import { cleanDevelopment } from "./clean.js";
 import { createFinanceRepository } from "./repositories.js";
 import { seedDevelopment } from "./seed.js";
 import { createTestSchema, testDatabaseUrl } from "./test-database.js";
+import { bindMigratedSpace } from "./test-space.js";
 
 type Scenario = { now: string; months: string[]; today: string };
 const october: Scenario = { now: "2026-10-31T15:00:00Z", months: ["2026-08", "2026-09", "2026-10"], today: "2026-10-31" };
@@ -21,7 +22,7 @@ async function openSeed(t: TestContext, scenario: Scenario) {
   await pool.query("CREATE TABLE __drizzle_migrations (id int); INSERT INTO __drizzle_migrations VALUES (1)");
   const clean = () => cleanDevelopment(db, { DATABASE_URL: testDatabaseUrl!, SEED_DEVELOPMENT: "true", NODE_ENV: "test" });
   await clean(); // The migrations insert categories of their own.
-  const service = new FinanceService(createFinanceRepository(db));
+  const service = new FinanceService(createFinanceRepository(db, await bindMigratedSpace(pool)));
   const seed = () => seedDevelopment(service, new Date(scenario.now));
   const assertSeed = async () => {
     const counts = await pool.query("SELECT (SELECT count(*) FROM institutions)::int AS institutions, (SELECT count(*) FROM accounts)::int AS accounts, (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM transactions)::int AS transactions, (SELECT count(*) FROM installment_plans)::int AS plans, (SELECT count(*) FROM statement_payments)::int AS payments");
@@ -103,7 +104,7 @@ test("development seed can be replayed, cleaned and loaded again", { skip: !test
   await service.createCategory({ name: "Categoria manual", type: "expense", parentId: null }, "manual-category");
   await clean();
   await clean();
-  const tables = await pool.query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> '__drizzle_migrations'");
+  const tables = await pool.query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename NOT IN ('__drizzle_migrations', 'financial_spaces')");
   for (const { tablename } of tables.rows) {
     const result = await pool.query(`SELECT count(*)::int AS count FROM "${tablename}"`);
     assert.equal(result.rows[0].count, 0, tablename);

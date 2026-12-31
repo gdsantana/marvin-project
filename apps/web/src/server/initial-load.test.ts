@@ -3,19 +3,20 @@ import { test } from "node:test";
 import { FinanceService } from "@finance/domain";
 import { MemoryRepository } from "@finance/domain/memory";
 import { initialWorkspaceState, withInitialLoad } from "../components/workspace-initial";
-import { initialPaths, revisionKey, sessionPath } from "../components/workspace-queries";
+import { initialPaths, revisionKey, sessionPath, spaceEntryKey, spacesPath } from "../components/workspace-queries";
 import { type WorkspaceClient } from "../components/workspace-client";
 import { financeRevision, notifyFinanceChanges } from "./finance-events";
 import { readInitialLoad } from "./initial-load";
+import { testAccess, testRuntime } from "./test-runtime";
 
 const token = "a".repeat(43);
 const session = { userId: "3b68c5e8-e4b7-43f1-8ce8-e8d16a0cba54", username: "owner", csrfToken: "csrf", expiresAt: new Date(), dashboardPreferences: { cycleStartDay: 11, periodMode: "financial" } };
 
 async function withRuntime(work: (repository: MemoryRepository) => Promise<void>) {
-  const runtime = globalThis as Record<string, unknown>, keys = ["marvinFinance", "marvinRepository", "marvinAuth"];
+  const runtime = globalThis as Record<string, unknown>, keys = ["marvinFinanceRuntime", "marvinAuth"];
   const previous = keys.map(key => [key, runtime[key]] as const);
   const repository = new MemoryRepository();
-  Object.assign(runtime, { marvinRepository: repository, marvinFinance: new FinanceService(repository), marvinAuth: { readSession: async (value: string) => value === token ? session : null } });
+  Object.assign(runtime, { marvinFinanceRuntime: testRuntime({ service: new FinanceService(repository) }), marvinAuth: { readSession: async (value: string) => value === token ? session : null } });
   try { await work(repository); }
   finally { for (const [key, value] of previous) if (value === undefined) delete runtime[key]; else runtime[key] = value; }
 }
@@ -33,7 +34,7 @@ test("the page carries financial data only for a valid session and a known scree
   assert.equal(await readInitialLoad(null, token), null);
   assert.equal(await readInitialLoad("/unknown", token), null);
   // The link has its own period, so only the session and the version of the data come along.
-  assert.deepEqual(Object.keys((await readInitialLoad("/entries?from=2026-01-01&to=2026-01-31", token))!).sort(), [sessionPath, revisionKey].sort());
+  assert.deepEqual(Object.keys((await readInitialLoad("/entries?from=2026-01-01&to=2026-01-31", token))!).sort(), [sessionPath, revisionKey, spaceEntryKey, spacesPath].sort());
   assert.equal(repository.transactionCount, 0);
 }));
 
@@ -42,8 +43,8 @@ test("each screen receives every answer it will ask for", () => withRuntime(asyn
   const accountId = "fc67c6e4-714a-4cc6-9a44-577b50a98456";
   for (const [target, section] of [["/", "overview"], ["/entries", "entries"], ["/new", "entries"], ["/accounts", "accounts"], ["/statements", "statements"], ["/investments", "investments"], ["/reports", "reports"]] as const) {
     const initial = await readInitialLoad(target, token);
-    assert.deepEqual(Object.keys(initial!).sort(), [revisionKey, sessionPath, ...initialPaths(section, session.dashboardPreferences as never)].sort(), target);
-    assert.ok(Object.entries(initial!).every(([path, answer]) => path === revisionKey || (answer as { ok: boolean }).ok));
+    assert.deepEqual(Object.keys(initial!).sort(), [revisionKey, spaceEntryKey, sessionPath, spacesPath, ...initialPaths(section, session.dashboardPreferences as never)].sort(), target);
+    assert.ok(Object.entries(initial!).every(([path, answer]) => path === revisionKey || path === spaceEntryKey || (answer as { ok: boolean }).ok));
     const state = initialWorkspaceState(withInitialLoad(network().client, initial).client, section);
     assert.equal(state?.csrf, "csrf");
     assert.ok(state?.data, target);
@@ -57,6 +58,12 @@ test("each screen receives every answer it will ask for", () => withRuntime(asyn
   // An account that does not exist loses only its own report, which the screen then asks for by itself.
   const account = await readInitialLoad(`/accounts/${accountId}`, token);
   assert.ok(Object.keys(account!).some(path => path.startsWith("/api/v1/workspace?")));
+}));
+
+test("the server prepares nothing when the person takes part in more than one space", () => withRuntime(async repository => {
+  const overview = async () => ({ spaces: [{ id: testAccess.spaceId }, { id: "another-space" }], invitations: [] });
+  (globalThis as Record<string, unknown>).marvinFinanceRuntime = testRuntime({ service: new FinanceService(repository) }, { overview } as never);
+  assert.equal(await readInitialLoad("/", token), null, "only the browser tab knows which space is open");
 }));
 
 test("a failed read leaves the page to load by itself", () => withRuntime(async () => {
@@ -95,10 +102,10 @@ test("a change made while the page is read, or before it connects, is noticed", 
   const listed = MemoryRepository.prototype.transaction;
   let changed = false;
   MemoryRepository.prototype.transaction = function (this: MemoryRepository, ...args: Parameters<typeof listed>) {
-    if (!changed) { changed = true; notifyFinanceChanges(); }
+    if (!changed) { changed = true; notifyFinanceChanges(testAccess.spaceId); }
     return listed.apply(this, args);
   } as typeof listed;
-  try { assert.notEqual((await readInitialLoad("/", token))![revisionKey], financeRevision()); }
+  try { assert.notEqual((await readInitialLoad("/", token))![revisionKey], financeRevision(testAccess.spaceId)); }
   finally { MemoryRepository.prototype.transaction = listed; }
 
   const sources: EventTarget[] = [], previous = globalThis.EventSource;

@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { pluggyWebhookNoticeSchema } from "@finance/contracts";
 import { readJsonBody } from "../../http";
-import { pluggyApplication } from "../application";
+import { connectionReaders } from "../participants";
 import { requestPluggyCollection } from "./queue";
 
 const maxBytes = 64 * 1024;
@@ -23,15 +23,12 @@ export async function receivePluggyWebhook(request: Request) {
   const notice = pluggyWebhookNoticeSchema.safeParse(body.data);
   if (!notice.success || notice.data.event !== "item/updated") return answer(200);
   const { itemId, clientId } = notice.data;
+  if (!itemId) return answer(200);
   try {
-    const { repository } = pluggyApplication();
-    const settings = await repository.getActiveSettings();
-    if (!settings?.reconciliationEnabled || clientId && clientId !== settings.clientId) return answer(200);
-    if (!(await repository.listConnections(settings.userId)).some(connection => connection.itemId === itemId)) return answer(200);
+    // Pluggy waits at most 10 seconds, so the collections run after the answer.
+    for (const reader of await connectionReaders(itemId, clientId)) requestPluggyCollection(reader);
   } catch {
     return answer(503);
   }
-  // Pluggy waits at most 10 seconds, so the collection runs after the answer.
-  requestPluggyCollection();
   return answer(200);
 }

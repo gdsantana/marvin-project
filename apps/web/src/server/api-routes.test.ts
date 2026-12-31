@@ -3,6 +3,7 @@ import test from "node:test";
 import { DomainError } from "@finance/domain";
 import { openApi, setForTest, type Send } from "./test-api";
 import { financeRevision } from "./finance-events";
+import { testAccess } from "./test-runtime";
 
 const period = "from=2026-10-01&to=2026-10-31", missing = "45b69850-aded-442f-a8b9-00000000000b";
 const entered = { occurredOn: "2026-10-05", description: "Lançamento" };
@@ -70,7 +71,7 @@ test("um mês inteiro pela API chega às contas, faturas e relatórios", async t
     `reports/dashboard?${period}&${seriesFrom}`, `reports/details?${period}&${trendsFrom}`]) assert.ok(await read(path), path);
 });
 
-for (const [client, source, actor] of [["web", "manual", "local-user"], ["mcp", "hermes", "hermes"]] as const) {
+for (const [client, source, actor] of [["web", "manual", "owner"], ["mcp", "hermes", "hermes"]] as const) {
   test(`a autoria vem da credencial usada, não do corpo: ${client}`, async t => {
     const api = openApi(t), write = writer(api, { as: client }), { repository } = api, { institutionId, bank, broker, food } = await openAccounts(write);
     const forged = { actor: "forged", source: client === "web" ? "hermes" : "manual" };
@@ -115,7 +116,7 @@ test("repetir a chave devolve o mesmo registro e mudar o conteúdo é conflito",
 
 test("a API recusa acesso, formato e conteúdo inválidos com o status certo e sem gravar", async t => {
   const api = openApi(t), { bank, card } = await openAccounts(writer(api));
-  const income = { ...entered, accountId: bank, amountMinor: "2500", categoryId: null }, revision = financeRevision();
+  const income = { ...entered, accountId: bank, amountMinor: "2500", categoryId: null }, revision = financeRevision(testAccess.spaceId);
   const cases: Array<[label: string, status: number, code: string, path: string, body: unknown, options?: Send]> = [
     ["sem sessão", 401, "UNAUTHENTICATED", "transactions/income", income, { as: "anonymous" }],
     ["credencial MCP errada", 401, "UNAUTHENTICATED", "transactions/income", income, { as: "anonymous", headers: { authorization: `Bearer ${"x".repeat(42)}` } }],
@@ -144,13 +145,13 @@ test("a API recusa acesso, formato e conteúdo inválidos com o status certo e s
     assert.deepEqual([answer.status, answer.body.error.code], [status, code], `${label} em ${path}: ${answer.text}`);
   }
   assert.equal(api.repository.transactions.size, 0);
-  assert.equal(financeRevision(), revision, "recusas não avisam as telas");
+  assert.equal(financeRevision(testAccess.spaceId), revision, "recusas não avisam as telas");
   assert.equal((await api.post("transactions/preview", { ...income, operation: "income" }, { key: "" })).status, 200);
   assert.equal(api.repository.transactions.size, 0, "a prévia não grava");
 });
 
 test("consultas recusam parâmetros inválidos antes de ler dados", async t => {
-  const api = openApi(t, { marvinFinance: {} });
+  const api = openApi(t, { service: {} });
   const invalid = [
     "cards/settings", "cards/settings?accountId=cartao", "investments/lots", "investments/positions?accountId=x",
     ...["transactions", "statements", "expense-forecasts", "workspace", "reports/spending", "reports/categories", "reports/trends", "reports/daily-spending", "reports/monthly-series", "reports/summary"]
@@ -180,7 +181,7 @@ test("cada consulta repassa os filtros ao domínio em uma única chamada", async
     workspaceReferences: empty, dashboardReport: { summary, categories: [], series: [] }, reportDetails: { trends: [], days: [], previous: null },
     financialOverview: { ...empty, summary, series: [] }, transactionHistory: [], spendingReport: { categories: [], paymentMethods: [] }, statementDetails: [], listExpenseForecasts: [], monthlySeries: [],
   };
-  const api = openApi(t, { marvinFinance: Object.fromEntries(Object.entries(answers).map(([name, data]) => [name, async (...input: unknown[]) => { calls.push([name, ...input]); return data; }])) });
+  const api = openApi(t, { service: Object.fromEntries(Object.entries(answers).map(([name, data]) => [name, async (...input: unknown[]) => { calls.push([name, ...input]); return data; }])) });
   const statements = { from, to, includePending: true, includeOpeningDebtTargets: true }, forecasts = { from, to };
   for (const [path, query, ...expected] of [
     ["workspace", "", "workspaceReferences", { transactions: undefined, statements, forecasts }],
@@ -212,17 +213,17 @@ test("cada consulta repassa os filtros ao domínio em uma única chamada", async
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-10-05T12:00:00Z") });
   await api.get("overview", { as: "mcp" });
   assert.deepEqual(calls.at(-1), ["financialOverview", "2026-09-11", "2026-10-10", { includeTransactions: false, cycleStartDay: 11 }]);
-  setForTest(t, globalThis, { marvinAuth: { readOwnerPreferences: async () => ({ cycleStartDay: 11, periodMode: "calendar" }) } });
+  setForTest(t, globalThis, { marvinAuth: { readDashboardPreferences: async () => ({ cycleStartDay: 11, periodMode: "calendar" }) } });
   await api.get("overview", { as: "mcp" });
   assert.deepEqual(calls.at(-1), ["financialOverview", from, to, { includeTransactions: false, cycleStartDay: undefined }]);
-  setForTest(t, globalThis, { marvinAuth: { readOwnerPreferences: async () => null } });
+  setForTest(t, globalThis, { marvinAuth: { readDashboardPreferences: async () => null } });
   assert.equal((await api.get("overview", { as: "mcp" })).status, 404);
 });
 
 test("falhas inesperadas viram 500 sem detalhes, e erros do domínio passam mesmo vindos de outra cópia do módulo", async t => {
   const income = { ...entered, accountId: missing, amountMinor: "2500", categoryId: null };
   const failure = async (error: unknown) => {
-    const { status, text, body } = await openApi(t, { marvinFinance: { createIncome: async () => { throw error; } } }).post("transactions/income", income);
+    const { status, text, body } = await openApi(t, { service: { createIncome: async () => { throw error; } } }).post("transactions/income", income);
     assert.doesNotMatch(text, /secret/);
     return [status, body.error.code, body.error.details];
   };
@@ -231,7 +232,7 @@ test("falhas inesperadas viram 500 sem detalhes, e erros do domínio passam mesm
   assert.deepEqual(await failure({ name: "DomainError", code: "CONFLICT", message: "Fatura fechada" }), [409, "CONFLICT", undefined]);
   assert.deepEqual(await failure(new DomainError("NOT_FOUND", "Conta não encontrada", { accountId: missing })), [404, "NOT_FOUND", { accountId: missing }]);
 
-  const api = openApi(t, { marvinAuth: { readSession: async () => { throw new Error("secret database down"); } } });
+  const api = openApi(t, { auth: { readSession: async () => { throw new Error("secret database down"); } } });
   for (const answer of [await api.get("accounts"), await api.post("transactions/income", income)]) {
     assert.deepEqual([answer.status, answer.body.error.code], [401, "UNAUTHENTICATED"]);
   }
@@ -239,8 +240,8 @@ test("falhas inesperadas viram 500 sem detalhes, e erros do domínio passam mesm
 
 test("a tela é avisada depois da gravação, mesmo quando a leitura da resposta falha", async t => {
   const income = { ...entered, accountId: missing, amountMinor: "2500", categoryId: null };
-  const revision = financeRevision();
-  const api = openApi(t, { marvinFinance: { createIncome: async () => ({ value: { id: "1" }, replayed: false }), transactionsById: async () => { throw new Error("read failed"); } } });
+  const revision = financeRevision(testAccess.spaceId);
+  const api = openApi(t, { service: { createIncome: async () => ({ value: { id: "1" }, replayed: false }), transactionsById: async () => { throw new Error("read failed"); } } });
   assert.equal((await api.post("transactions/income", income)).status, 500);
-  assert.notEqual(financeRevision(), revision);
+  assert.notEqual(financeRevision(testAccess.spaceId), revision);
 });

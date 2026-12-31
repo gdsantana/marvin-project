@@ -1,21 +1,17 @@
 import { pluggyCronTriggerSchema } from "@finance/contracts";
 import { apiError, readJsonBody } from "@/server/http";
-import { credentialsFor, pluggyApplication } from "../application";
-import { pluggyClient } from "../client";
-import { runPluggySync } from "./index";
+import type { SpaceAccess } from "@finance/db";
+import { collectFor } from "../participants";
 
-export async function sendPluggySync(request: Request, userId?: string) {
+export async function readPluggyTrigger(request: Request) {
   const body = await readJsonBody(request, 1024);
-  if (!body.ok) return apiError("VALIDATION_ERROR", "Confira os campos informados.", body.status);
+  if (!body.ok) return { ok: false as const, response: apiError("VALIDATION_ERROR", "Confira os campos informados.", body.status) };
   const trigger = pluggyCronTriggerSchema.safeParse(body.data);
-  if (!trigger.success) return apiError("VALIDATION_ERROR", "Informe um identificador válido para a conferência.", 400);
-  const { repository, service } = pluggyApplication();
-  const settings = userId ? await repository.getSettings(userId) : await repository.getActiveSettings();
-  const data = await runPluggySync({
-    repository,
-    service,
-    client: pluggyClient,
-    credentials: () => credentialsFor(settings!),
-  }, settings, { requestId: trigger.data.requestId, scheduled: userId === undefined }, { signal: request.signal });
+  if (!trigger.success) return { ok: false as const, response: apiError("VALIDATION_ERROR", "Informe um identificador válido para a conferência.", 400) };
+  return { ok: true as const, requestId: trigger.data.requestId };
+}
+
+export async function sendPluggySync(access: SpaceAccess, trigger: { requestId: string; scheduled: boolean }, signal: AbortSignal) {
+  const data = await collectFor(access, trigger, signal);
   return Response.json({ ok: true, data }, { headers: { "Cache-Control": "no-store" } });
 }

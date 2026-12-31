@@ -1,12 +1,19 @@
 import type { DashboardPreferences, DashboardReport, MonthlySummary } from "@finance/contracts";
 import { defaultDashboardPreferences } from "@finance/contracts/panel";
+import { activeSpace } from "./active-space";
 import { financialReportPeriod, reportPeriod } from "./finance-format";
 import type { WorkspaceClient } from "./workspace-client";
-import { cycleStartDayFor, reportPath, revisionKey, sessionPath, workspacePath } from "./workspace-queries";
+import { cycleStartDayFor, reportPath, revisionKey, sessionPath, spaceEntryKey, workspacePath } from "./workspace-queries";
 import type { ExpenseForecastOption, References, Section, StatementOption } from "./workspace-types";
 
 // The router may hand over the same payload again after leaving the workspace, when it is no longer current.
 const used = new WeakSet<object>();
+
+/** This tab may still point to a space the person left or opened by a link. Its requests go there, so these answers would not match. */
+function isFromActiveSpace(initial: Record<string, unknown>) {
+  const active = activeSpace();
+  return active === null || initial[spaceEntryKey] === undefined || initial[spaceEntryKey] === active;
+}
 
 /**
  * Answers prepared by the server. A component starts with `initial(path)` as its state, and its first load is
@@ -14,7 +21,7 @@ const used = new WeakSet<object>();
  * that may mount with another period or account must read it before taking it, because its state started without it.
  */
 export function withInitialLoad(base: WorkspaceClient, initial: Record<string, unknown> | null) {
-  const answers = new Map(initial && !used.has(initial) ? Object.entries(initial) : []);
+  const answers = new Map(initial && !used.has(initial) && isFromActiveSpace(initial) ? Object.entries(initial) : []);
   const revision = answers.get(revisionKey) as string | undefined, discard = () => answers.clear();
   const client: WorkspaceClient = {
     ...base, initial: path => answers.get(path), takeInitial: path => answers.delete(path), discardInitial: discard,

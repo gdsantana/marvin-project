@@ -242,7 +242,7 @@ function TransactionCard({ row, rows, transactionActions, isNew }: { isNew: bool
     <span className={`max-w-[48%] shrink-0 text-right text-sm font-medium tabular-nums [overflow-wrap:anywhere] ${transactionTone(row)}`}>{transactionAmount(row)}</span>
   </span>;
   return <li data-transaction-id={row.id} className={`min-w-0 ${isNew ? "new-transaction" : ""}`}>
-    {transactionActions || row.notes ? <details className="group text-xs">
+    {transactionActions || row.notes || row.entries?.length ? <details className="group text-xs">
       <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-3 py-2.5 [&::-webkit-details-marker]:hidden">
         {content}
         <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-open:rotate-180 motion-safe:transition-transform" />

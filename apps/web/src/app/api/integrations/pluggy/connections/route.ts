@@ -2,13 +2,12 @@ import {
   pluggyAccountLinkSchema, pluggyAccountLinksSchema, pluggyConnectionInputSchema, pluggyConnectionRemoveSchema, pluggyConnectionReplaceSchema, pluggyConnectionSchema,
 } from "@finance/contracts";
 import { z } from "zod";
-import { credentialsFor, pluggyApplication } from "@/server/pluggy/application";
+import { credentialsFor, type PluggyApplication } from "@/server/pluggy/application";
 import { pluggyClient, pluggyErrorStatus, type PluggyAccount } from "@/server/pluggy/client";
 import { PluggyHttpError, pluggyBody, pluggyResponse, withPluggyWeb } from "@/server/pluggy/http";
 
 export async function GET(request: Request) {
-  return withPluggyWeb(request, false, async userId => {
-    const { repository } = pluggyApplication();
+  return withPluggyWeb(request, false, async (userId, { repository }) => {
     const settings = await repository.getSettings(userId);
     if (!settings) return pluggyResponse([]);
     const credentials = credentialsFor(settings);
@@ -39,9 +38,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return withPluggyWeb(request, true, async userId => {
+  return withPluggyWeb(request, true, async (userId, { repository }) => {
     const input = await pluggyBody(request, pluggyConnectionInputSchema);
-    const { repository } = pluggyApplication();
     const settings = await repository.getSettings(userId);
     if (!settings) throw new PluggyHttpError("VALIDATION_ERROR", "Cadastre as credenciais da Pluggy.", 400);
     if ((await repository.listConnections(userId)).length >= 5) {
@@ -54,8 +52,7 @@ export async function POST(request: Request) {
   });
 }
 
-async function changeConnection(userId: string, connectionId: string, itemId: string | null, signal: AbortSignal) {
-  const { repository } = pluggyApplication();
+async function changeConnection({ repository }: PluggyApplication, userId: string, connectionId: string, itemId: string | null, signal: AbortSignal) {
   const settings = await repository.getSettings(userId);
   if (!settings || !(await repository.listConnections(userId)).some(connection => connection.id === connectionId)) {
     throw new PluggyHttpError("NOT_FOUND", "Conexão Pluggy não encontrada.", 404);
@@ -75,16 +72,16 @@ async function changeConnection(userId: string, connectionId: string, itemId: st
 }
 
 export async function PUT(request: Request) {
-  return withPluggyWeb(request, true, async userId => {
+  return withPluggyWeb(request, true, async (userId, context) => {
     const { connectionId, itemId } = await pluggyBody(request, pluggyConnectionReplaceSchema);
-    return changeConnection(userId, connectionId, itemId, request.signal);
+    return changeConnection(context, userId, connectionId, itemId, request.signal);
   });
 }
 
 export async function DELETE(request: Request) {
-  return withPluggyWeb(request, true, async userId => {
+  return withPluggyWeb(request, true, async (userId, context) => {
     const { connectionId } = await pluggyBody(request, pluggyConnectionRemoveSchema);
-    return changeConnection(userId, connectionId, null, request.signal);
+    return changeConnection(context, userId, connectionId, null, request.signal);
   });
 }
 
@@ -93,10 +90,9 @@ function matchesAccount(account: PluggyAccount, type: string) {
 }
 
 export async function PATCH(request: Request) {
-  return withPluggyWeb(request, true, async userId => {
+  return withPluggyWeb(request, true, async (userId, { repository, service }) => {
     const input = await pluggyBody(request, z.union([pluggyAccountLinksSchema, pluggyAccountLinkSchema]), 512_000);
     const links = Array.isArray(input) ? input : [input];
-    const { repository, service } = pluggyApplication();
     const [settings, connections] = await Promise.all([repository.getSettings(userId), repository.listConnections(userId)]);
     const byId = new Map(connections.map(connection => [connection.id, connection]));
     if (!settings || links.some(link => !byId.has(link.connectionId))) {

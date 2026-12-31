@@ -1,28 +1,15 @@
 import { sql } from "drizzle-orm";
 import { pathToFileURL } from "node:url";
+import { addBaseCategories } from "./base-categories.js";
 import { createDatabase, type Database } from "./client.js";
 
 export async function bootstrapCategories(db: Database) {
   return db.transaction(async tx => {
     // Serialize catalog writes because category names have no unique constraint.
     await tx.execute(sql`LOCK TABLE categories IN SHARE ROW EXCLUSIVE MODE`);
+    const { rows: spaces } = await tx.execute<{ id: string }>(sql`SELECT id FROM financial_spaces ORDER BY created_at, id`);
     let inserted = 0;
-    for (const [type, names] of [
-      ["expense", ["Alimentação", "Mercado", "Transporte", "Lazer", "Esporte", "Saúde", "Moradia", "Educação", "Compras", "Serviços", "Ajuste de fatura"]],
-      ["income", ["Salário", "Rendimentos", "Outras receitas"]],
-    ] as const) {
-      for (const name of names) {
-        const result = await tx.execute(sql`
-          INSERT INTO categories (name, type)
-          SELECT ${name}, ${type}
-          WHERE NOT EXISTS (
-            SELECT 1 FROM categories
-            WHERE lower(trim(name)) = lower(${name}) AND type = ${type} AND parent_id IS NULL
-          ) RETURNING id
-        `);
-        inserted += result.rowCount ?? 0;
-      }
-    }
+    for (const space of spaces) inserted += await addBaseCategories(tx, space.id);
     return inserted;
   });
 }

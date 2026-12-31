@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import { FinanceService } from "@finance/domain";
 import { createFinanceRepository } from "./repositories.js";
 import { createTestSchema, testDatabaseUrl } from "./test-database.js";
+import { bindMigratedSpace } from "./test-space.js";
 
 const october = ["2026-10-01", "2026-10-31"] as const;
 const manual = { source: "manual" as const, reviewStatus: "confirmed" as const };
@@ -56,7 +57,7 @@ describe("PostgreSQL finance repository", { skip: !testDatabaseUrl }, () => {
 
   before(async () => {
     database = await createTestSchema();
-    repository = createFinanceRepository(database.db); service = new FinanceService(repository);
+    repository = createFinanceRepository(database.db, await bindMigratedSpace(database.pool)); service = new FinanceService(repository);
     institutionId = await service.createInstitution({ name: "Broker" }, "institution");
     salary = await service.createCategory({ name: "Salary", type: "income", parentId: null }, "salary");
     purchases = await service.createCategory({ name: "Purchases", type: "expense", parentId: null }, "purchases");
