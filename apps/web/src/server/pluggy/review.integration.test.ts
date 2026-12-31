@@ -10,6 +10,7 @@ import { GET as listReview, POST as confirmReview } from "../../app/api/integrat
 import { POST as previewReview } from "../../app/api/integrations/pluggy/review/preview/route";
 import { POST as scheduledSync } from "../../app/api/v1/pluggy/sync/route";
 import { POST as manualSync } from "../../app/api/integrations/pluggy/sync/route";
+import { POST as webhook } from "../../app/api/webhooks/pluggy/route";
 import { GET as agentList, POST as agentPropose } from "../../app/api/v1/pluggy/agent/route";
 import { financeRevision } from "../finance-events";
 import { pluggyClient, type PluggyTransaction, type PluggyTransactionFilter } from "./client";
@@ -573,5 +574,21 @@ describe("Pluggy review through the routes, on PostgreSQL", { skip: !testDatabas
     Object.assign(bank, { transactions: [{ ...transaction, id: txId("c2"), description: "Livraria", amountMinor: "-4000" }], rejected: [{ id: transaction.id, bookedOn: day, description: "Padaria" }] });
     await sync();
     assert.deepEqual([(await pending()).map((row: { description: string }) => row.description), (await ok(send(readConnections, "/")))[0].accounts[0].unreadable], [["Livraria"], bank.rejected]);
+  });
+
+  test("a notice collects what changed, besides the daily run", async t => {
+    const { bank, transaction, ok, pending } = await collect(t);
+    const token = "a1".repeat(32);
+    setForTest(t, globalThis, { marvinPluggyNotices: undefined });
+    setForTest(t, process.env, { PLUGGY_WEBHOOK_TOKEN: token });
+    bank.transactions = [transaction, { ...transaction, id: "45b69850-aded-442f-a8b9-000000000017", description: "Livraria", amountMinor: "-4000" }];
+    const { status } = await send(webhook, `/?token=${token}`, { method: "POST", as: "anonymous", body: { event: "item/updated", itemId, clientId } });
+    assert.equal(status, 200);
+    const finished = async () => (await database.pool.query("SELECT request_id FROM pluggy_runs WHERE status = 'succeeded'")).rows.length;
+    for (let attempt = 0; attempt < 200 && await finished() < 2; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual([await finished(), (await pending()).length], [2, 2]);
+    bank.transactions = [...bank.transactions, { ...transaction, id: "45b69850-aded-442f-a8b9-000000000018", description: "Mercado", amountMinor: "-5000" }];
+    const daily = await ok(send(scheduledSync, "/", { method: "POST", as: "anonymous", body: { requestId: "45b69850-aded-442f-a8b9-0000000000d1" }, headers: { authorization: `Bearer ${syncToken}` } }));
+    assert.deepEqual([daily.status, daily.pending], ["succeeded", 3], "o aviso não gasta a conferência diária");
   });
 });

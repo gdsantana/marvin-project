@@ -138,7 +138,7 @@ O seed exercita a correção de saldo inicial para deixar dívida pendente de v�
 
 A [auditoria das comunicações de 07/11/2026](docs/security-audit.md) registra o modelo de ameaças Discord/Hermes → MCP → Web → PostgreSQL, evidências, recomendações priorizadas e limites da revisão. É uma análise parcial: deploy real não inspecionado, um candidato de restauração de sessões pendente e uma lacuna de cobertura das políticas específicas de build. Não representa certificação do homelab nem alteração da arquitetura.
 
-Premissa de implantação informada pelo proprietário: Web acessível somente pela LAN ou VPN; Hermes no mesmo homelab chama MCP somente pela LAN. Discord é a única entrada externa indireta de comandos ao agente. Web, MCP e PostgreSQL não são publicados diretamente na internet; essa premissa não substitui a verificação das regras reais de rede.
+Premissa de implantação informada pelo proprietário: Web acessível somente pela LAN ou VPN; Hermes no mesmo homelab chama MCP somente pela LAN. Discord é a única entrada externa indireta de comandos ao agente. A única rota que pode ficar pública é `POST /api/webhooks/pluggy`, por Cloudflare Tunnel e com chave própria ([ADR 0026](docs/adr/0026-public-pluggy-webhook.md)). Web, MCP e PostgreSQL não são publicados diretamente na internet; essa premissa não substitui a verificação das regras reais de rede.
 
 - Não expor PostgreSQL à rede externa; MCP deve conversar apenas com API HTTP autenticada.
 - Dinheiro sempre em unidades mínimas inteiras; moedas permanecem separadas sem FX.
