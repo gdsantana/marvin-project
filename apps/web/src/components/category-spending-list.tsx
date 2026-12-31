@@ -28,7 +28,7 @@ export function CategorySpendingList({ rows: source, currency, limit }: {
     <ul className="grid gap-3">{rows.map((item, index) => {
       const amount = BigInt(item.expenseMinor);
       const share = total > 0n ? chartCoordinate(amount, total) : null;
-      return <li key={item.categoryId ?? "sem-categoria"} className="grid gap-1.5"
+      return <li key={item.categoryId ?? item.categoryName ?? "sem-categoria"} className="grid gap-1.5"
         onPointerEnter={event => { if (event.pointerType !== "touch") setActive(index); }}
         onPointerLeave={() => setActive(null)}>
         <div className={`flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm ${chartTextOpacity(isDimmed(index))}`}>
