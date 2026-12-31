@@ -14,7 +14,7 @@ const observation: Observation = {
   externalTransactionId: randomUUID(), accountId: randomUUID(), occurredAt: null, observedAt: new Date(),
   bookedOn: "2026-08-01", occurredOn: "2026-08-01", amountMinor: -100n, description: "Loja",
   kind: "expense", status: "posted", state: "missing_local", candidates: [], fingerprint: "a".repeat(64),
-  version: 1, proposalContext: null, linkedTransactionId: null,
+  version: 1, proposalContext: null, linkedTransactionId: null, providerId: null, removedAt: null, deferredUntil: null,
 };
 const impact: PreviewTransactionOutput = {
   kind: "expense", operation: "expense", allocations: [{ categoryId: null, amountMinor: "-100" }],
@@ -27,7 +27,7 @@ const operation = {
 };
 
 test("Pluggy preview preserves observed account, date, kind, and signed amount", async () => {
-  const ledger = { transactionHistory: async () => [], previewTransaction: async () => impact };
+  const ledger = { transactionHistory: async () => [], transactionsById: async () => [], previewTransaction: async () => impact };
   const result = await preparePluggyDecision(observation, { action: "create", operation }, ledger);
   assert.deepEqual(result, { impact, localSignature: null });
   for (const changes of [{ accountId: randomUUID() }, { amountMinor: "101" }, { occurredOn: "2026-08-02" }]) {
@@ -55,7 +55,7 @@ test("existing local match blocks create and can only be linked as a current can
     entries: [{ id: randomUUID(), transactionId, accountId: observation.accountId, accountName: "Test", accountType: "checking", currency: "BRL", amountMinor: -100n }],
     allocations: [], revisions: [],
   };
-  const ledger = { transactionHistory: async () => [matched], previewTransaction: async () => impact };
+  const ledger = { transactionHistory: async () => [matched], transactionsById: async () => [], previewTransaction: async () => impact };
   await assert.rejects(preparePluggyDecision(observation, { action: "create", operation }, ledger), /correspondente/);
   await assert.rejects(preparePluggyDecision(observation, { action: "link", transactionId }, ledger), /nova prévia/);
   const candidate = { transactionId, occurredOn: matched.occurredOn, amountMinor: "-100", score: 65, description: "Loja", reasons: ["Valor exato"] };
@@ -74,5 +74,17 @@ test("existing local match blocks create and can only be linked as a current can
   await assert.rejects(preparePluggyDecision({ ...observation, candidates: [candidate] }, correct("needs_review"), ledger), /compatível/);
   const unknown = { ...observation, kind: "unknown" as const, candidates: [candidate] };
   assert.equal((await preparePluggyDecision(unknown, { action: "link", transactionId }, ledger)).impact, null);
-  await assert.rejects(preparePluggyDecision(unknown, { action: "create", operation }, ledger), /revisão manual/);
+  await assert.rejects(preparePluggyDecision(unknown, { action: "create", operation }, ledger), /correspondente/);
+  // Two equal purchases on one day: the first entry is taken, or the user says it is another movement.
+  assert.deepEqual(await preparePluggyDecision(unknown, { action: "create", operation }, ledger, new Set([transactionId])), { impact, localSignature: null });
+  await assert.rejects(preparePluggyDecision({ ...observation, candidates: [candidate] }, { action: "link", transactionId }, ledger, new Set([transactionId])), /nova prévia/);
+  const separate = await preparePluggyDecision({ ...observation, status: "open_bill" }, { action: "create", separateFrom: [transactionId], operation }, ledger);
+  assert.match(separate.localSignature ?? "", /^[0-9a-f]{64}$/);
+  await assert.rejects(preparePluggyDecision({ ...observation, removedAt: new Date() }, { action: "create", separateFrom: [transactionId], operation }, ledger), /revisão manual/);
+  await assert.rejects(preparePluggyDecision(observation, { action: "create", separateFrom: [randomUUID()], operation }, ledger), /correspondente/, "a pessoa não viu este lançamento");
+  // A bill payment is a transfer in the ledger.
+  const payment = { ...matched, kind: "transfer" as const, entries: [entry!, { ...entry!, accountId: randomUUID(), amountMinor: 100n }] };
+  const paid = { ...observation, kind: "statement_payment" as const, candidates: [candidate] };
+  assert.ok((await preparePluggyDecision(paid, { action: "link", transactionId }, { ...ledger, transactionHistory: async () => [payment] })).localSignature);
+  await assert.rejects(preparePluggyDecision(paid, { action: "create", operation }, ledger), /revisão manual/);
 });

@@ -65,8 +65,14 @@ export function PluggyDashboard({ from, to, snapshot, loading = false, error = f
     <div className="empty:hidden grid gap-3">
       {expired.length > 0 && <Alert variant="destructive">
         <AlertDescription className="break-words">
-          {expired.map(connection => connection.name).join(", ")} · Autorização expirada. Renove a autorização no Meu Pluggy.
+          {expired.map(connection => connection.name).join(", ")} · Autorização expirada. Reautorize o banco no Pluggy Passport.
         </AlertDescription>
+      </Alert>}
+      {current?.connections.some(connection => connection.status === "unauthorized") && <Alert variant="destructive">
+        <AlertDescription>O Client Secret da Pluggy é inválido ou expirou. Gere outro no Pluggy Passport e atualize em Configurações.</AlertDescription>
+      </Alert>}
+      {current?.connections.some(connection => connection.status === "unverified") && <Alert variant="destructive">
+        <AlertDescription>A Pluggy não confirmou que uma das conexões é de um banco real. Confira em Configurações.</AlertDescription>
       </Alert>}
       {(current?.coverage === "partial" || current?.coverage === "unknown") && <Alert>
         <AlertDescription>O extrato pode estar incompleto neste período.</AlertDescription>
@@ -176,6 +182,7 @@ function PluggyMovementRow({ transaction, currency, accountName }: { transaction
         {date ? <time dateTime={date}>{formatDate(date)}</time> : "Sem data"}
         {accountName && ` · ${accountName}`}
         {" · "}{transaction.category ?? movementLabels[transaction.kind]}
+        {transaction.status === "open_bill" && " · Fatura aberta"}
         {transaction.status === "pending" && " · Pendente"}
         {transaction.status === "unknown" && " · Situação não informada"}
       </p>

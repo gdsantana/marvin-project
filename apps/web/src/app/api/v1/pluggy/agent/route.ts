@@ -1,4 +1,5 @@
 import { idempotencyKeySchema, pluggyAgentObservationSchema, pluggyAgentProposalResultSchema, pluggyAgentProposalSchema } from "@finance/contracts";
+import { maskPersonalDocuments } from "@finance/domain";
 import { pluggyApplication } from "@/server/pluggy/application";
 import { pluggyBearerIsValid } from "@/server/pluggy/auth";
 import { PluggyHttpError, pluggyBody, pluggyError, pluggyResponse } from "@/server/pluggy/http";
@@ -17,11 +18,12 @@ export async function GET(request: Request) {
   return withAgent(request, async settings => {
     if (!settings?.reconciliationEnabled) return pluggyResponse([]);
     const { repository, service } = pluggyApplication();
-    const [observations, accounts] = await Promise.all([repository.listObservations(settings.userId, 25), service.listAccounts()]);
+    const [observations, accounts] = await Promise.all([repository.listObservations(settings.userId, { limit: 25, withoutContext: true }), service.listAccounts()]);
     return pluggyResponse(observations.map(row => pluggyAgentObservationSchema.parse({
-      id: row.id, version: row.version, description: row.description, amountMinor: row.amountMinor.toString(),
+      id: row.id, version: row.version, description: maskPersonalDocuments(row.description), amountMinor: row.amountMinor.toString(),
       occurredOn: row.occurredOn, bookedOn: row.bookedOn, kind: row.kind, status: row.status, state: row.state,
-      candidates: row.candidates.slice(0, 5), accountName: accounts.find(account => account.id === row.accountId)?.name ?? null,
+      linkedTransactionId: row.linkedTransactionId, removedAt: row.removedAt?.toISOString() ?? null,
+      candidates: row.candidates.slice(0, 5).map(candidate => ({ ...candidate, description: maskPersonalDocuments(candidate.description) })), accountName: accounts.find(account => account.id === row.accountId)?.name ?? null,
     })));
   });
 }

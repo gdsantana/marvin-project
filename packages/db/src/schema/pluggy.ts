@@ -22,12 +22,15 @@ export const pluggyConnections = pgTable("pluggy_connections", {
   name: text("name").notNull(),
   leaseToken: uuid("lease_token"),
   leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
 }, table => [
   unique("pluggy_connections_user_item_unique").on(table.userId, table.itemId),
   unique("pluggy_connections_user_id_unique").on(table.userId, table.id),
   check("pluggy_connections_name_length", sql`char_length(${table.name}) BETWEEN 1 AND 200`),
   check("pluggy_connections_lease_pair", sql`(${table.leaseToken} IS NULL) = (${table.leaseExpiresAt} IS NULL)`),
 ]);
+
+export type StoredPluggyUnreadable = { id: string; bookedOn: string | null; description: string | null };
 
 export const pluggyAccountLinks = pgTable("pluggy_account_links", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -36,6 +39,7 @@ export const pluggyAccountLinks = pgTable("pluggy_account_links", {
   externalAccountId: uuid("external_account_id").notNull(),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   checkpointAt: timestamp("checkpoint_at", { withTimezone: true }),
+  unreadable: jsonb("unreadable").$type<StoredPluggyUnreadable[]>().notNull().default([]),
 }, table => [
   foreignKey({
     name: "pluggy_account_links_connection_fk",
@@ -61,6 +65,7 @@ export const pluggyObservations = pgTable("pluggy_observations", {
   connectionId: uuid("connection_id").notNull(),
   externalAccountId: uuid("external_account_id").notNull(),
   externalTransactionId: uuid("external_transaction_id").notNull(),
+  providerId: text("provider_id"),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   bookedOn: date("booked_on"),
   occurredOn: date("occurred_on"),
@@ -69,13 +74,15 @@ export const pluggyObservations = pgTable("pluggy_observations", {
   amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
   description: text("description").notNull(),
   kind: text("kind", { enum: ["income", "expense", "credit_purchase", "transfer", "statement_payment", "installment", "refund", "unknown"] }).notNull(),
-  status: text("status", { enum: ["posted", "pending", "unknown"] }).notNull(),
+  status: text("status", { enum: ["posted", "open_bill", "pending", "unknown"] }).notNull(),
   state: text("state", { enum: ["unmatched", "possible_duplicate", "divergence", "missing_local", "resolved"] }).notNull(),
   candidates: jsonb("candidates").$type<StoredPluggyCandidate[]>().notNull(),
   fingerprint: text("fingerprint").notNull(),
   version: integer("version").notNull().default(1),
   proposalContext: text("proposal_context"),
-  linkedTransactionId: uuid("linked_transaction_id").references(() => transactions.id).unique(),
+  linkedTransactionId: uuid("linked_transaction_id").references(() => transactions.id),
+  deferredUntil: timestamp("deferred_until", { withTimezone: true }),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
 }, table => [
   foreignKey({
     name: "pluggy_observations_connection_fk",
@@ -83,12 +90,14 @@ export const pluggyObservations = pgTable("pluggy_observations", {
     foreignColumns: [pluggyConnections.userId, pluggyConnections.id],
   }),
   unique("pluggy_observations_provider_unique").on(table.connectionId, table.externalAccountId, table.externalTransactionId),
+  // A transfer between two linked accounts has one bank movement on each side. The key is the bank account because the Marvin account may be swapped.
+  unique("pluggy_observations_external_transaction_unique").on(table.connectionId, table.externalAccountId, table.linkedTransactionId),
   unique("pluggy_observations_user_id_unique").on(table.userId, table.id),
   index("pluggy_observations_queue").on(table.userId, table.state, table.observedAt),
   check("pluggy_observations_version_positive", sql`${table.version} > 0`),
   check("pluggy_observations_fingerprint_valid", sql`${table.fingerprint} ~ '^[0-9a-f]{64}$'`),
   check("pluggy_observations_kind_valid", sql`${table.kind} IN ('income', 'expense', 'credit_purchase', 'transfer', 'statement_payment', 'installment', 'refund', 'unknown')`),
-  check("pluggy_observations_status_valid", sql`${table.status} IN ('posted', 'pending', 'unknown')`),
+  check("pluggy_observations_status_valid", sql`${table.status} IN ('posted', 'open_bill', 'pending', 'unknown')`),
   check("pluggy_observations_state_valid", sql`${table.state} IN ('unmatched', 'possible_duplicate', 'divergence', 'missing_local', 'resolved')`),
 ]);
 
@@ -117,7 +126,7 @@ export const pluggyReviewPreviews = pgTable("pluggy_review_previews", {
   observationId: uuid("observation_id").notNull(),
   observationVersion: integer("observation_version").notNull(),
   revision: integer("revision").notNull(),
-  action: text("action", { enum: ["link", "reject", "defer", "create", "correct", "replace"] }).notNull(),
+  action: text("action", { enum: ["link", "reject", "defer", "create", "correct", "refund", "replace"] }).notNull(),
   payload: jsonb("payload").notNull(),
   payloadHash: text("payload_hash").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -129,6 +138,6 @@ export const pluggyReviewPreviews = pgTable("pluggy_review_previews", {
     columns: [table.userId, table.observationId],
     foreignColumns: [pluggyObservations.userId, pluggyObservations.id],
   }),
-  check("pluggy_review_previews_action_valid", sql`${table.action} IN ('link', 'reject', 'defer', 'create', 'correct', 'replace')`),
+  check("pluggy_review_previews_action_valid", sql`${table.action} IN ('link', 'reject', 'defer', 'create', 'correct', 'refund', 'replace')`),
   check("pluggy_review_previews_hash_valid", sql`${table.payloadHash} ~ '^[0-9a-f]{64}$'`),
 ]);

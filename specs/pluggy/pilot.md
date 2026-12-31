@@ -1,5 +1,7 @@
 # Piloto Meu Pluggy — Fase 0
 
+> O acesso pessoal agora é feito pelo Pluggy Passport. Onde este documento cita o Dashboard, o conector 200 ou o fluxo Demo, vale o [ADR 0025](../../docs/adr/0025-pluggy-passport.md).
+
 ## Escopo e segurança
 
 Este relatório usa exclusivamente dados sintéticos em `fixtures/pluggy/`. Não havia credencial Sandbox de teste expressamente provisionada; nenhuma autenticação, leitura autenticada ou mutação foi feita. O MCP Pluggy não estava disponível nesta sessão. Consultei a documentação oficial pública indicada no [design](design.md), incluindo itens, contas e listagem v2. Os exemplos reproduzem a forma documentada e não são capturas reais nem confirmam cada campo contra resposta live.

@@ -109,3 +109,11 @@ Acrescenta `purpose` opcional a `investment_positions` e cria `reserve_settings`
 ### 0016 · Caixa da abertura
 
 `0016_position_opening_cash` adiciona `investment_positions.uses_opening_cash` com padrão falso. Extratos existentes mantêm o comportamento anterior. Novas classificações de abertura acompanham o caixa inicial da conta e suas correções.
+
+### 0017 · Pluggy Passport
+
+`0017_pluggy_passport` adiciona `pluggy_connections.removed_at`, `provider_id`, `removed_at` e `deferred_until` em `pluggy_observations`, todos opcionais. A situação `open_bill` passa a ser aceita. A unicidade de `linked_transaction_id` passa a valer por conta, o que aceita todos os dados existentes. Nenhuma linha é reescrita. Aplique antes de atualizar a Web, que lê as colunas novas.
+
+### 0018 · Correções da revisão Pluggy
+
+`0018_pluggy_review_fixes` adiciona `pluggy_account_links.unreadable`, uma lista vazia por padrão. A unicidade de `linked_transaction_id` passa a valer por conta bancária, para que duas contas possam trocar de vínculo. As prévias passam a aceitar a ação `refund`. Se uma conta bancária tiver duas movimentações com o mesmo lançamento, a mais recente mantém o vínculo e a outra volta para revisão. Aplique antes de atualizar a Web.

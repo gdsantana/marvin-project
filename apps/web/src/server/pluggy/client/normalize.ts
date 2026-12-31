@@ -1,15 +1,18 @@
-import { dateSchema, idSchema, minorAmountSchema, type PluggySnapshotTransaction } from "@finance/contracts";
+import { dateSchema, idSchema, minorAmountSchema, type PluggySnapshotTransaction, type PluggyUnreadableMovement } from "@finance/contracts";
 import { z } from "zod";
 
 const timestamp = z.iso.datetime({ offset: true });
 const providerDate = z.union([dateSchema, timestamp]);
-const nullableText = z.string().trim().max(500).nullish();
+// Optional metadata varies by bank, so an unexpected value is dropped instead of losing the movement.
+const nullableText = z.string().trim().max(500).nullish().catch(null);
+const nullableDate = providerDate.nullish().catch(null);
 const decimalAmount = z.string().max(64);
+const reauthorization = new Set(["USER_AUTHORIZATION_EXPIRED", "USER_AUTHORIZATION_REVOKED", "USER_AUTHORIZATION_NOT_GRANTED"]);
 const timezone = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
 
 export const itemSchema = z.object({
   id: idSchema,
-  connector: z.object({ id: z.number().int(), isSandbox: z.boolean().nullish() }),
+  connector: z.object({ isSandbox: z.boolean().nullish() }).nullish(),
   status: z.string(),
   executionStatus: z.string().nullish(),
   lastUpdatedAt: timestamp.nullish(),
@@ -23,15 +26,18 @@ export const accountsPageSchema = z.object({
   results: z.array(z.object({
     id: idSchema,
     itemId: idSchema,
-    type: z.enum(["BANK", "CREDIT"]),
-    name: z.string().trim().min(1).max(200),
-    currencyCode: z.literal("BRL"),
+    type: z.string(),
+    name: z.string().trim().nullish(),
+    currencyCode: z.string(),
     balance: decimalAmount.nullish(),
     updatedAt: timestamp.nullish(),
   })).max(500),
 });
 
-const transactionSchema = z.object({
+/** Only the scope is required here. Each row is validated on its own, so one odd movement never hides the rest of the account. */
+const transactionRowSchema = z.looseObject({ id: idSchema, accountId: idSchema });
+
+export const transactionSchema = z.object({
   id: idSchema,
   accountId: idSchema,
   date: providerDate,
@@ -41,28 +47,28 @@ const transactionSchema = z.object({
   amount: decimalAmount,
   amountInAccountCurrency: decimalAmount.nullish(),
   type: z.enum(["DEBIT", "CREDIT"]),
-  status: z.string(),
-  description: z.string().trim().min(1).max(500),
+  status: z.string().nullish(),
+  description: z.string().nullish().transform(value => value?.trim().slice(0, 500) || "Movimento sem descrição"),
   category: nullableText,
-  categoryId: z.string().max(64).nullish(),
+  categoryId: z.string().max(64).nullish().catch(null),
   operationType: nullableText,
   providerId: nullableText,
-  merchant: z.object({ name: nullableText }).nullish(),
-  paymentData: z.object({ paymentMethod: nullableText }).nullish(),
+  merchant: z.object({ name: nullableText }).nullish().catch(null),
+  paymentData: z.object({ paymentMethod: nullableText }).nullish().catch(null),
   creditCardMetadata: z.object({
     installmentNumber: z.number().int().nonnegative().nullish(),
     totalInstallments: z.number().int().nonnegative().nullish(),
     paymentType: nullableText,
-    purchaseDate: providerDate.nullish(),
-    transactionDateTime: timestamp.nullish(),
-    billPostDate: dateSchema.nullish(),
+    purchaseDate: nullableDate,
+    transactionDateTime: timestamp.nullish().catch(null),
     billId: nullableText,
+    billPostDate: nullableDate,
   }).nullish(),
 });
 
 export const transactionsPageSchema = z.object({
   next: z.string().min(1).max(24000).nullable(),
-  results: z.array(transactionSchema).max(500),
+  results: z.array(transactionRowSchema).max(500),
 });
 
 export type PluggyItem = {
@@ -93,6 +99,7 @@ export type PluggyTransaction = PluggySnapshotTransaction & {
   merchantName: string | null;
   paymentMethod: string | null;
   billId: string | null;
+  billPostedOn?: string | null;
 };
 
 function iso(value: string): string {
@@ -109,7 +116,8 @@ function zonedDate(value: string): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-function cents(value: string): bigint {
+/** Rounds half away from zero only for converted foreign amounts. Any other sub-cent value is refused. */
+function cents(value: string, round = false): bigint {
   const decimal = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(value);
   if (!decimal) throw new Error();
   const [, sign, units, fraction = "", exponent = "0"] = decimal;
@@ -118,8 +126,9 @@ function cents(value: string): bigint {
   const scale = Number(exponent) - fraction.length + 2;
   if (Math.abs(scale) > 64) throw new Error();
   const power = 10n ** BigInt(Math.abs(scale));
-  if (scale < 0 && amount % power !== 0n) throw new Error();
-  return (sign === "-" ? -amount : amount) * (scale < 0 ? 1n : power) / (scale < 0 ? power : 1n);
+  if (scale < 0 && amount % power !== 0n && !round) throw new Error();
+  const magnitude = scale < 0 ? (amount + (round ? power / 2n : 0n)) / power : amount * power;
+  return sign === "-" ? -magnitude : magnitude;
 }
 
 function balance(value: string | null | undefined, isCard: boolean): string | null {
@@ -130,32 +139,43 @@ function balance(value: string | null | undefined, isCard: boolean): string | nu
 
 export function normalizeItem(item: z.infer<typeof itemSchema>, now: number): PluggyItem {
   const consentExpiresAt = item.consentExpiresAt ? iso(item.consentExpiresAt) : null;
-  const expired = item.executionStatus === "USER_AUTHORIZATION_EXPIRED" || (consentExpiresAt !== null && Date.parse(consentExpiresAt) <= now);
+  const expired = reauthorization.has(item.executionStatus ?? "") || (consentExpiresAt !== null && Date.parse(consentExpiresAt) <= now);
   const partial = item.hasResourcesPendingAuthorization === true || item.executionStatus === "PARTIAL_SUCCESS";
-  const unavailable = item.status === "LOGIN_ERROR" || item.status === "OUTDATED" && !item.lastUpdatedAt;
+  const unavailable = item.status === "LOGIN_ERROR" || item.status !== "UPDATED" && !item.lastUpdatedAt;
   const status = expired ? "expired" : unavailable ? "unavailable" : item.status === "UPDATED" && item.executionStatus === "SUCCESS" && !partial ? "active" : "attention";
   return {
     id: item.id,
     status,
     partial,
-    isSandbox: item.connector.isSandbox === true,
+    isSandbox: item.connector?.isSandbox === true,
     consentExpiresAt,
     lastCollectedAt: item.lastUpdatedAt ? iso(item.lastUpdatedAt) : null,
   };
 }
 
-export function normalizeAccount(account: z.infer<typeof accountsPageSchema>["results"][number]): PluggyAccount {
+/** Marvin only keeps BRL bank accounts and cards. Other accounts of the same connection are left out. */
+export function normalizeAccount(account: z.infer<typeof accountsPageSchema>["results"][number]): PluggyAccount | null {
+  if (account.currencyCode !== "BRL" || (account.type !== "BANK" && account.type !== "CREDIT")) return null;
+  let balanceMinor: string | null = null;
+  // An unreadable balance must not hide the account or the others of the connection.
+  try { balanceMinor = balance(account.balance, account.type === "CREDIT"); } catch { /* reported as unavailable */ }
   return {
     externalAccountId: account.id,
-    name: account.name,
+    name: account.name?.slice(0, 200) || (account.type === "BANK" ? "Conta" : "Cartão"),
     type: account.type === "BANK" ? "bank" : "credit_card",
     currency: "BRL",
-    balanceMinor: balance(account.balance, account.type === "CREDIT"),
+    balanceMinor,
     collectedAt: account.updatedAt ? iso(account.updatedAt) : null,
   };
 }
 
 type RawTransaction = z.infer<typeof transactionSchema>;
+
+/** What can still be told about a movement that failed validation. */
+export function unreadableMovement(row: { id: string; date?: unknown; description?: unknown }): PluggyUnreadableMovement {
+  const date = providerDate.safeParse(row.date), description = nullableText.parse(row.description);
+  return { id: row.id, bookedOn: date.success ? civilDate(date.data) : null, description: description || null };
+}
 
 function movementKind(tx: RawTransaction, isCard: boolean): PluggyTransaction["kind"] {
   const operation = tx.operationType;
@@ -168,21 +188,31 @@ function movementKind(tx: RawTransaction, isCard: boolean): PluggyTransaction["k
     if (!operation || operation === "OUTROS" || card?.paymentType === "SINGLE") return "credit_purchase";
     return "unknown";
   }
-  if (operation === "TRANSFERENCIA_MESMA_INSTITUICAO") return "transfer";
   if (tx.status !== "POSTED") return "unknown";
   if (tx.type === "CREDIT" && (operation === "FOLHA_PAGAMENTO" || operation === "PORTABILIDADE_SALARIO")) return "income";
-  if (tx.type === "DEBIT" && (operation === "CARTAO" || operation === "PACOTE_TARIFA_SERVIÇOS" || operation === "TARIFA_SERVIÇOS_AVULSOS")) return "expense";
+  if (tx.type === "DEBIT" && (operation === "CARTAO" || operation === "PACOTE_TARIFA_SERVICOS" || operation === "TARIFA_SERVICOS_AVULSOS")) return "expense";
   return "unknown";
 }
 
-export function normalizeTransaction(tx: RawTransaction, account: PluggyAccount): PluggyTransaction {
-  const rawAmount = tx.currencyCode === "BRL" ? tx.amount : tx.amountInAccountCurrency;
+function movementStatus(tx: RawTransaction, isCard: boolean, today: string): PluggyTransaction["status"] {
+  if (tx.status === "POSTED") return "posted";
+  if (tx.status !== "PENDING") return "unknown";
+  // On a card PENDING means the bill is not due yet. Only movements dated in the future have not happened.
+  return isCard && civilDate(tx.date) <= today ? "open_bill" : "pending";
+}
+
+export function normalizeTransaction(tx: RawTransaction, account: PluggyAccount, now: number): PluggyTransaction {
+  const foreign = tx.currencyCode !== "BRL";
+  const rawAmount = foreign ? tx.amountInAccountCurrency : tx.amount;
   if (rawAmount == null) throw new Error();
   const isCard = account.type === "credit_card";
-  const amount = cents(rawAmount) * (isCard ? -1n : 1n);
+  const amount = cents(rawAmount, foreign) * (isCard ? -1n : 1n);
   if ((tx.type === "DEBIT" && amount > 0n) || (tx.type === "CREDIT" && amount < 0n)) throw new Error();
   const card = isCard ? tx.creditCardMetadata : null;
+  const kind = movementKind(tx, isCard);
   const occurredAt = card?.transactionDateTime ? iso(card.transactionDateTime) : null;
+  // Later installments are dated by their bill. Any other card movement is dated by the purchase itself.
+  const purchasedOn = card?.purchaseDate ? civilDate(card.purchaseDate) : isCard && kind !== "installment" ? civilDate(tx.date) : null;
   return {
     id: tx.id,
     externalAccountId: tx.accountId,
@@ -194,12 +224,14 @@ export function normalizeTransaction(tx: RawTransaction, account: PluggyAccount)
     merchantName: tx.merchant?.name || null,
     paymentMethod: tx.paymentData?.paymentMethod || null,
     billId: card?.billId || null,
-    bookedOn: card?.billPostDate ?? civilDate(tx.date),
-    occurredOn: occurredAt ? zonedDate(occurredAt) : card?.purchaseDate ? civilDate(card.purchaseDate) : null,
+    billPostedOn: card?.billPostDate ? civilDate(card.billPostDate) : null,
+    // Same date the API filters by, so a movement never falls outside the period that returned it.
+    bookedOn: civilDate(tx.date),
+    occurredOn: occurredAt ? zonedDate(occurredAt) : purchasedOn,
     occurredAt,
     description: tx.description,
     amountMinor: minorAmountSchema.parse(String(amount)),
-    kind: movementKind(tx, isCard),
-    status: tx.status === "POSTED" ? "posted" : tx.status === "PENDING" ? "pending" : "unknown",
+    kind,
+    status: movementStatus(tx, isCard, zonedDate(new Date(now).toISOString())),
   };
 }

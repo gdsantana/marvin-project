@@ -83,7 +83,7 @@ export function useWorkspacePluggy({
 
   const refreshSettings = useCallback(() => setConfigurationRevision(value => value + 1), []);
   const refreshSnapshot = useCallback(() => setSnapshotRevision(value => value + 1), []);
-  const write = (path: string, method: "PATCH" | "POST", body: unknown) => request(path, {
+  const write = (path: string, method: "PATCH" | "POST" | "PUT" | "DELETE", body: unknown) => request(path, {
     method, headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(body),
   });
 
@@ -92,8 +92,9 @@ export function useWorkspacePluggy({
     settings: settings.data,
     connections: configured ? (connections.data ?? []) : [],
     settingsLoading: settings.loading || (configured && connections.loading),
-    settingsError: settings.error || (configured && connections.error),
-    refreshSettings,
+    settingsError: settings.error,
+    connectionsError: configured && connections.error,
+    refreshSettings, configurationRevision,
     snapshot: snapshot.data,
     snapshotLoading: snapshot.loading,
     snapshotError: snapshot.error,
@@ -105,6 +106,16 @@ export function useWorkspacePluggy({
     },
     async addConnection(input: z.input<typeof pluggyConnectionInputSchema>) {
       await write("/connections", "POST", (await loadContracts()).pluggyConnectionInputSchema.parse(input));
+      setSnapshot({ data: null, loading: true, error: false });
+      refreshSettings();
+    },
+    async replaceConnection(connectionId: string, itemId: string) {
+      await write("/connections", "PUT", (await loadContracts()).pluggyConnectionReplaceSchema.parse({ connectionId, itemId }));
+      setSnapshot({ data: null, loading: true, error: false });
+      refreshSettings();
+    },
+    async removeConnection(connectionId: string) {
+      await write("/connections", "DELETE", { connectionId });
       setSnapshot({ data: null, loading: true, error: false });
       refreshSettings();
     },

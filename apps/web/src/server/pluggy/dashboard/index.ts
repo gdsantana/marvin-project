@@ -1,7 +1,7 @@
 import { pluggySnapshotSchema, type PluggySnapshot, type PluggySnapshotTransaction } from "@finance/contracts";
-import { summarizePluggyOverview } from "@finance/domain";
+import { isSettledPluggyMovement, summarizePluggyOverview } from "@finance/domain";
 import { todayCivil } from "@/components/finance-format";
-import { pluggyClient, type PluggyAccount, type PluggyClient, type PluggyCredentials, type PluggyItem } from "../client";
+import { pluggyClient, pluggyErrorStatus, type PluggyAccount, type PluggyClient, type PluggyCredentials, type PluggyItem } from "../client";
 import type { PluggyTransaction } from "../client/normalize";
 
 type Connection = { id: string; itemId: string; name: string };
@@ -23,10 +23,10 @@ export function supportsPluggyRange({ from, to }: Range, now = new Date()) {
     && Date.parse(to) - Date.parse(from) <= 31 * 86_400_000;
 }
 
-function unavailable(connection: Connection, item?: PluggyItem): ConnectionViews {
+function unavailable(connection: Connection, item?: PluggyItem, error?: unknown): ConnectionViews {
   return {
     connections: [{
-      id: connection.id, name: connection.name, status: item?.status === "expired" ? "expired" : "unavailable",
+      id: connection.id, name: connection.name, status: item?.status === "expired" ? "expired" : pluggyErrorStatus(error),
       lastCollectedAt: item?.lastCollectedAt ?? null,
     }],
     accounts: [],
@@ -38,7 +38,7 @@ function dashboardMovement(transaction: PluggyTransaction, account: PluggyAccoun
   let { kind, amountMinor } = transaction;
   const categoryId = transaction.categoryId ?? "";
   const root = /^\d{8}$/.test(categoryId) ? Number(categoryId.slice(0, 2)) : 0;
-  if (kind === "unknown" && status === "posted") {
+  if (kind === "unknown" && isSettledPluggyMovement({ status })) {
     const amount = BigInt(amountMinor);
     const spendingCategory = root >= 7 && root <= 21;
     if (account.type === "bank" && root === 1 && amount > 0n) kind = "income";
@@ -71,9 +71,9 @@ export function createPluggyDashboardReader(client: Client, now: () => Date = ()
         if (status.size >= maxCachedViews) status.delete(status.keys().next().value!);
         status.set(itemCacheKey, { until: time + statusTtl, item });
       }
-    } catch {
+    } catch (error) {
       views.delete(viewCacheKey);
-      return unavailable(connection);
+      return unavailable(connection, undefined, error);
     }
     if (item.status === "expired" || item.status === "unavailable" || (item.consentExpiresAt && Date.parse(item.consentExpiresAt) <= time)) {
       views.delete(viewCacheKey);
@@ -96,7 +96,9 @@ export function createPluggyDashboardReader(client: Client, now: () => Date = ()
       let transactions: PluggySnapshot["accounts"][number]["transactions"] = [];
       let coverage: PluggySnapshot["accounts"][number]["coverage"] = item.partial ? "partial" : "unknown";
       try {
-        transactions = (await client.listTransactions(credentials, account, range, signal)).flatMap(transaction => {
+        const read = await client.listTransactions(credentials, account, range, signal);
+        if (read.rejected.length) coverage = "partial";
+        transactions = read.transactions.flatMap(transaction => {
           const day = transaction.bookedOn ?? transaction.occurredOn;
           if (!day || day < range.from || day > range.to) return [];
           return [dashboardMovement(transaction, account, item.isSandbox === true)];

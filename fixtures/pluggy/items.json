@@ -3,7 +3,8 @@
     "id": "45b69850-aded-442f-a8b9-000000000001",
     "connector": {
       "id": 200,
-      "name": "MeuPluggy"
+      "name": "MeuPluggy",
+      "isSandbox": false
     },
     "status": "UPDATED",
     "executionStatus": "SUCCESS",
@@ -15,7 +16,8 @@
     "id": "45b69850-aded-442f-a8b9-000000000002",
     "connector": {
       "id": 200,
-      "name": "MeuPluggy"
+      "name": "MeuPluggy",
+      "isSandbox": false
     },
     "status": "UPDATED",
     "executionStatus": "SUCCESS",
@@ -28,7 +30,8 @@
     "id": "45b69850-aded-442f-a8b9-000000000003",
     "connector": {
       "id": 200,
-      "name": "MeuPluggy"
+      "name": "MeuPluggy",
+      "isSandbox": false
     },
     "status": "UPDATED",
     "executionStatus": "USER_AUTHORIZATION_EXPIRED",
@@ -40,7 +43,8 @@
     "id": "45b69850-aded-442f-a8b9-000000000004",
     "connector": {
       "id": 200,
-      "name": "MeuPluggy"
+      "name": "MeuPluggy",
+      "isSandbox": false
     },
     "status": "UPDATED",
     "executionStatus": "PARTIAL_SUCCESS",

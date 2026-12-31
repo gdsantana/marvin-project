@@ -1745,5 +1745,6 @@ export class FinanceService {
 
 export function groupByCurrency<T extends { currency: string }>(rows: T[]): Map<string, T[]> { return splitByCurrency(rows); }
 
-export { suggestPluggyReconciliations, type LocalPluggyTransaction, type PluggyReconciliationInput } from "./pluggy-reconciliation.js";
+export { isSettledPluggyMovement, localKindsForPluggy, suggestPluggyReconciliations, type LocalPluggyTransaction, type PluggyReconciliationInput } from "./pluggy-reconciliation.js";
+export { maskPersonalDocuments, pairReplacedPluggyMovements, type PluggyIdentity } from "./pluggy-identity.js";
 export { summarizePluggyOverview } from "./pluggy-overview.js";

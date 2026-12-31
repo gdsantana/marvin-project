@@ -446,14 +446,21 @@ Rotas Web autenticadas em `/api/integrations/pluggy`. Escritas validam sessão, 
 | Método e caminho relativo | Operação |
 | --- | --- |
 | `GET /settings` e `PATCH /settings` | Consultar a configuração, cadastrar ou substituir a credencial, selecionar a data inicial e ativar ou pausar a conferência. A leitura retorna o Client ID e se há uma chave cadastrada. |
-| `GET /connections`, `POST /connections`, `PATCH /connections` | Consultar estado da autorização e contas, cadastrar o item do Meu Pluggy e salvar vínculos em uma transação. |
+| `GET /connections`, `POST /connections`, `PATCH /connections` | Consultar estado da autorização e contas, cadastrar o Item ID copiado do Pluggy Passport e salvar vínculos em uma transação. |
+| `PUT /connections`, `DELETE /connections` | Trocar o Item ID (`connectionId`, `itemId`) ou remover a conexão (`connectionId`). Os vínculos de contas são desfeitos. Movimentações e decisões são mantidas. |
 | `GET /dashboard?from=…&to=…` | Consultar o extrato da fonte Pluggy, com cobertura, data da fonte e resumo identificado. O servidor usa cache efêmero. |
 | `POST /sync` | Disparar a conferência manual, com `requestId` UUID. |
 | `GET /review`, `POST /review/preview`, `POST /review` | Consultar pendências, criar preview e confirmar o preview por ID. A confirmação requer `Idempotency-Key`. |
 
 O `PATCH /connections` aceita uma lista de alterações com `connectionId`, `externalAccountId` e `accountId`, ou um único objeto com os mesmos campos. Use `accountId: null` para desassociar. Se houver conflito de vínculo, nenhuma alteração do lote é aplicada.
 
-O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
+O estado da conexão é `active`, `attention` (atualização em andamento ou incompleta), `expired`, `unauthorized` (Client Secret inválido ou vencido), `unverified` (a Pluggy não confirmou que é um banco real) ou `unavailable`. `hasLinks` informa se a conexão tem contas vinculadas, mesmo quando as contas não puderam ser lidas. Cada conta traz em `unreadable` as movimentações que o Marvin não conseguiu interpretar.
+
+Para uma compra no cartão que não corresponde ao banco, use `action: "refund"` com o `transactionId` vinculado ou candidato. O preview mostra o estorno integral. Se a compra já corresponde a outra movimentação, `impact` é `null` e só o vínculo é desfeito. Uma compra que já tem estorno no Marvin é recusada. A confirmação grava o estorno e devolve a movimentação para revisão, ou a encerra se o banco a retirou.
+
+Cada pendência traz `linkedTransactionId`, quando já há lançamento vinculado, e `removedAt`, quando o banco deixou de informar a movimentação. A situação `open_bill` indica compra em fatura aberta. No preview, `action: "create"` retorna `409` se houver lançamento correspondente livre. Depois que a pessoa confirmar que é outra movimentação, envie em `separateFrom` os IDs dos lançamentos que ela viu. Qualquer outro lançamento correspondente continua bloqueando.
+
+O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, inclusive compras em fatura aberta, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
 
 As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.
 

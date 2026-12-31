@@ -30,7 +30,7 @@ function openPluggy(t: TestContext, methods: Record<string, Method> = {}) {
 test("as rotas da Pluggy exigem a sessão do dono e nunca aceitam a credencial do Hermes", async t => {
   openPluggy(t);
   const routes: Array<[handler: (request: Request) => Promise<Response>, method: string]> = [
-    [settings.GET, "GET"], [settings.PATCH, "PATCH"], [connections.GET, "GET"], [connections.POST, "POST"], [connections.PATCH, "PATCH"],
+    [settings.GET, "GET"], [settings.PATCH, "PATCH"], [connections.GET, "GET"], [connections.POST, "POST"], [connections.PATCH, "PATCH"], [connections.PUT, "PUT"], [connections.DELETE, "DELETE"],
     [dashboard.GET, "GET"], [review.GET, "GET"], [review.POST, "POST"], [preview.POST, "POST"], [webSync.POST, "POST"],
   ];
   for (const [handler, method] of routes) {
@@ -68,13 +68,13 @@ test("a coleta agendada e o agente usam credenciais próprias, distintas e longa
 test("a chave da Pluggy é validada, cifrada e trocada só junto com o Client ID, sem voltar na resposta", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-27T15:00:00Z") });
   let current: typeof saved | null = null, conflict = false;
-  const writes: Array<[revision: number | null, input: typeof saved]> = [], reads: string[] = [];
+  const writes: Array<[revision: number | null, input: typeof saved]> = [];
   openPluggy(t, {
     getSettings: async () => current, lastRun: async () => null, listConnections: async () => [{ id: id("1"), itemId: id("2"), name: "Banco" }],
     saveSettings: async (_user: string, revision: number | null, input: typeof saved) => { if (conflict) return null; writes.push([revision, input]); return current = { ...saved, ...input }; },
   });
   const validated = t.mock.method(pluggyClient, "validateCredentials", async () => undefined);
-  t.mock.method(pluggyClient, "getItem", async (credentials: { clientId: string }) => { reads.push(credentials.clientId); return {}; });
+  t.mock.method(pluggyClient, "getItem", async () => { throw new PluggyClientError("not_found", 404); });
   const save = (body: object) => send(settings.PATCH, "/", { method: "PATCH", body });
   for (const body of [{}, { clientId }, { clientSecret: "x" }, { clientId, clientSecret: "x", reconciliationEnabled: true }, { clientId, clientSecret: "x", fromOn: "2026-12-28" }, { clientId, clientSecret: "x", fromOn: "2026-09-27" }]) {
     assert.equal((await save(body)).status, 400, JSON.stringify(body));
@@ -89,8 +89,8 @@ test("a chave da Pluggy é validada, cifrada e trocada só junto com o Client ID
   assert.deepEqual([writes[1]![0], writes[1]![1].encryptedSecret, validated.mock.callCount()], [3, writes[0]![1].encryptedSecret, 1], "pausar não troca a chave");
 
   assert.equal((await save({ clientId: id("bb") })).status, 400);
-  assert.equal((await save({ clientId: id("bb"), clientSecret: "other" })).status, 200);
-  assert.deepEqual(reads, [id("bb")], "a nova credencial precisa enxergar as conexões atuais");
+  assert.equal((await save({ clientId: id("bb"), clientSecret: "other", reconciliationEnabled: true })).status, 200, "a aplicação do Passport não enxerga os itens da aplicação antiga");
+  assert.equal(writes.at(-1)![1].reconciliationEnabled, false, "outra aplicação começa pausada");
   conflict = true;
   assert.equal((await save({ reconciliationEnabled: true })).status, 409);
   t.mock.method(pluggyClient, "validateCredentials", async () => { throw new PluggyClientError("unauthorized", 401); });
@@ -100,10 +100,12 @@ test("a chave da Pluggy é validada, cifrada e trocada só junto com o Client ID
 test("conexões têm limite de cinco e só vinculam contas do mesmo tipo", async t => {
   const connection = (suffix: string) => ({ id: id(suffix), itemId: id(`e${suffix}`), name: "Banco" });
   let rows = [connection("1")], current: typeof saved | null = saved, saves = true;
-  const links: unknown[] = [];
+  const links: unknown[] = [], changed: unknown[] = [];
   const { service } = openPluggy(t, {
-    getSettings: async () => current, listConnections: async () => rows, listAccountLinks: async () => [],
+    getSettings: async () => current, listConnections: async () => rows,
+    listAccountLinks: async () => [{ connectionId: id("2"), externalAccountId: id("b"), accountId: id("f"), unreadable: [] }],
     addConnection: async () => saves ? connection("9") : null, saveAccountLinks: async (...input: unknown[]) => { links.push(input); return saves; },
+    changeConnection: async (_user: string, _revision: number, ...change: unknown[]) => { changed.push(change); return saves; },
   });
   t.mock.method(pluggyClient, "getItem", async (_credentials: unknown, itemId: string) => { if (itemId === id("e2")) throw new Error("offline"); return { status: "active", lastCollectedAt: null }; });
   t.mock.method(pluggyClient, "listAccounts", async () => [
@@ -127,9 +129,23 @@ test("conexões têm limite de cinco e só vinculam contas do mesmo tipo", async
   rows = ["1", "2", "3", "4", "5"].map(connection);
   assert.equal((await add()).body.error.code, "PLUGGY_CONNECTION_LIMIT");
 
+  saves = true;
+  const change = (method: "PUT" | "DELETE", body: object) => send(connections[method], "/", { method, body });
+  assert.equal((await change("PUT", { connectionId: id("1"), itemId: id("e7") })).status, 200);
+  assert.equal((await change("PUT", { connectionId: id("1"), itemId: id("e2") })).status, 503, "o novo item precisa responder");
+  assert.equal((await change("DELETE", { connectionId: id("1") })).status, 200);
+  assert.equal((await change("DELETE", { connectionId: id("7") })).status, 404);
+  assert.deepEqual(changed, [[id("1"), id("e7")], [id("1"), null]]);
+
   // One bank offline must not hide the others.
-  const listed = (await send(connections.GET, "/")).body.data as Array<{ status: string; accounts: unknown[] }>;
-  assert.deepEqual(listed.map(row => [row.status, row.accounts.length]), [["active", 2], ["unavailable", 0], ["active", 2], ["active", 2], ["active", 2]]);
+  const listed = (await send(connections.GET, "/")).body.data as Array<{ status: string; hasLinks: boolean; accounts: unknown[] }>;
+  assert.deepEqual(listed.map(row => [row.status, row.accounts.length, row.hasLinks]), [["active", 2, false], ["unavailable", 0, true], ["active", 2, false], ["active", 2, false], ["active", 2, false]]);
+  t.mock.method(pluggyClient, "getItem", async () => ({ status: "expired", lastCollectedAt: null }));
+  assert.equal((await change("PUT", { connectionId: id("1"), itemId: id("e8") })).status, 422, "um item sem contas não desfaz os vínculos");
+  t.mock.method(pluggyClient, "getItem", async () => { throw new PluggyClientError("unauthorized", 401); });
+  assert.equal((await send(connections.GET, "/")).body.data[0].status, "unauthorized");
+  t.mock.method(pluggyClient, "getItem", async () => { throw new PluggyClientError("unverified_connector"); });
+  assert.equal((await send(connections.GET, "/")).body.data[0].status, "unverified");
   current = null;
   assert.deepEqual((await send(connections.GET, "/")).body.data, []);
   assert.equal((await add()).status, 400);
