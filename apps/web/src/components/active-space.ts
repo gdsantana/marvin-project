@@ -29,13 +29,17 @@ function readChoice(storage: Storage) {
 /** An address with ?space= opens that space in this tab, so a link reaches the data it was written about. */
 function linkedSpace() {
   const linked = new URLSearchParams(window.location.search).get("space");
-  if (!linked || !isUuid(linked)) return null;
-  attempt(() => sessionStorage.setItem(spaceKey, choicePrefix() + linked));
-  return linked;
+  return linked && isUuid(linked) ? linked : null;
 }
 
 export function activeSpace() {
-  if (active === undefined) active = linkedSpace() ?? attempt(() => readChoice(sessionStorage) ?? readChoice(localStorage)) ?? "";
+  // The server only prepares pages for the user's own space.
+  if (typeof window === "undefined") return null;
+  if (active === undefined) {
+    const chosen = active = linkedSpace() ?? attempt(() => readChoice(sessionStorage) ?? readChoice(localStorage)) ?? "";
+    // Kept from the start, even when it is the user's own space: otherwise a reload would follow what another tab chose.
+    attempt(() => sessionStorage.setItem(spaceKey, choicePrefix() + chosen));
+  }
   return active || null;
 }
 

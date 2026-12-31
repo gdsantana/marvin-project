@@ -11,7 +11,7 @@ const used = new WeakSet<object>();
 
 /** This tab may still point to a space the person left or opened by a link. Its requests go there, so these answers would not match. */
 function isFromActiveSpace(initial: Record<string, unknown>) {
-  const active = typeof window === "undefined" ? null : activeSpace();
+  const active = activeSpace();
   return active === null || initial[spaceEntryKey] === undefined || initial[spaceEntryKey] === active;
 }
 

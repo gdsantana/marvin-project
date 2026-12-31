@@ -108,7 +108,7 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
     financial: boolean;
   } | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const { overview: spacesOverview, spaces, current: currentSpace, readOnly, error: spacesError, refresh: refreshSpaces } = useWorkspaceSpaces(authenticated, reloadToken);
+  const { overview: spacesOverview, spaces, current: currentSpace, readOnly, failed: spacesFailed, unconfirmed: unconfirmedSpace, refresh: refreshSpaces } = useWorkspaceSpaces(authenticated, reloadToken);
   const [lostSpace, setLostSpace] = useState(false);
   const [pendingRequest, setPendingRequest] = useState<{ signature: string; key: string } | null>(null);
   const [duplicate, setDuplicate] = useState<{
@@ -525,6 +525,11 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
           { label: "o relatório", error: showReport ? reportError : null, stale: !!dashboardReport && !dashboardBlocked },
         ]} onRetry={() => dataError === "failed" ? setReloadToken(value => value + 1) : setReportReload(value => value + 1)} />}
         {lostSpace && <Alert role="status" className="mb-5"><AlertDescription>Você não participa mais do espaço que estava usando. Estes são os dados do seu próprio espaço.</AlertDescription></Alert>}
+        {spacesFailed && <Alert className="mb-5"><AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+          <span>{unconfirmedSpace ? "Não foi possível confirmar qual espaço financeiro está aberto. Você pode consultar os dados, mas os lançamentos ficam bloqueados até a confirmação."
+            : "Não foi possível carregar os espaços financeiros. Estes são os dados do seu próprio espaço."}</span>
+          <Button variant="outline" onClick={refreshSpaces}>Tentar novamente</Button>
+        </AlertDescription></Alert>}
         {section === "overview" && !!spacesOverview?.invitations.length && <Alert role="status" className="mb-4"><AlertDescription className="flex flex-wrap items-center justify-between gap-2">
           <span>{spacesOverview.invitations.length === 1 ? `Você recebeu um convite para o espaço ${spacesOverview.invitations[0]!.spaceName}.` : `Você recebeu ${spacesOverview.invitations.length} convites para espaços financeiros.`}</span>
           <Link href="/settings#espacos" className={buttonVariants({ variant: "outline" })}>Ver convites</Link>
@@ -539,9 +544,6 @@ export function Workspace({ section, accountId, openNew = false }: { section: Se
         /></Suspense>}
         {section === "settings" && <FinancialCycleSettings key={preferences.cycleStartDay} startDay={preferences.cycleStartDay} accounts={references.accounts}
           disabled={!authenticated || savingPreferences} saving={savingPreferences} onSave={day => { void savePreferences({ cycleStartDay: day }); }} />}
-        {section === "settings" && spacesError && !spacesOverview && <Alert className="mb-4"><AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-          <span>Não foi possível carregar os espaços financeiros.</span><Button variant="outline" onClick={refreshSpaces}>Tentar novamente</Button>
-        </AlertDescription></Alert>}
         {section === "settings" && authenticated && spacesOverview && currentSpace && <SpaceSettings overview={spacesOverview} current={currentSpace}
           csrf={csrf} reloadToken={reloadToken} onChanged={refreshSpaces} />}
         {section === "settings" && authenticated && !localDemo && !readOnly && <PluggySettingsPanel

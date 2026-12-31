@@ -181,10 +181,10 @@ A Web e o MCP usam os contratos de contas, transferências e resumo mensal da AP
 Todo dado financeiro pertence a um espaço, pessoal ou compartilhado. A autorização tem três camadas:
 
 1. **Web:** identifica a pessoa e o espaço pedido, ou o espaço fixo do token de serviço, e monta o `FinanceService` com um repositório restrito a ele.
-2. **`packages/db`:** `runInFinanceSpace` abre cada transação, define `app.space_id` e confere participação e papel. `viewer` recebe uma transação somente leitura.
+2. **`packages/db`:** `runInFinanceSpace` abre cada transação, define `app.space_id` e confere participação e papel. `viewer` recebe uma transação somente leitura. Nas leituras, a participação é conferida só aqui, sem consulta anterior. Nas escritas, uma remoção espera a transação terminar.
 3. **PostgreSQL:** RLS e FKs compostas impedem ler ou vincular registros de outro espaço, mesmo com o identificador conhecido.
 
-Regras de administração de participantes ficam em `packages/domain/src/spaces.ts`. O fechamento automático percorre os espaços um a um; a falha em um não interrompe os demais. O MCP não conhece espaços. Ver [ADR 0027](docs/adr/0027-financial-spaces.md).
+Regras de administração de participantes ficam em `packages/domain/src/spaces.ts`. O fechamento automático percorre os espaços um a um; a falha em um não interrompe os demais. A conferência da Pluggy percorre do mesmo modo cada pessoa com conciliação ativa. O MCP não conhece espaços. Ver [ADR 0027](docs/adr/0027-financial-spaces.md).
 
 ## Ajuste manual de fatura
 

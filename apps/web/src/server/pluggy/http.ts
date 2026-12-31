@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { apiError, authorizeWeb, domainErrorResponse, readJsonBody } from "../http";
+import { apiError, authorizeWeb, authorizeWebRead, domainErrorResponse, readJsonBody } from "../http";
 import { pluggyApplication, type PluggyApplication } from "./application";
 import { domainErrorOf } from "../../lib/api-errors";
 import { PluggyClientError } from "./client";
@@ -42,6 +42,20 @@ export async function withPluggyWeb(request: Request, write: boolean, handler: (
       return access.response;
     }
     return await handler(access.userId, { ...pluggyApplication(access.scope), spaceId: access.spaceId, username: access.username });
+  } catch (error) {
+    return pluggyError(error);
+  }
+}
+
+/** For reads that only use the repository, which checks the participation in its own transaction. */
+export async function withPluggyWebRead(request: Request, handler: (userId: string, application: PluggyApplication) => Promise<Response>) {
+  try {
+    const access = await authorizeWebRead(request);
+    if (!access.ok) {
+      access.response.headers.set("Cache-Control", "no-store");
+      return access.response;
+    }
+    return await handler(access.userId, pluggyApplication(access.scope));
   } catch (error) {
     return pluggyError(error);
   }

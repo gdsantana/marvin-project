@@ -1,5 +1,21 @@
 # Auditoria dos requisitos do MVP
 
+## Correções nos espaços financeiros — 31/12/2026
+
+Revisão do [ADR 0027](adr/0027-financial-spaces.md) depois de reunir a branch com a `main`, em PostgreSQL 17.11 descartável, com Node 26. Nenhuma base real foi acessada e não houve deploy.
+
+| Verificação | Resultado |
+|---|---|
+| `pnpm typecheck`, `pnpm lint`, `pnpm build` e build da demo | Passaram |
+| `pnpm test` com `DATABASE_URL_TEST` | 329 testes passaram, sem falhas nem skips: domínio 72, MCP 9, DB 66, Web 182 |
+| `pnpm perf:check` | 84 medidas dentro dos limites, sem alterar `performance-budgets.json` |
+| Web compilada, duas pessoas e 1.200 requisições em paralelo | Nenhum dado de outro espaço e nenhum erro 500 |
+| Gravações simultâneas em banco quase vazio | 5.400 gravações, com até dez simultâneas, sem falhas. Antes, até 17% falhavam por conflito |
+| Navegador em 1280 px e 390 px | Abas independentes após recarregar; aviso e bloqueio quando a lista de espaços falha; sem rolagem horizontal |
+| `db:provision-user` e `db:provision-owner` em terminal | Criar, desativar, transferir e redefinir senha passaram |
+
+Não verificados: restauração de backup, build das imagens Docker, `update-homelab.sh`, credenciais reais da Pluggy e migration sobre uma cópia da base do homelab.
+
 ## Revisão da suíte de testes — 27/12/2026
 
 A suíte passou de 219 para 265 testes, todos aprovados e sem skips em PostgreSQL 17.11 descartável. A cobertura mede as linhas executadas; a eficácia mede quantos de 2.345 defeitos injetados no código (condições invertidas, chamadas removidas, limites trocados) fazem algum teste falhar. A lista de defeitos foi a mesma antes e depois. As duas medições usaram ferramentas temporárias, fora do repositório.

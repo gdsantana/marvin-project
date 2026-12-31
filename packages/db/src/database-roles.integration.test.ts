@@ -358,7 +358,7 @@ describe("runtime role on a migrated database", { skip: !testDatabaseUrl }, () =
     assert.deepEqual(await service.transactionHistory("2026-01-01", "2026-01-31"), []);
     assert.equal((await migrator.pool.query("SELECT id FROM investment_positions")).rowCount, 0);
     assert.deepEqual(await pluggy.listAccountLinks(ownerId), []);
-    assert.equal(await pluggy.lastRun(ownerId), null);
+    assert.equal((await pluggy.getStatus(ownerId))?.lastRunAt ?? null, null);
     assert.deepEqual(await preserved(), kept);
     assert.equal((await pluggy.getSettings(ownerId))?.encryptedSecret, pluggySettings.encryptedSecret);
     assert.ok((await pluggy.listConnections(ownerId)).some(row => row.id === connection.id));

@@ -1,5 +1,5 @@
 import { dashboardPreferencesSchema, defaultDashboardPreferences, type MonthlySummary } from "@finance/contracts";
-import { initialPaths, investmentAssetsPath, investmentLotsPath, revisionKey, sessionPath, spaceEntryKey } from "@/components/workspace-queries";
+import { initialPaths, investmentAssetsPath, investmentLotsPath, revisionKey, sessionPath, spaceEntryKey, spacesPath } from "@/components/workspace-queries";
 import { workspaceRoute } from "@/components/workspace-route-data";
 import { financeQuery } from "@/lib/finance-api";
 import { readSession, sessionResponse } from "./auth";
@@ -26,9 +26,9 @@ async function loadPage(target: string | null, token: string | undefined): Promi
     const session = await readSession(token);
     if (!session) return null;
     // The chosen space lives in the browser tab, so the server only answers for a person who takes part in a single one.
-    const { spaces } = await spaceApplication().overview(session.userId);
-    if (spaces.length !== 1) return null;
-    const spaceId = spaces[0]!.id;
+    const overview = await spaceApplication().overview(session.userId);
+    if (overview.spaces.length !== 1) return null;
+    const spaceId = overview.spaces[0]!.id;
     // Taken before the reads, so a change made during them is noticed.
     const revision = financeRevision(spaceId);
     const preferences = dashboardPreferencesSchema.safeParse(session.dashboardPreferences);
@@ -45,6 +45,6 @@ async function loadPage(target: string | null, token: string | undefined): Promi
     // The report tells which accounts have lots to show.
     const investments = route.section === "investments" ? (answers.find(([path]) => path === paths[1])?.[1]?.data as MonthlySummary | undefined)?.investments : undefined;
     if (investments?.accounts.length) answers.push(...await load([investmentAssetsPath, ...investments.accounts.map(account => investmentLotsPath(account.accountId))]));
-    return Object.fromEntries([[spaceEntryKey, spaceId], [revisionKey, revision], [sessionPath, { ok: true, data: sessionResponse(session) }], ...answers]);
+    return Object.fromEntries([[spaceEntryKey, spaceId], [revisionKey, revision], [sessionPath, { ok: true, data: sessionResponse(session) }], [spacesPath, { ok: true, data: overview }], ...answers]);
   } catch { return null; }
 }

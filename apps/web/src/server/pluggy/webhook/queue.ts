@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { serviceSpace } from "../../http";
-import { credentialsFor, pluggyApplication } from "../application";
-import { pluggyClient } from "../client";
-import { runPluggySync } from "../sync";
+import type { SpaceAccess } from "@finance/db";
+import { collectFor } from "../participants";
+
+type Participant = Pick<SpaceAccess, "userId" | "spaceId">;
 
 const maxAttempts = 3;
 /** Notices are not signed, so whoever learns the address can repeat them. This limits what that costs. */
@@ -10,26 +9,15 @@ const gapMs = 5 * 60_000;
 /** Longer than a collection may take. A query stuck in the database must not hold the next notices. */
 const stuckMs = 3 * 60_000;
 
-/** A notice has no signed-in person, so it acts for the service space, like the scheduled run. Items of other spaces are ignored. */
-export async function noticeContext() {
-  const access = await serviceSpace();
-  if (!access) return null;
-  const application = pluggyApplication({ spaceId: access.spaceId, actor: { userId: access.userId } });
-  return { ...application, settings: await application.repository.getSettings(access.userId) };
-}
-
-async function collect() {
-  const context = await noticeContext();
-  if (!context) return false;
-  const { repository, service, settings } = context;
-  const { status } = await runPluggySync({ repository, service, client: pluggyClient, credentials: () => credentialsFor(settings!) }, settings, { requestId: randomUUID(), scheduled: false });
+async function collect(participant: Participant) {
+  const { status } = await collectFor(participant);
   return status === "succeeded" || status === "paused";
 }
 
-async function collectInTime() {
+async function collectInTime(participant: Participant) {
   let timer: NodeJS.Timeout | undefined;
   try {
-    return await Promise.race([collect(), new Promise<boolean>(resolve => { timer = setTimeout(resolve, stuckMs, false); })]);
+    return await Promise.race([collect(participant), new Promise<boolean>(resolve => { timer = setTimeout(resolve, stuckMs, false); })]);
   } catch {
     console.error("[pluggy-webhook] collection failed");
     return false;
@@ -39,10 +27,10 @@ async function collectInTime() {
 }
 
 /**
- * One collection reads every bank, so the first notice starts it at once and those that follow share the next, after the gap.
+ * One collection reads every bank of the person, so the first notice starts it at once and those that follow share the next, after the gap.
  * It is tried again a few times, since another collection may be holding a bank. After that the daily run recovers it.
  */
-function createNoticeQueue() {
+function createNoticeQueue(participant: Participant) {
   let running = false, wanted = false, failures = 0;
   return async () => {
     wanted = true;
@@ -51,15 +39,19 @@ function createNoticeQueue() {
     running = true;
     while (wanted) {
       wanted = false;
-      if (!await collectInTime() && ++failures < maxAttempts) wanted = true;
+      if (!await collectInTime(participant) && ++failures < maxAttempts) wanted = true;
       await new Promise<void>(resolve => { setTimeout(resolve, gapMs).unref(); });
     }
     running = false;
   };
 }
 
-const runtime = globalThis as typeof globalThis & { marvinPluggyNotices?: ReturnType<typeof createNoticeQueue> };
+const runtime = globalThis as typeof globalThis & { marvinPluggyNotices?: Map<string, ReturnType<typeof createNoticeQueue>> };
 
-export function requestPluggyCollection() {
-  void (runtime.marvinPluggyNotices ??= createNoticeQueue())();
+export function requestPluggyCollection(participant: Participant) {
+  const queues = runtime.marvinPluggyNotices ??= new Map<string, ReturnType<typeof createNoticeQueue>>();
+  const key = `${participant.spaceId}:${participant.userId}`;
+  const request = queues.get(key) ?? createNoticeQueue(participant);
+  queues.set(key, request);
+  void request();
 }

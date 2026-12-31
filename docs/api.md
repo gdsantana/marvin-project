@@ -466,9 +466,9 @@ Cada pendência traz `linkedTransactionId`, quando já há lançamento vinculado
 
 O extrato inclui `category` quando fornecida pela Pluggy. O campo `overview` traz saldos informados, totais do período, evolução diária e despesas por categoria. Os totais usam movimentações identificadas e efetivadas, inclusive compras em fatura aberta, excluem transferências e pagamentos de fatura e mantêm as categorias do provedor. O saldo vem da última coleta da conta.
 
-As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas e atuam no espaço do serviço. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.
+As rotas privadas `POST /api/v1/pluggy/sync` (cron) e `GET/POST /api/v1/pluggy/agent` (fila e contexto por MCP) usam credenciais de serviço distintas. A resposta das duas trata só do espaço do serviço. A rota do cron também inicia, em segundo plano, a leitura das demais pessoas com conciliação ativa, uma por vez. O contexto não executa lançamentos. O extrato externo nunca modifica saldos ou faturas no Marvin.
 
-`POST /api/webhooks/pluggy` recebe avisos da Pluggy e é a única rota que pode ficar pública. Exige a chave em `?token=` e corpo de até 64 KB. As respostas não têm conteúdo: `200` para aviso aceito ou ignorado, `400` ou `413` para corpo inválido, `401` para chave recusada, `404` sem `PLUGGY_WEBHOOK_TOKEN` válido e `503` em falha temporária. Só `item/updated` de uma conexão cadastrada no espaço das integrações, com a conciliação ativa, inicia a conferência, com no mínimo cinco minutos entre duas. Consulte [Webhook da Pluggy](pluggy-webhook.md).
+`POST /api/webhooks/pluggy` recebe avisos da Pluggy e é a única rota que pode ficar pública. Exige a chave em `?token=` e corpo de até 64 KB. As respostas não têm conteúdo: `200` para aviso aceito ou ignorado, `400` ou `413` para corpo inválido, `401` para chave recusada, `404` sem `PLUGGY_WEBHOOK_TOKEN` válido e `503` em falha temporária. Só `item/updated` de uma conexão cadastrada, com a conciliação ativa, inicia a conferência de quem a cadastrou, em qualquer espaço em que a pessoa possa gravar. Há no mínimo cinco minutos entre duas conferências da mesma pessoa no mesmo espaço. Consulte [Webhook da Pluggy](pluggy-webhook.md).
 
 ### Reserva de emergência
 
@@ -519,7 +519,7 @@ Rotas exclusivas da sessão Web em `/api/spaces`. Bearers recebem `403`. Escrita
 | `PATCH /spaces/:spaceId` | `owner` | Altera `{ "name" }`. |
 | `GET /spaces/:spaceId/members` | Participante | `viewerId`, `members` e, para `owner`, `invitations` pendentes. |
 | `PATCH /spaces/:spaceId/members/:memberId` | `owner` | Altera `{ "role" }` para `editor` ou `viewer`. |
-| `DELETE /spaces/:spaceId/members/:memberId` | `owner` ou a própria pessoa | Remove o acesso. O administrador não pode sair. |
+| `DELETE /spaces/:spaceId/members/:memberId` | `owner` ou a própria pessoa | Remove o acesso e os convites pendentes da pessoa. O administrador não pode sair. |
 | `POST /spaces/:spaceId/invitations` | `owner` | Convida `{ "username", "role" }` por sete dias. Repetir substitui o convite. A resposta não informa se o usuário existe. |
 | `DELETE /spaces/:spaceId/invitations/:invitationId` | `owner` | Cancela um convite. |
 | `POST /spaces/invitations/:invitationId` | Pessoa convidada | Responde com `{ "accept": true }` ou `false`. |

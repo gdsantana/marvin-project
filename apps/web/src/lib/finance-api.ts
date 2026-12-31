@@ -30,7 +30,7 @@ const json = (data: unknown, status = 200, responseSchema?: z.ZodType) => {
   return Response.json(responseSchema ? responseSchema.parse(envelope) : envelope, { status });
 };
 
-export async function financeQuery(service: FinanceService, route: string, url: URL) {
+export async function financeQuery(service: FinanceService, route: string, url: URL, onError = domainErrorResponse) {
   try {
     if (route === "investments/assets") return json(await service.investmentAssets(), 200, responseSchema(assetCatalogSchema));
     if (route === "investments/lots") {
@@ -141,7 +141,7 @@ export async function financeQuery(service: FinanceService, route: string, url: 
       return json(await service.monthlySummary(dates.from, dates.to), 200, monthlySummaryResponseSchema);
     }
     return apiError("NOT_FOUND", "Rota da API não encontrada.", 404);
-  } catch (error) { return domainErrorResponse(error); }
+  } catch (error) { return onError(error); }
 }
 
 export async function financeMutation(service: FinanceService, route: string, raw: unknown, headers: Headers, client: "web" | "mcp", guard?: <T>(input: PreviewTransactionInput, key: string | undefined, execute: (service: FinanceService) => Promise<T>) => Promise<T>, onError?: (error: unknown) => Response | undefined, actor = client === "mcp" ? "hermes" : "local-user") {

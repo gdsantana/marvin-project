@@ -11,7 +11,8 @@ Como manter o carregamento do painel e do MCP no nível do [ADR 0023](adr/0023-b
 5. **Leituras independentes vão juntas.** Use `Promise.all` dentro da mesma transação somente leitura.
 6. **JavaScript por tela.** Use `next/dynamic` por tela, não por gráfico. Se a tela que vem pronta do servidor usa `useId` (abas e diálogos do Base UI, por exemplo), use `React.lazy` com `Suspense`: com `next/dynamic`, os ids podem mudar na hidratação. Para abrir, importe de `@finance/contracts/panel`; carregue os schemas por `lib/contract-schemas.ts`.
 7. **MCP com poucas chamadas.** Prefira ampliar `get_financial_overview` com uma opção a criar uma ferramenta que o agente precise chamar em sequência. Descrições também contam: `tools/list` vai inteiro para o agente.
-8. **Nada de dados antigos.** Datas na tela têm fuso explícito, e respostas iniciais são descartadas quando os dados mudam.
+8. **Sem consulta só para autorizar uma leitura.** Rotas que apenas leem finanças usam `authorizeRead`; a participação é conferida dentro da transação da leitura.
+9. **Nada de dados antigos.** Datas na tela têm fuso explícito, e respostas iniciais são descartadas quando os dados mudam.
 
 ## Verificação
 

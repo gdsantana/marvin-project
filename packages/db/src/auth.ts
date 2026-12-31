@@ -162,3 +162,36 @@ export async function provisionParticipant(db: Database, username: string, passw
     await tx.execute(sql`DELETE FROM pluggy_account_links WHERE user_id = ${account.id}`);
   });
 }
+
+/** Shared spaces whose administrator can no longer sign in, so nobody invites, removes or changes roles there. */
+export async function countUnmanagedSpaces(db: Database, username: string) {
+  const { rows: [row] } = await db.execute<{ total: number }>(sql`
+    SELECT count(*)::int AS total FROM space_members m JOIN auth_users u ON u.id = m.user_id AND NOT u.is_active
+    WHERE u.username = ${username} AND m.role = 'owner'
+      AND EXISTS (SELECT 1 FROM space_members o WHERE o.space_id = m.space_id AND o.user_id <> m.user_id)`);
+  return row!.total;
+}
+
+/** Hands over every space the first person administers and the second one already takes part in. The first stays as an editor. */
+export async function transferSpaces(db: Database, from: string, to: string) {
+  return db.transaction(async tx => {
+    const { rows } = await tx.execute<{ id: string; username: string; owner: boolean; is_active: boolean }>(sql`
+      SELECT id, username, owner, is_active FROM auth_users WHERE username IN (${from}, ${to}) FOR UPDATE`);
+    const current = rows.find(row => row.username === from), next = rows.find(row => row.username === to);
+    if (!current || !next || current === next) throw new OwnerProvisionError("Informe dois usuários existentes e diferentes.");
+    if (current.owner) throw new OwnerProvisionError("A conta proprietária não transfere seus espaços, pois as integrações dependem deles.");
+    if (!next.is_active) throw new OwnerProvisionError("Quem vai administrar precisa estar com a conta ativa.");
+    const { rows: spaces } = await tx.execute<{ id: string }>(sql`SELECT s.id FROM financial_spaces s
+      WHERE EXISTS (SELECT 1 FROM space_members m WHERE m.space_id = s.id AND m.user_id = ${current.id} AND m.role = 'owner')
+        AND EXISTS (SELECT 1 FROM space_members m WHERE m.space_id = s.id AND m.user_id = ${next.id}) ORDER BY s.id FOR NO KEY UPDATE OF s`);
+    if (!spaces.length) throw new OwnerProvisionError(`${to} não participa de nenhum espaço administrado por ${from}.`);
+    for (const { id } of spaces) {
+      await tx.execute(sql`UPDATE space_members SET role = 'editor' WHERE space_id = ${id} AND user_id = ${current.id}`);
+      await tx.execute(sql`UPDATE space_members SET role = 'owner', joined_at = now() WHERE space_id = ${id} AND user_id = ${next.id}`);
+    }
+    // Everyone keeps a space of their own, which is where they land without choosing one.
+    const own = await tx.execute(sql`SELECT 1 FROM space_members WHERE user_id = ${current.id} AND role = 'owner' LIMIT 1`);
+    if (!own.rowCount) await createOwnedSpace(tx, current.id, "Minhas finanças");
+    return spaces.length;
+  });
+}

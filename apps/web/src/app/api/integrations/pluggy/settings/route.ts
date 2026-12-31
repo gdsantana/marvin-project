@@ -2,22 +2,22 @@ import { pluggySettingsPatchSchema, pluggySettingsSchema } from "@finance/contra
 import { todayCivil } from "@/components/finance-format";
 import { credentialsFor, type PluggyApplication } from "@/server/pluggy/application";
 import { pluggyClient } from "@/server/pluggy/client";
-import { PluggyHttpError, pluggyBody, pluggyResponse, withPluggyWeb } from "@/server/pluggy/http";
+import { PluggyHttpError, pluggyBody, pluggyResponse, withPluggyWeb, withPluggyWebRead } from "@/server/pluggy/http";
 import { encryptPluggySecret } from "@/server/pluggy/secret";
 
 async function readSettings(userId: string, repository: PluggyApplication["repository"]) {
-  const [settings, lastRun] = await Promise.all([repository.getSettings(userId), repository.lastRun(userId)]);
+  const status = await repository.getStatus(userId);
   return pluggySettingsSchema.parse({
-    clientId: settings?.clientId ?? null,
-    configured: Boolean(settings),
-    reconciliationEnabled: settings?.reconciliationEnabled ?? false,
-    fromOn: settings?.fromOn ?? null,
-    lastRunAt: lastRun?.finishedAt?.toISOString() ?? null,
+    clientId: status?.clientId ?? null,
+    configured: status !== null,
+    reconciliationEnabled: status?.reconciliationEnabled ?? false,
+    fromOn: status?.fromOn ?? null,
+    lastRunAt: status?.lastRunAt?.toISOString() ?? null,
   });
 }
 
 export async function GET(request: Request) {
-  return withPluggyWeb(request, false, async (userId, { repository }) => pluggyResponse(await readSettings(userId, repository)));
+  return withPluggyWebRead(request, async (userId, { repository }) => pluggyResponse(await readSettings(userId, repository)));
 }
 
 export async function PATCH(request: Request) {

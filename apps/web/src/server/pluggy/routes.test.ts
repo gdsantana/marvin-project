@@ -70,7 +70,7 @@ test("a chave da Pluggy é validada, cifrada e trocada só junto com o Client ID
   let current: typeof saved | null = null, conflict = false;
   const writes: Array<[revision: number | null, input: typeof saved]> = [];
   openPluggy(t, {
-    getSettings: async () => current, lastRun: async () => null, listConnections: async () => [{ id: id("1"), itemId: id("2"), name: "Banco" }],
+    getSettings: async () => current, getStatus: async () => current && { ...current, lastRunAt: null }, listConnections: async () => [{ id: id("1"), itemId: id("2"), name: "Banco" }],
     saveSettings: async (_user: string, revision: number | null, input: typeof saved) => { if (conflict) return null; writes.push([revision, input]); return current = { ...saved, ...input }; },
   });
   const validated = t.mock.method(pluggyClient, "validateCredentials", async () => undefined);

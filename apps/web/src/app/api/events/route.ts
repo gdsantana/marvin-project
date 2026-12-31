@@ -10,14 +10,15 @@ export async function GET(request: Request) {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   // EventSource cannot send headers, so the space comes in the query string.
   const requested = new URL(request.url).searchParams.get("space");
-  const readAccess = async (spaceId = requested) => {
+  const readAccess = async (spaceId: string) => {
     const session = await readSession(token);
     return session ? requestedSpace(session.userId, spaceId) : null;
   };
   let spaceId: string;
   try {
-    if (!await readSession(token)) return new Response(null, { status: 401 });
-    const access = await readAccess();
+    const session = await readSession(token);
+    if (!session) return new Response(null, { status: 401 });
+    const access = await requestedSpace(session.userId, requested);
     if (!access) return new Response(null, { status: 403 });
     spaceId = access.spaceId;
   } catch { return new Response(null, { status: 401 }); }

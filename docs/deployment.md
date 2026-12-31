@@ -430,7 +430,7 @@ No host de desenvolvimento, configure URLs operacionais locais em `.env.ops`, us
 | `APP_ORIGIN` | `web` | Origem confiável configurada para o proxy |
 | `MCP_API_TOKEN` | `web`, `mcp` | Autenticação MCP → API web |
 | `MCP_HERMES_BEARER_TOKEN` | `mcp` | Autenticação Hermes → MCP |
-| `SERVICE_SPACE_ID` | `web` | Opcional. Espaço usado pelo MCP e pela conferência agendada; vazio usa o espaço próprio da conta proprietária |
+| `SERVICE_SPACE_ID` | `web` | Opcional. Espaço usado pelo MCP e informado na resposta da conferência agendada; vazio usa o espaço próprio da conta proprietária |
 | `MCP_API_URL` | `mcp` | Base da API HTTP interna |
 | `WEB_BIND_ADDRESS`, `WEB_HOST_PORT` | Compose | Bind local da porta web |
 | `MCP_BIND_ADDRESS`, `MCP_HOST_PORT` | Compose | Bind local da porta MCP |
@@ -479,6 +479,9 @@ O usuário começa com um espaço próprio e vazio. Para compartilhar outro espa
 | `--reset-password` | Troca a senha e encerra as sessões. Recusa conta desativada. |
 | `--deactivate` | Bloqueia o login, encerra as sessões e desliga a conciliação Pluggy da pessoa. Participações e lançamentos permanecem. |
 | `--reactivate` | Define nova senha e devolve o acesso aos espaços em que a pessoa ainda participa. |
+| `--transfer-spaces` | Passa a administração dos espaços de uma pessoa para outra que já participa deles. Quem administrava fica com edição. Não vale para a conta proprietária. |
+
+Ao desativar quem administra um espaço compartilhado, o comando avisa que ele ficou sem administração. Os demais continuam lançando, mas só `--transfer-spaces` permite voltar a convidar e remover pessoas.
 
 A conta proprietária continua com `db:provision-owner`. Para retirar alguém de um espaço, use **Remover** na interface.
 
@@ -493,7 +496,7 @@ A versão anterior da Web não funciona com o schema novo. Para voltar, restaure
 
 ### Espaço usado pelo Hermes
 
-MCP e conferência agendada atuam no espaço próprio da conta proprietária. Para outro espaço, copie o **Identificador** exibido em **Configurações → Espaços financeiros**, defina `SERVICE_SPACE_ID` no `.env` e recrie a Web. A conta proprietária precisa participar dele com permissão de edição para o Hermes gravar. Um valor inválido ou sem participação interrompe as integrações com `503`, sem usar outro espaço no lugar.
+O MCP e o agente da Pluggy atuam no espaço próprio da conta proprietária. A conferência agendada lê os bancos de todas as pessoas com conciliação ativa, mas informa ao Hermes só as pendências desse espaço; as demais aparecem para cada pessoa em **Configurações → Pluggy**. Para outro espaço, copie o **Identificador** exibido em **Configurações → Espaços financeiros**, defina `SERVICE_SPACE_ID` no `.env` e recrie a Web. A conta proprietária precisa participar dele com permissão de edição para o Hermes gravar. Um valor inválido ou sem participação interrompe as integrações com `503`, sem usar outro espaço no lugar.
 
 ### Conexão web no desenvolvimento
 

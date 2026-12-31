@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import { Pool, escapeIdentifier } from "pg";
 import { FinanceService } from "@finance/domain";
-import { createAuthRepository, provisionOwner, provisionParticipant } from "./auth.js";
+import { sql } from "drizzle-orm";
+import { countUnmanagedSpaces, createAuthRepository, provisionOwner, provisionParticipant, transferSpaces } from "./auth.js";
 import { bootstrapCategories } from "./bootstrap-categories.js";
 import { createDatabase } from "./client.js";
 import { provisionDatabaseRoles } from "./database-roles.js";
@@ -15,7 +16,7 @@ import { migrateDatabase } from "./migrate-database.js";
 import { createPluggyManualGuard } from "./pluggy-manual.js";
 import { createPluggyRepository } from "./pluggy.js";
 import { createFinanceRepository } from "./repositories.js";
-import type { FinanceScope } from "./scope.js";
+import { runInFinanceSpace, type FinanceScope } from "./scope.js";
 import { createSpaceRepository } from "./spaces.js";
 
 const adminUrl = process.env.DATABASE_URL_TEST;
@@ -110,6 +111,9 @@ test("spaces isolate known identifiers, share by role and revoke access", { skip
   const unprotected = await migrator.pool.query(`SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'space_id' AND NOT a.attisdropped
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND NOT c.relrowsecurity ORDER BY 1`);
   assert.deepEqual(unprotected.rows.map(row => row.relname), ["space_invitations", "space_members"]);
+  const spaceless = await migrator.pool.query(`SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'space_id' AND NOT a.attisdropped) ORDER BY 1`);
+  assert.deepEqual(spaceless.rows.map(row => row.relname), ["auth_login_attempts", "auth_sessions", "auth_users", "financial_spaces"], "a new table needs space_id and row security, unless it holds no finances");
   const superuser = createDatabase(superuserUrl);
   try { await assert.rejects(new FinanceService(createFinanceRepository(superuser.db, ana.scope)).listAccounts(), /marvin_app/); }
   finally { await superuser.pool.end(); }
@@ -209,6 +213,101 @@ test("spaces isolate known identifiers, share by role and revoke access", { skip
   assert.equal((await spaces.access(ana.userId))?.spaceId, ana.spaceId, "a new space never replaces the default");
   await spaces.rename(ana.userId, created, "Casa nova");
   assert.equal((await spaces.allIds()).length, 4);
+});
+
+test("access changes and failures leave nothing running in the wrong space", { skip: !adminUrl }, async t => {
+  const { app, migrator, migrationUrl } = await isolatedDatabase(t);
+  await migrateDatabase(migrationUrl);
+  await provisionOwner(migrator.db, "ana", password);
+  for (const username of ["bruno", "carla"]) await provisionParticipant(migrator.db, username, password);
+  const ana = await person(app, "ana"), bruno = await person(app, "bruno"), carla = await person(app, "carla");
+  const spaces = createSpaceRepository(app.db);
+  const join = async (who: typeof ana, role: "editor" | "viewer" = "editor") => spaces.answerInvitation(who.userId, await spaces.invite(ana.userId, ana.spaceId, who === bruno ? "bruno" : "carla", role), true);
+  const waiting = async () => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      if ((await migrator.pool.query("SELECT 1 FROM pg_locks WHERE NOT granted")).rowCount) return true;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    return false;
+  };
+
+  // Without a requested space, reads use the person's own one, and the service stands for the installation owner.
+  const own = (actor: { userId: string } | "service") => runInFinanceSpace(app.db, { spaceId: null, actor }, async tx => (await tx.execute<{ id: string }>(sql`SELECT current_setting('app.space_id') AS id`)).rows[0]!.id);
+  assert.deepEqual([await own({ userId: bruno.userId }), await own("service")], [bruno.spaceId, ana.spaceId]);
+  await assert.rejects(runInFinanceSpace(app.db, { spaceId: bruno.spaceId, actor: "service" }, async () => {}), { code: "SPACE_FORBIDDEN" });
+
+  // An invitation left over from a race does not outlive the removal.
+  await join(bruno);
+  await migrator.pool.query("INSERT INTO space_invitations (space_id, username, role, invited_by, expires_at) VALUES ($1, 'bruno', 'editor', $2, now() + interval '1 day')", [ana.spaceId, ana.userId]);
+  const [left] = (await spaces.overview(bruno.userId)).invitations;
+  await spaces.removeMember(ana.userId, ana.spaceId, bruno.userId);
+  await assert.rejects(spaces.answerInvitation(bruno.userId, left!.id, true), { code: "NOT_FOUND" });
+
+  // Removing, or limiting to reading, waits for a write that already started. The next one is refused.
+  await join(bruno);
+  const shared = bruno.inSpace(ana.spaceId);
+  for (const revoke of [() => spaces.changeRole(ana.userId, ana.spaceId, bruno.userId, "viewer"), () => spaces.removeMember(ana.userId, ana.spaceId, bruno.userId)]) {
+    await spaces.changeRole(ana.userId, ana.spaceId, bruno.userId, "editor");
+    const order: string[] = [];
+    let release = () => {}, started = () => {};
+    const entered = new Promise<void>(resolve => { started = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+    const write = runInFinanceSpace(app.db, shared.scope, async tx => {
+      started();
+      await held;
+      await tx.execute(sql`INSERT INTO institutions (name) VALUES (${`Banco ${randomUUID()}`})`);
+    }).then(() => order.push("write"));
+    await entered;
+    const revoked = revoke().then(() => order.push("revoked"));
+    assert.equal(await waiting(), true);
+    release();
+    await Promise.all([write, revoked]);
+    assert.deepEqual(order, ["write", "revoked"]);
+    await assert.rejects(shared.finance.createInstitution({ name: "Depois" }, randomUUID()));
+  }
+
+  // Parallel work that outlives a failed transaction must not reach the next user of the connection.
+  const single = createDatabase(migrationUrl, { max: 1 });
+  try {
+    let late: Promise<unknown> | undefined;
+    await assert.rejects(runInFinanceSpace(single.db, { spaceId: ana.spaceId, actor: "maintenance" }, tx => Promise.all([
+      Promise.reject(new Error("first branch failed")),
+      late = new Promise(resolve => setTimeout(resolve, 30)).then(() => tx.execute(sql`INSERT INTO institutions (name) VALUES ('Tardio')`)),
+    ])), /first branch failed/);
+    await runInFinanceSpace(single.db, { spaceId: bruno.spaceId, actor: "maintenance" }, () => assert.rejects(late!, (error: Error) => /já terminou/.test(String(error.cause))));
+    assert.equal((await migrator.pool.query("SELECT 1 FROM institutions WHERE name = 'Tardio'")).rowCount, 0);
+  } finally { await single.pool.end(); }
+
+  // Simultaneous writes on an almost empty database collide often, and still all succeed.
+  const accountId = await bruno.finance.createAccount(account, "busy");
+  let next = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => { while (next < 120) await bruno.finance.createIncome({ ...income, accountId, amountMinor: "1" }, `busy-${next++}`); }));
+  assert.equal((await bruno.finance.transactionHistory("2026-01-01", "2026-12-31")).length, 120);
+
+  // Everyone who may write is collected by the daily run; readers and deactivated people are not.
+  await join(bruno); await join(carla, "viewer");
+  const writers = async () => (await spaces.writers()).map(row => `${row.userId}:${row.spaceId}`).sort();
+  const writes = (who: typeof ana, spaceId = who.spaceId) => `${who.userId}:${spaceId}`;
+  assert.deepEqual(await writers(), [writes(ana), writes(bruno), writes(bruno, ana.spaceId), writes(carla)].sort());
+
+  // The operator hands over a space whose administrator no longer signs in.
+  const invitation = await spaces.invite(bruno.userId, bruno.spaceId, "carla", "viewer");
+  await assert.rejects(transferSpaces(migrator.db, "bruno", "carla"), /não participa/);
+  await spaces.answerInvitation(carla.userId, invitation, true);
+  await assert.rejects(transferSpaces(migrator.db, "ana", "bruno"), /proprietária/);
+  assert.equal(await countUnmanagedSpaces(migrator.db, "bruno"), 0);
+  await provisionParticipant(migrator.db, "bruno", null, "deactivate");
+  assert.deepEqual(await writers(), [writes(ana), writes(carla)].sort());
+  assert.equal(await countUnmanagedSpaces(migrator.db, "bruno"), 1);
+  await assert.rejects(transferSpaces(migrator.db, "carla", "bruno"), /ativa/);
+  assert.equal(await transferSpaces(migrator.db, "bruno", "carla"), 1);
+  assert.equal(await countUnmanagedSpaces(migrator.db, "bruno"), 0);
+  assert.deepEqual((await spaces.participants(carla.userId, bruno.spaceId)).members.map(row => [row.username, row.role]), [["carla", "owner"], ["bruno", "editor"]]);
+  assert.equal((await spaces.access(carla.userId))?.spaceId, carla.spaceId, "the received space does not replace the person's own one");
+  await provisionParticipant(migrator.db, "bruno", password, "reactivate");
+  const landed = (await spaces.access(bruno.userId))!;
+  assert.deepEqual([landed.role, landed.spaceId === bruno.spaceId], ["owner", false]);
+  assert.equal(await transferSpaces(migrator.db, "carla", "bruno"), 1);
+  assert.equal((await spaces.access(bruno.userId))?.spaceId, landed.spaceId, "not even when the space comes back");
 });
 
 for (const withOwner of [true, false]) test(`migration keeps existing finances in one space, ${withOwner ? "with" : "without"} an owner`, { skip: !adminUrl }, async t => {

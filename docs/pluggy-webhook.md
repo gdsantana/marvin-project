@@ -2,6 +2,8 @@
 
 Com o webhook, a Pluggy avisa o Marvin quando um banco é atualizado e a conferência começa na hora. Ele é opcional: sem ele, a leitura diária e o botão **Conferir agora** continuam funcionando.
 
+O aviso vale para todas as pessoas que usam a instalação: o Marvin confere os bancos de quem cadastrou a conexão avisada. Cada pessoa cria o webhook no próprio Passport, com a mesma URL (passo 6).
+
 A decisão e as camadas de segurança estão no [ADR 0026](adr/0026-public-pluggy-webhook.md). A configuração do Nginx Proxy Manager abaixo foi testada na versão 2.17.1, por HTTP e com o `cloudflared` simulado. Os passos no Cloudflare e na Pluggy seguem a documentação de 30/12/2026 e ainda não foram executados.
 
 ## Caminho do aviso
@@ -176,6 +178,8 @@ No [Passport](https://passport.pluggy.ai), em **Acesso via API → Webhooks**, c
 
 O Marvin responde aos demais eventos, mas não faz nada com eles.
 
+Se outra pessoa também conectou bancos, ela repete este passo no Passport dela. A URL contém a chave da instalação, então envie-a por um canal privado.
+
 ## Conferir
 
 **De fora da rede**, por outra internet, todos precisam responder `403`. Qualquer outro código significa que a regra do Cloudflare não está ativa. Não use a chave neste teste:
@@ -194,14 +198,14 @@ curl -s -o /dev/null -w '%{http_code} POST\n' -X POST https://hooks.example.com/
 | O Cloudflare mostra um bloqueio com IP diferente do esperado, na hora em que o banco atualizou | O Passport pode usar outro IP, ou alguém descobriu a chave. Confirme o IP com o suporte da Pluggy antes de liberá-lo |
 | Bloqueio com o IP certo | Chave, rota ou método diferente da regra, ou Bot Fight Mode |
 | Nenhum bloqueio e nenhuma conferência | IP do `cloudflared` diferente no Nginx, `PLUGGY_WEBHOOK_TOKEN` diferente da URL, conciliação pausada ou Item ID não cadastrado |
-| A conferência demora alguns minutos | Normal: há no mínimo cinco minutos entre duas leituras feitas por aviso |
+| A conferência demora alguns minutos | Normal: há no mínimo cinco minutos entre duas leituras da mesma pessoa feitas por aviso |
 
 Em **Security → Events**, no Cloudflare, você vê o que foi bloqueado e o IP de origem.
 
 ## Manutenção
 
 - **Uma vez por ano, ou após mexer na rede:** repita os testes do passo 4 e da seção **Conferir**.
-- **Trocar a chave:** gere outra, atualize o `.env`, recrie a Web e atualize a regra do Cloudflare. Depois crie no Passport o webhook com a URL nova e apague o antigo. Use **Conferir agora**, porque avisos recusados não voltam.
+- **Trocar a chave:** gere outra, atualize o `.env`, recrie a Web e atualize a regra do Cloudflare. Depois crie no Passport o webhook com a URL nova e apague o antigo, em cada conta que o usa. Use **Conferir agora**, porque avisos recusados não voltam.
 - **IP da Pluggy mudou:** atualize a regra do Cloudflare e o Nginx.
 - **Suspeita de vazamento:** esvazie `PLUGGY_WEBHOOK_TOKEN` e recrie a Web, ou desligue a rota do túnel. A leitura diária continua. Depois troque a chave.
 - **Não compartilhe** capturas da tela de webhooks do Passport nem da regra do Cloudflare: as duas mostram a chave.

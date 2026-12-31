@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, ne, not, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, max, ne, not, or, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { createFinanceTransactionContext, serializableFinanceTransaction } from "./repositories.js";
 import { runInFinanceSpace, type FinanceScope } from "./scope.js";
@@ -178,11 +178,12 @@ function createPluggyContext(db: Database) {
       });
     },
 
-    async lastRun(userId: string) {
-      const [row] = await db.select({
-        status: pluggyRuns.status, finishedAt: pluggyRuns.finishedAt, retrieved: pluggyRuns.retrieved, pending: pluggyRuns.pending,
-      }).from(pluggyRuns).where(and(eq(pluggyRuns.userId, userId), ne(pluggyRuns.status, "in_progress")))
-        .orderBy(desc(pluggyRuns.finishedAt)).limit(1);
+    /** What the main screen asks for whenever it opens, in one query. */
+    async getStatus(userId: string) {
+      const { clientId, reconciliationEnabled, fromOn } = pluggySettings;
+      const [row] = await db.select({ clientId, reconciliationEnabled, fromOn, lastRunAt: max(pluggyRuns.finishedAt) }).from(pluggySettings)
+        .leftJoin(pluggyRuns, and(eq(pluggyRuns.userId, pluggySettings.userId), ne(pluggyRuns.status, "in_progress")))
+        .where(eq(pluggySettings.userId, userId)).groupBy(clientId, reconciliationEnabled, fromOn);
       return row ?? null;
     },
 

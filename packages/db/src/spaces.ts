@@ -3,15 +3,12 @@ import type { AssignableSpaceRole, SpaceParticipants, SpaceRole, SpacesOverview 
 import { assertManagesSpace, assertRemovesMember, canWriteSpace, DomainError, spaceForbidden } from "@finance/domain";
 import { addBaseCategories } from "./base-categories.js";
 import type { Database } from "./client.js";
+import { defaultSpace, participation, type Participant } from "./scope.js";
 
 const maxSpacesPerOwner = 20;
 const maxPendingInvitations = 20;
 
 export type SpaceAccess = { userId: string; spaceId: string; role: SpaceRole };
-
-/** The first space someone administers. It cannot be left, so it is a stable default. */
-const defaultSpace = (userId: string) => sql`(SELECT m.space_id FROM space_members m JOIN financial_spaces s ON s.id = m.space_id
-  WHERE m.user_id = ${userId}::uuid AND m.role = 'owner' ORDER BY s.created_at, s.id LIMIT 1)`;
 
 export async function createOwnedSpace(tx: Database, userId: string, name: string) {
   const { rows: [space] } = await tx.execute<{ id: string }>(sql`INSERT INTO financial_spaces (name) VALUES (${name}) RETURNING id`);
@@ -42,19 +39,25 @@ async function stopPluggy(tx: Database, spaceId: string, userId: string) {
 }
 
 export function createSpaceRepository(db: Database) {
+  async function readAccess(actor: Participant, spaceId = ""): Promise<SpaceAccess | null> {
+    const { rows: [row] } = await db.execute<{ user_id: string; space_id: string; role: SpaceRole }>(sql`
+      SELECT m.user_id, m.space_id, m.role ${participation(actor, spaceId || null)}`);
+    return row ? { userId: row.user_id, spaceId: row.space_id, role: row.role } : null;
+  }
+
   return {
     /** Resolves a requested space, or the default one, only for an active participant. */
-    async access(userId: string, spaceId?: string): Promise<SpaceAccess | null> {
-      const { rows: [row] } = await db.execute<{ space_id: string; role: SpaceRole }>(sql`
-        SELECT m.space_id, m.role FROM space_members m JOIN auth_users u ON u.id = m.user_id AND u.is_active
-        WHERE m.user_id = ${userId}::uuid AND m.space_id = ${spaceId ? sql`${spaceId}::uuid` : defaultSpace(userId)}`);
-      return row ? { userId, spaceId: row.space_id, role: row.role } : null;
-    },
+    access: (userId: string, spaceId?: string) => readAccess({ userId }, spaceId),
 
     /** Service credentials act for the installation owner, inside a single space. */
-    async serviceAccess(spaceId?: string): Promise<SpaceAccess | null> {
-      const { rows: [owner] } = await db.execute<{ id: string }>(sql`SELECT id FROM auth_users WHERE owner AND is_active`);
-      return owner ? this.access(owner.id, spaceId) : null;
+    serviceAccess: (spaceId?: string) => readAccess("service", spaceId),
+
+    /** Every active participation that may write. Collections without a signed-in person start from here. */
+    async writers(): Promise<SpaceAccess[]> {
+      const { rows } = await db.execute<{ user_id: string; space_id: string; role: SpaceRole }>(sql`
+        SELECT m.user_id, m.space_id, m.role FROM space_members m JOIN auth_users u ON u.id = m.user_id AND u.is_active
+        WHERE m.role <> 'viewer' ORDER BY m.joined_at, m.space_id, m.user_id`);
+      return rows.map(row => ({ userId: row.user_id, spaceId: row.space_id, role: row.role }));
     },
 
     async allIds() {
@@ -63,25 +66,21 @@ export function createSpaceRepository(db: Database) {
     },
 
     async overview(userId: string): Promise<SpacesOverview> {
-      const [spaces, invitations] = await Promise.all([
-        db.execute<{ id: string; name: string; owner: string; role: SpaceRole; members: number; is_default: boolean }>(sql`
-          SELECT s.id, s.name, a.username AS owner, m.role, (SELECT count(*)::int FROM space_members c WHERE c.space_id = s.id) AS members,
-            s.id = ${defaultSpace(userId)} AS is_default
+      const { rows: [row] } = await db.execute<SpacesOverview>(sql`
+        WITH own AS (SELECT ${defaultSpace(sql`${userId}::uuid`)} AS id)
+        SELECT (SELECT coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'owner', a.username, 'role', m.role,
+              'memberCount', (SELECT count(*) FROM space_members c WHERE c.space_id = s.id), 'isDefault', s.id IS NOT DISTINCT FROM own.id)
+            ORDER BY s.id IS NOT DISTINCT FROM own.id DESC, lower(s.name), s.id), '[]')
           FROM space_members m JOIN financial_spaces s ON s.id = m.space_id
           JOIN space_members o ON o.space_id = s.id AND o.role = 'owner' JOIN auth_users a ON a.id = o.user_id
-          WHERE m.user_id = ${userId}::uuid ORDER BY is_default DESC, lower(s.name), s.id`),
-        db.execute<{ id: string; space_name: string; role: AssignableSpaceRole; invited_by: string; expires_at: Date }>(sql`
-          SELECT i.id, s.name AS space_name, i.role, a.username AS invited_by, i.expires_at
+          WHERE m.user_id = ${userId}::uuid) AS spaces,
+          (SELECT coalesce(json_agg(json_build_object('id', i.id, 'spaceName', s.name, 'role', i.role, 'invitedBy', a.username, 'expiresAt', i.expires_at)
+            ORDER BY i.expires_at, i.id), '[]')
           FROM space_invitations i JOIN auth_users u ON u.username = i.username
           JOIN financial_spaces s ON s.id = i.space_id JOIN auth_users a ON a.id = i.invited_by
-          WHERE u.id = ${userId}::uuid AND i.expires_at > now() ORDER BY i.expires_at, i.id`),
-      ]);
-      return {
-        spaces: spaces.rows.map(row => ({ id: row.id, name: row.name, owner: row.owner, role: row.role, memberCount: row.members, isDefault: row.is_default ?? false })),
-        invitations: invitations.rows.map(row => ({
-          id: row.id, spaceName: row.space_name, role: row.role, invitedBy: row.invited_by, expiresAt: new Date(row.expires_at).toISOString(),
-        })),
-      };
+          WHERE u.id = ${userId}::uuid AND i.expires_at > now()) AS invitations
+        FROM own`);
+      return { spaces: row!.spaces, invitations: row!.invitations.map(invitation => ({ ...invitation, expiresAt: new Date(invitation.expiresAt).toISOString() })) };
     },
 
     async create(userId: string, name: string) {
@@ -174,8 +173,12 @@ export function createSpaceRepository(db: Database) {
       await db.transaction(async tx => {
         const role = await lockSpace(tx, spaceId, userId);
         assertRemovesMember({ userId, role }, { userId: memberId, role: await memberRole(tx, spaceId, memberId) });
-        await stopPluggy(tx, spaceId, memberId);
+        // First, so it waits for the person's writes in progress before touching what they may hold.
         await tx.execute(sql`DELETE FROM space_members WHERE space_id = ${spaceId}::uuid AND user_id = ${memberId}::uuid`);
+        // An invitation sent again while the person was accepting the previous one would let them back in.
+        await tx.execute(sql`DELETE FROM space_invitations i USING auth_users u
+          WHERE i.space_id = ${spaceId}::uuid AND u.id = ${memberId}::uuid AND i.username = u.username`);
+        await stopPluggy(tx, spaceId, memberId);
       });
     },
   };

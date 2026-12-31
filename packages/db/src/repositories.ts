@@ -67,17 +67,19 @@ const isRetryable = (error: unknown): boolean => {
   return false;
 };
 
-export async function serializableFinanceTransaction<T>(db: Database, scope: FinanceScope, work: (executor: Database) => Promise<T>, maxRetries = 3): Promise<T> {
+export async function serializableFinanceTransaction<T>(db: Database, scope: FinanceScope, work: (executor: Database) => Promise<T>, maxRetries = 12): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await runInFinanceSpace(db, scope, work, { isolationLevel: "serializable" });
     } catch (error) {
       if (!isRetryable(error) || attempt >= maxRetries) throw error;
+      // Writes that collided would collide again if they all restarted together. An almost empty database collides most, since small tables are read whole.
+      await new Promise(resolve => setTimeout(resolve, Math.random() * 10 * 2 ** Math.min(attempt, 7)));
     }
   }
 }
 
-export function createFinanceRepository(db: Database, scope: FinanceScope, maxRetries = 3): FinanceRepository {
+export function createFinanceRepository(db: Database, scope: FinanceScope, maxRetries?: number): FinanceRepository {
   return {
     transaction<T>(work: (tx: TransactionContext) => Promise<T>, options: { readOnly?: boolean } = {}): Promise<T> {
       const run = (executor: Database) => work(createFinanceTransactionContext(executor));

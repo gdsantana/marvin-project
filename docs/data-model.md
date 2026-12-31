@@ -814,6 +814,6 @@ Toda tabela financeira tem `space_id`, preenchido pelo banco a partir da transa�
 
 1. Um registro pertence a um só espaço e nunca muda de espaço.
 2. Vínculos entre registros ficam dentro do mesmo espaço, garantidos por FKs compostas.
-3. Leituras e escritas exigem participação ativa, conferida na mesma transação. `viewer` não grava.
+3. Leituras e escritas exigem participação ativa, conferida na mesma transação. `viewer` não grava. Remover ou limitar uma pessoa espera as escritas dela em andamento.
 4. Saldos, faturas, relatórios, reserva e idempotência são calculados por espaço. Não há total entre espaços.
 5. A saída de uma pessoa não altera lançamentos nem a autoria das revisões.

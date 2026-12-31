@@ -49,6 +49,22 @@ test("the active space belongs to the tab and to the person who chose it", async
   assert.equal((await openTab(shared, "?space=invalid")).client.activeSpace(), null);
 });
 
+test("a tab that never chose a space keeps the one it opened with", async () => {
+  const [casa, viagem] = [randomUUID(), randomUUID()];
+  const shared = new MemoryStorage();
+  const first = await openTab(shared);
+  first.client.rememberUser("ana");
+  assert.equal(first.client.activeSpace(), null);
+  const second = await openTab(shared);
+  second.client.switchSpace(casa);
+  const reloaded = await openTab(shared, "", first.own);
+  assert.equal(reloaded.client.activeSpace(), null, "still the user's own space");
+  const third = await openTab(shared);
+  assert.equal(third.client.activeSpace(), casa);
+  (await openTab(shared, "", second.own)).client.switchSpace(viagem);
+  assert.equal((await openTab(shared, "", third.own)).client.activeSpace(), casa);
+});
+
 test("losing access returns to the own space and stops the page from sending anything", async () => {
   const space = randomUUID();
   const shared = new MemoryStorage();
